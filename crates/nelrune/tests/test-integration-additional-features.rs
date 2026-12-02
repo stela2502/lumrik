@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use flate2::read::MultiGzDecoder;
-use gtf_splice_index::{AnnotationBuilder, SpliceIndex};
+use gtf_splice_index::{IdNameKeys, SpliceIndex};
 
 const TEST_DATA: &str = "tests/data";
 
@@ -60,8 +60,7 @@ fn ensure_splice_index(gtf: &Path, index_path: &Path) {
         return;
     }
 
-    let index = AnnotationBuilder::new(1_000)
-        .build_from_path(gtf)
+    let index = SpliceIndex::from_path(gtf, 1_000_000, IdNameKeys::default())
         .expect("failed to build tiny splice index");
 
     index
@@ -140,52 +139,13 @@ fn integration_additional_features_preserves_bd_rhapsody_and_hto_names() {
 
     let fasta = test_path("tiny.fa");
     let gtf = test_path("tiny.gtf");
-    let splice_index = test_path("tiny.gtf.dat");
-    let star_index = test_path("star_index");
+    let workspace = tempfile::tempdir().expect("failed to create integration-test workspace");
+    let splice_index = workspace.path().join("tiny.gtf.dat");
+    let star_index = workspace.path().join("star_index");
+    let out = workspace.path().join("output");
 
-    let current_exe = std::env::current_exe().expect("failed to locate current test executable");
-
-    let target_release = current_exe
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("failed to locate target/release");
-
-    let splice_index_bin = target_release.join("gtf-splice-index");
-
-    assert!(
-        splice_index_bin.is_file(),
-        "gtf-splice-index binary is missing: {}",
-        splice_index_bin.display()
-    );
-
-    let status = Command::new(&splice_index_bin)
-        .args([
-            "build",
-            "--annotation",
-            gtf.to_str().unwrap(),
-            "--index",
-            splice_index.to_str().unwrap(),
-        ])
-        .status()
-        .expect("failed to run gtf-splice-index");
-
-    assert!(
-        status.success(),
-        "gtf-splice-index failed with status {status}"
-    );
     ensure_star_index(&fasta, &gtf, &star_index);
     ensure_splice_index(&gtf, &splice_index);
-
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("test-integration-additional-features");
-
-    // Remove artifacts from the PREVIOUS test run.
-    // Deliberately do not clean up at the end so failed runs can be inspected.
-    if out.exists() {
-        fs::remove_dir_all(&out).expect("failed to remove previous integration-test directory");
-    }
-
     fs::create_dir_all(&out).expect("failed to create integration-test directory");
 
     let output = Command::new(env!("CARGO_BIN_EXE_nelrune"))

@@ -237,6 +237,9 @@ pub struct MatchOptions {
 
     /// allowed sequenceing error gap. If exceed -> JunctionMismatch
     pub allowed_intronic_gap_size: u32,
+
+    /// Maximum deviation at each boundary of an observed read gap.
+    pub splice_boundary_tolerance_bp: u32,
 }
 
 impl Default for MatchOptions {
@@ -247,6 +250,7 @@ impl Default for MatchOptions {
             max_5p_overhang_bp: 100,
             max_3p_overhang_bp: 100,
             allowed_intronic_gap_size: 0,
+            splice_boundary_tolerance_bp: 5,
         }
     }
 }

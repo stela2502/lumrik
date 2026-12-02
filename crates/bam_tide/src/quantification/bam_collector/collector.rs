@@ -99,6 +99,7 @@ impl BamCollector {
             max_3p_overhang_bp: config.max_3p_overhang_bp,
 
             allowed_intronic_gap_size: config.allowed_intronic_gap_size,
+            ..MatchOptions::default()
         };
 
         let processor_options = ProcessorOptions {

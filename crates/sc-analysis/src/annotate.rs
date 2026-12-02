@@ -113,7 +113,7 @@ fn read_string_dataset(ds: &hdf5::Dataset) -> Result<Vec<String>> {
     bail!("unsupported key dataset type: {}", ds.name())
 }
 
-fn read_obs_keys(file: &File, name: &str) -> Result<Vec<String>> {
+pub(crate) fn read_obs_keys(file: &File, name: &str) -> Result<Vec<String>> {
     let obs = file.group("obs")?;
     if name == "_index" {
         let index_name = obs.attr("_index").ok()

@@ -8,6 +8,7 @@ description = "Clean single-cell V(D)J reconstruction for Lumrik/Nelrune"
 [dependencies]
 lumrik_clap = { path = "../lumrik_clap" }
 anyhow = "1"
+csv = "1"
 clap = { workspace = true }
 flate2 = "1"
 fast_tag_mapper = { path = "../fast_tag_mapper" }

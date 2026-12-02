@@ -1,4 +1,5 @@
 use anyhow::Result;
+use sc_analysis::add_vdj::{AddVdjCli, run_add_vdj};
 use clap::{Parser, Subcommand};
 use sc_analysis::annotate::{AnnotateCli, run_annotate};
 use sc_analysis::cli::{AnalysisCli, run_analysis};
@@ -20,6 +21,8 @@ enum Command {
     Snp(SnpCli),
     /// Import annotation table columns into H5AD obs.
     Annotate(AnnotateCli),
+    /// Import AIRR receptor records into an existing H5AD in place.
+    AddVdj(AddVdjCli),
     /// Split an H5AD by values in an obs column.
     Split(SplitCli),
 }
@@ -29,6 +32,7 @@ fn main() -> Result<()> {
         Command::Gex(cli) => run_analysis(cli),
         Command::Snp(cli) => run(cli),
         Command::Annotate(cli) => run_annotate(cli),
+        Command::AddVdj(cli) => run_add_vdj(cli),
         Command::Split(cli) => run_split(cli),
     }
 }

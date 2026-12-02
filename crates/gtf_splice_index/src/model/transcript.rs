@@ -434,7 +434,7 @@ impl Transcript {
         let tx_junctions = self.junctions();
         let matched_junctions = read_junctions
             .iter()
-            .filter(|j| tx_junctions.contains(j))
+            .filter(|j| Self::compatible_junction_chain(&[**j], &tx_junctions, opts.splice_boundary_tolerance_bp))
             .count();
         let unmatched_junctions = read_junctions.len().saturating_sub(matched_junctions);
 
@@ -495,6 +495,16 @@ impl Transcript {
         out
     }
     */
+
+    // Match gaps in genomic order, never reuse an annotated junction.
+    fn compatible_junction_chain(
+        observed: &[(u32, u32)], annotated: &[(u32, u32)], tolerance: u32,
+    ) -> bool {
+        let mut remaining = annotated.iter();
+        observed.iter().all(|&(left, right)| {
+            remaining.any(|&(a, b)| left.abs_diff(a) <= tolerance && right.abs_diff(b) <= tolerance)
+        })
+    }
 
     fn match_read_blocks(
         &self,
@@ -579,7 +589,32 @@ impl Transcript {
         //
         // Without this guard, an unspliced read with no junctions can be incorrectly
         // classified as Compatible because an empty iterator satisfies `.all(...)`.
-        if !self.blocks_fit_exons_allowing_end_overhang(read_blocks, 10) {
+        let read_junctions =
+            RefBlock::junctions_from_blocks(read_blocks, opts.allowed_intronic_gap_size);
+        let tx_junctions = self.junctions();
+        let tolerance = opts.splice_boundary_tolerance_bp;
+        let chain_compatible = Self::compatible_junction_chain(&read_junctions, &tx_junctions, tolerance);
+        // Clip only intronic extensions adjacent to a uniquely matched gap.
+        // Never extend a block or erase a short exon; keep raw coordinates intact.
+        let mut adjusted = Vec::new();
+        if tolerance > 0 && chain_compatible && !read_junctions.is_empty() {
+            adjusted = read_blocks.to_vec();
+            for i in 0..read_blocks.len().saturating_sub(1) {
+                let gap = (read_blocks[i].end, read_blocks[i + 1].start);
+                if !read_junctions.contains(&gap) { continue; }
+                let mut candidates = tx_junctions.iter().filter(|&&(a,b)|
+                    gap.0.abs_diff(a) <= tolerance && gap.1.abs_diff(b) <= tolerance);
+                if let Some(&(a,b)) = candidates.next() {
+                    if candidates.next().is_none() {
+                        adjusted[i].end = adjusted[i].end.min(a);
+                        adjusted[i+1].start = adjusted[i+1].start.max(b);
+                    }
+                }
+            }
+        }
+        let fit_blocks = if adjusted.is_empty() { read_blocks } else { &adjusted };
+        if fit_blocks.iter().any(|b| b.start >= b.end) ||
+            !self.blocks_fit_exons_allowing_end_overhang(fit_blocks, 10) {
             // Failing exon compatibility is NOT sufficient evidence for an
             // intronic molecule. Only route to Intronic when aligned sequence
             // positively overlaps an annotated intron of this transcript.
@@ -594,10 +629,6 @@ impl Transcript {
         // ------------------------------------------------------------
         // 5) Junction-chain classification
         // ------------------------------------------------------------
-        let read_junctions =
-            RefBlock::junctions_from_blocks(read_blocks, opts.allowed_intronic_gap_size);
-        let tx_junctions = self.junctions();
-
         // If exact mode is requested, a read must reproduce the complete transcript
         // junction chain exactly.
         //
@@ -633,7 +664,7 @@ impl Transcript {
         //   Otherwise it is JunctionMismatch.
         let class = if read_junctions.is_empty() {
             MatchClass::Compatible
-        } else if read_junctions.iter().all(|j| tx_junctions.contains(j)) {
+        } else if chain_compatible {
             if read_junctions == tx_junctions {
                 MatchClass::ExactJunctionChain
             } else {

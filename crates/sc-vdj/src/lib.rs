@@ -7,6 +7,7 @@
 //! - `output`: AIRR-compatible serialization
 //! `runner` is deliberately glue only.
 
+pub mod airr;
 pub mod cellrep;
 pub mod index;
 pub mod output;

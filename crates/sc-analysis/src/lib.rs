@@ -1,3 +1,5 @@
+mod vdj_summary;
+pub mod add_vdj;
 pub mod split;
 pub mod annotate;
 mod bioinformatics;

@@ -1418,7 +1418,7 @@ fn scatter_cat(path: &Path, title: &str, u: &Array2<f32>, v: &[usize]) -> Result
     Ok(())
 }
 
-fn scatter_labels(path: &Path, title: &str, u: &Array2<f32>, labels: &[String]) -> Result<()> {
+pub(crate) fn scatter_labels(path: &Path, title: &str, u: &Array2<f32>, labels: &[String]) -> Result<()> {
     let mut names = labels.to_vec();
     names.sort();
     names.dedup();

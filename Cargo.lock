@@ -2262,6 +2262,7 @@ dependencies = [
  "serde_yaml",
  "snp-index",
  "sprs",
+ "tempfile",
 ]
 
 [[package]]
@@ -3205,8 +3206,10 @@ dependencies = [
  "ndarray 0.15.6",
  "plotters",
  "rayon",
+ "sc-vdj",
  "sc_anndata",
  "scdata",
+ "serde_json",
  "sprs",
 ]
 
@@ -3270,6 +3273,7 @@ version = "1.0.3"
 dependencies = [
  "anyhow",
  "clap",
+ "csv",
  "fast_tag_mapper",
  "flate2",
  "gtf_splice_index",

@@ -88,7 +88,7 @@ pub struct UmiCoverageRange {
 
 impl UmiCoverageRange {
     /// Update directly from one read's ordered, reference-covered CIGAR blocks.
-    /// `N`-separated blocks provide junction evidence; disconnected UMIs do not.
+    /// Coverage alone does not establish junctions; record read-level evidence separately.
     pub fn observe_blocks(&mut self, blocks: &[(u32, u32)]) {
         for &(start, end) in blocks {
             if start >= end { continue; }
@@ -228,6 +228,7 @@ mod tests {
     fn umi_range_merges_without_inventing_cross_read_junctions() {
         let mut a = UmiCoverageRange::default();
         a.observe_blocks(&[(100, 150), (454, 500)]); // 304N
+        a.observe_junction(150, 454);
         assert_eq!(a.junctions, vec![(150, 454)]);
         assert!(a.bypasses(200, 250));
         let mut b = UmiCoverageRange::default();
