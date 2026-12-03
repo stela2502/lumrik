@@ -1,12 +1,3 @@
-# Makefile for backing up a GitHub repository using rsync
-
-SOURCE_DIR := ./Rustody
-DEST_DIR := stefanl@aurora-ls2.lunarc.lu.se:~/NAS/git/Rustody
-
-backup:
-	rsync -av --exclude='.git*' $(SOURCE_DIR)/ $(DEST_DIR)/
-
-Rustody_to_LS2: backup
 clean:
 	@for path in */Cargo.toml; do \
 		if [ -f "$$path" ]; then \
@@ -52,10 +43,7 @@ rust-setup:
 .PHONY: install-musl-bins lumrik_tar_file
 
 ROOT := $(HOME)/git_Projects
-MUSL_TARGET := target/x86_64-unknown-linux-musl/release
 
-DEST1 := $(HOME)/sens05_home/bin
-DEST2 := $(HOME)/sens05_shared/common/software/Rustody/1.5/bin
 
 lumrik_tar_file:
 	tar -czf lumrik-source.tar.gz \
@@ -94,23 +82,23 @@ lumrik_tar_file:
 
 
 MUSL_TRIPLE := x86_64-unknown-linux-musl
-MUSL_TARGET := $(LUMRIK_DIR)/target/$(MUSL_TRIPLE)/release
+MUSL_TARGET := target/$(MUSL_TRIPLE)/release
 
 install-musl-bins:
-	@mkdir -p "$(DEST1)" "$(DEST2)" "$(HOME)/bin"
-	@echo "Building lumrik musl release binaries"
-	@cd "$(LUMRIK_DIR)" && \
+	@mkdir -p "$(HOME)/bin"
+	@echo "Building $(PROJECT) musl release binaries"
+	@cd "$(PROJECT_DIR)" && \
 		CMAKE_CROSSCOMPILING_EMULATOR=/usr/bin/env \
 		cargo build -r --target $(MUSL_TRIPLE)
-	@echo "Scanning $(LUMRIK_DIR)/$(MUSL_TARGET)"
-	@find "$(LUMRIK_DIR)/$(MUSL_TARGET)" \
+	@echo "Scanning $(PROJECT_DIR)/$(MUSL_TARGET)"
+	@find "$(PROJECT_DIR)/$(MUSL_TARGET)" \
 		-maxdepth 1 \
 		-type f \
 		-executable \
 		! -name "*.d" \
 		-print | while read bin; do \
 			name=$$(basename "$$bin"); \
-			for dest in "$(DEST1)" "$(DEST2)" "$(HOME)/bin"; do \
+			for dest in "$(HOME)/bin"; do \
 				target="$$dest/$$name"; \
 				if [ ! -e "$$target" ] || ! cmp -s "$$bin" "$$target"; then \
 					echo "  installing $$name -> $$dest"; \
@@ -143,201 +131,111 @@ install-local:
 		done; \
 	done
 
-install-sc-ont-mut-quant:
-	make -C sc-ont-mut-quant clean
-	rsync -av \
-		--no-owner \
-		--no-group \
-		--exclude '.git' \
-		--exclude '.github' \
-		--exclude '.build' \
-                --exclude='*.rej' \
-		--exclude '.bam' \
-		--exclude 'work' \
-		--exclude '.nextflow*' \
-		sc-ont-mut-quant/ \
-		~/sens05_shared/nf-core/sc-ont-mut-quant/
-LUMRIK_DIR := $(ROOT)/lumrik
+# Resolve the project from the caller's directory (make -C ../ ...).
+PROJECT_DIR = $(abspath $(CURDIR)/$(PROJECT))
 LUMRIK_IMAGE := ghcr.io/stela2502/lumrik
-SINGULARITY_LOCAL := /data1/nextflow/singularity
-SINGULARITY_SENS := $(HOME)/sens05_home/nextflow/singularity_cache
+SINGULARITY_LOCAL ?= $(HOME)/containers
+NF_TEST ?= nf-test
 
-LUMRIK_DIR := $(ROOT)/lumrik
-LUMRIK_IMAGE := ghcr.io/stela2502/lumrik
-SINGULARITY_LOCAL := /data1/nextflow/singularity
-SINGULARITY_SENS := $(HOME)/sens05_home/nextflow/singularity_cache
+.PHONY: rust-release rust-install lumrik-release-image lumrik-image norn-release
 
-# Prepare a Lumrik release locally.  A release tag is deliberately kept local
-# until install-musl-bins has succeeded; an unpushed local release is reused on
-# the next invocation instead of incrementing the version again.
-bump-tag:
-	@set -e; \
-	cd "$(LUMRIK_DIR)"; \
-	if [ -n "$$(git status --porcelain)" ]; then \
-		echo "ERROR: lumrik repository contains uncommitted changes"; \
-		git status --short; \
-		exit 1; \
+# Version changes are independent of release publication.
+.PHONY: bump-patch bump-minor bump-major bump-version
+bump-patch bump-minor bump-major: bump-%:
+	@$(MAKE) bump-version PROJECT="$(PROJECT)" BUMP_LEVEL=$* VERSION=
+
+bump-version:
+	@set -eu; \
+	cd "$(PROJECT_DIR)"; \
+	old_version=$$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d.get("package",{}).get("version") or "")'); \
+	version="$(VERSION)"; \
+	if [ -n "$(BUMP_LEVEL)" ]; then \
+		version=$$(python3 -c 'import sys,re; v=sys.argv[1]; assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",v), "Expected stable X.Y.Z"; a,b,c=map(int,v.split(".")); print("%d.%d.%d" % {"major":(a+1,0,0),"minor":(a,b+1,0),"patch":(a,b,c+1)}[sys.argv[2]])' "$$old_version" "$(BUMP_LEVEL)"); \
 	fi; \
-	git fetch --tags --quiet; \
-	last_tag=$$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1); \
-	requested_version="$(VERSION)"; \
-	if [ -n "$$requested_version" ]; then \
-		version="$$requested_version"; \
-	elif [ -n "$$last_tag" ] && ! git ls-remote --exit-code --tags origin "refs/tags/$$last_tag" >/dev/null 2>&1; then \
-		version=$${last_tag#v}; \
-		echo "Unpushed release $$last_tag found; reusing it."; \
-	else \
-		if [ -z "$$last_tag" ]; then \
-			version="0.1.0"; \
-		else \
-			previous=$${last_tag#v}; \
-			major=$${previous%%.*}; \
-			rest=$${previous#*.}; \
-			minor=$${rest%%.*}; \
-			patch=$${rest##*.}; \
-			patch=$$((patch + 1)); \
-			version="$$major.$$minor.$$patch"; \
-		fi; \
-	fi; \
-	if ! printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$'; then \
-		echo "ERROR: VERSION must be X.Y.Z, got: $$version"; \
-		exit 1; \
-	fi; \
+	printf '%s\n' "$$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$' || { echo 'Specify VERSION=X.Y.Z'; exit 1; }; \
+	[ -n "$$old_version" ] || { echo 'No root Cargo version'; exit 1; }; \
+	if [ "$$old_version" = "$$version" ]; then echo "Already $$version"; exit 0; fi; \
+	python3 -c 'import pathlib,re,sys,tomllib; p=pathlib.Path("Cargo.toml"); s=p.read_text(); d=tomllib.loads(s); section="workspace.package" if d.get("workspace",{}).get("package",{}).get("version") else "package"; pattern=r"(?m)^\["+re.escape(section)+r"\][^\n]*\n(?:(?!^\[)[\s\S])*?^([ \t]*version[ \t]*=[ \t]*)([\"\x27])[^\n]*?\2"; out,n=re.subn(pattern,lambda m:m.group(0)[:m.start(2)-m.start(0)]+m.group(2)+sys.argv[1]+m.group(2),s,count=1); assert n==1; tomllib.loads(out); p.write_text(out)' "$$version"; \
+	cargo update --workspace; \
+	echo "Version $$old_version -> $$version (not committed)"
+
+# Release the version already present in Cargo.toml.
+rust-release:
+	@set -eu; \
+	[ -z "$(VERSION)" ] || { echo "Use bump-version VERSION=... before rust-release"; exit 1; }; \
+	cd "$(PROJECT_DIR)"; \
+	version=$$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d.get("package",{}).get("version") or "")'); \
+	printf '%s\n' "$$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$' || { echo 'Expected a stable Cargo version X.Y.Z'; exit 1; }; \
+	test -f Cargo.toml; \
+	test "$$(git rev-parse --show-toplevel)" = "$$(pwd -P)"; \
+	branch=$$(git symbolic-ref --short HEAD); \
 	tag="v$$version"; \
-	echo "Latest local tag: $${last_tag:-none}"; \
-	echo "Release version:  $$version"; \
-	echo "Release tag:      $$tag"; \
+	remote=$$(git ls-remote --tags origin "refs/tags/$$tag" "refs/tags/$$tag^{}"); \
+	if [ -n "$$remote" ]; then \
+		remote_commit=$$(printf '%s\n' "$$remote" | awk 'END{print $$1}'); \
+		[ "$$remote_commit" = "$$(git rev-parse HEAD)" ] && [ -z "$$(git status --porcelain)" ] || { echo 'ERROR: published tag differs from clean HEAD'; exit 1; }; \
+	fi; \
+	if [ -n "$$(git status --porcelain)" ]; then \
+		git status --short; printf 'Commit all changes for release? [y/N] '; read answer; \
+		case "$$answer" in y|Y|yes|YES) git add -A; git commit ;; *) exit 1 ;; esac; \
+	fi; \
+	cargo build --release --workspace; \
+	cargo test --release --workspace; \
+	if [ "$(RELEASE_MUSL)" = 1 ]; then CMAKE_CROSSCOMPILING_EMULATOR=/usr/bin/env cargo build --release --workspace --target "$(MUSL_TRIPLE)"; fi; \
+	[ -z "$$(git status --porcelain)" ] || { echo 'Build changed files; review and retry'; exit 1; }; \
+	[ -z "$$(git status --porcelain)" ] || { echo 'Release tree is dirty'; exit 1; }; \
 	if git rev-parse -q --verify "refs/tags/$$tag" >/dev/null; then \
-		tag_commit=$$(git rev-list -n1 "$$tag"); \
-		head_commit=$$(git rev-parse HEAD); \
-		if [ "$$tag_commit" != "$$head_commit" ]; then \
-			echo "ERROR: $$tag already exists and does not point at HEAD"; \
-			exit 1; \
+		if [ "$$(git rev-list -n1 "$$tag")" != "$$(git rev-parse HEAD)" ]; then \
+			[ -z "$$remote" ] || exit 1; \
+			printf 'Move unpublished tag %s to HEAD? [y/N] ' "$$tag"; read answer; \
+			case "$$answer" in y|Y|yes|YES) git tag -f "$$tag" ;; *) exit 1 ;; esac; \
 		fi; \
-		cargo_version=$$(awk '/^\[workspace.package\]$$/{p=1; next} /^\[/{p=0} p && /^version = "/{gsub(/^version = "|"$$/, ""); print; exit}' Cargo.toml); \
-		if [ "$$cargo_version" != "$$version" ]; then \
-			echo "ERROR: $$tag exists at HEAD but Cargo.toml says $$cargo_version"; \
-			exit 1; \
-		fi; \
-		echo "Existing local release $$tag found at HEAD; reusing it."; \
-		exit 0; \
-	fi; \
-	old_version=$$(awk '/^\[workspace.package\]$$/{p=1; next} /^\[/{p=0} p && /^version = "/{gsub(/^version = "|"$$/, ""); print; exit}' Cargo.toml); \
-	if [ -z "$$old_version" ]; then \
-		echo "ERROR: could not read [workspace.package] version from Cargo.toml"; \
-		exit 1; \
-	fi; \
-	if [ "$$old_version" = "$$version" ]; then \
-		echo "ERROR: Cargo.toml is already $$version but tag $$tag does not exist"; \
-		exit 1; \
-	fi; \
-	echo "Updating Cargo workspace version: $$old_version -> $$version"; \
-	awk -v version="$$version" 'BEGIN{p=0} /^\[workspace.package\]$$/{p=1; print; next} /^\[/{p=0} p && /^version = "/{$$0="version = \"" version "\""} {print}' Cargo.toml > Cargo.toml.release.tmp; \
-	mv Cargo.toml.release.tmp Cargo.toml; \
-	find crates -name Cargo.toml -type f -print | while read manifest; do \
-		if grep -Fq "version = \"$$old_version\"" "$$manifest" && grep -Fq 'path = ' "$$manifest"; then \
-			sed -i "s/version = \"$$old_version\"/version = \"$$version\"/g" "$$manifest"; \
-		fi; \
-	done; \
-	cargo generate-lockfile; \
-	git add Cargo.toml Cargo.lock crates/*/Cargo.toml; \
-	git commit -m "Set version to $$version"; \
-	git tag "$$tag"; \
-	echo "Prepared $$tag locally. Tag will be pushed only after the musl build succeeds."
+	else git tag "$$tag"; fi; \
+	git push --atomic origin "HEAD:refs/heads/$$branch" "refs/tags/$$tag"; \
+	echo "Published $$tag"
 
-# Publish the already prepared local release.  VERSION=X.Y.Z selects that exact
-# tag; otherwise the newest local release tag is used.
-push-tag:
-	@set -e; \
-	cd "$(LUMRIK_DIR)"; \
-	requested_version="$(VERSION)"; \
-	if [ -n "$$requested_version" ]; then \
-		version="$$requested_version"; \
-	else \
-		tag=$$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1); \
-		if [ -z "$$tag" ]; then \
-			echo "ERROR: no local Lumrik release tag found"; \
-			exit 1; \
-		fi; \
-		version=$${tag#v}; \
-	fi; \
-	if ! printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$'; then \
-		echo "ERROR: VERSION must be X.Y.Z, got: $$version"; \
-		exit 1; \
-	fi; \
-	tag="v$$version"; \
-	if ! git rev-parse -q --verify "refs/tags/$$tag" >/dev/null; then \
-		echo "ERROR: local release tag $$tag does not exist; run make bump-tag first"; \
-		exit 1; \
-	fi; \
-	tag_commit=$$(git rev-list -n1 "$$tag"); \
-	head_commit=$$(git rev-parse HEAD); \
-	if [ "$$tag_commit" != "$$head_commit" ]; then \
-		echo "ERROR: $$tag does not point at HEAD"; \
-		exit 1; \
-	fi; \
-	cargo_version=$$(awk '/^\[workspace.package\]$$/{p=1; next} /^\[/{p=0} p && /^version = "/{gsub(/^version = "|"$$/, ""); print; exit}' Cargo.toml); \
-	if [ "$$cargo_version" != "$$version" ]; then \
-		echo "ERROR: $$tag exists at HEAD but Cargo.toml says $$cargo_version"; \
-		exit 1; \
-	fi; \
-	if [ -n "$$(git status --porcelain)" ]; then \
-		echo "ERROR: lumrik repository contains uncommitted changes"; \
-		git status --short; \
-		exit 1; \
-	fi; \
-	if git ls-remote --exit-code --tags origin "refs/tags/$$tag" >/dev/null 2>&1; then \
-		echo "Release tag $$tag is already on origin; not pushing it again."; \
-	else \
-		echo "Pushing release commit and $$tag"; \
-		git push origin HEAD; \
-		git push origin "$$tag"; \
-	fi; \
-	echo "Waiting for GitHub Actions build for $$tag..."; \
-	while :; do \
-		run_id=$$(gh run list \
-			--repo stela2502/lumrik \
-			--branch "$$tag" \
-			--limit 1 \
-			--json databaseId \
-			--jq '.[0].databaseId // empty'); \
-		[ -n "$$run_id" ] && break; \
-		sleep 3; \
-	done; \
-	conclusion=$$(gh run view "$$run_id" --repo stela2502/lumrik --json conclusion --jq '.conclusion // empty'); \
-	if [ "$$conclusion" = "failure" ] || [ "$$conclusion" = "cancelled" ]; then \
-		echo "Re-running failed GitHub Actions build $$run_id for $$tag..."; \
-		gh run rerun "$$run_id" --repo stela2502/lumrik; \
-	fi; \
-	gh run watch "$$run_id" \
-		--repo stela2502/lumrik \
-		--exit-status; \
-	image="$(LUMRIK_IMAGE):$$tag"; \
-	sif="$(SINGULARITY_LOCAL)/ghcr.io-stela2502-lumrik-$$tag.img"; \
-	echo "Pulling $$image"; \
-	mkdir -p "$(SINGULARITY_LOCAL)"; \
-	rm -f "$$sif"; \
-	apptainer pull "$$sif" "docker://$$image"; \
-	echo "Copying to COSMOS-SENS cache"; \
-	mkdir -p "$(SINGULARITY_SENS)"; \
-	cp -v "$$sif" "$(SINGULARITY_SENS)/"; \
-	echo "Done: $$tag"
+rust-install:
+	@cd "$(PROJECT_DIR)" && cargo install --path . --root "$(HOME)" --locked
 
-# Full release transaction: prepare/reuse a local tag, validate by building the
-# authoritative musl binaries, then publish the tag and image.
+# Lumrik retains its own container workflow, but uses the generic release.
 lumrik-release-image:
-	@$(MAKE) bump-tag VERSION="$(VERSION)"
-	@$(MAKE) install-musl-bins
-	@$(MAKE) push-tag VERSION="$(VERSION)"
+	@$(MAKE) rust-release PROJECT=lumrik RELEASE_MUSL=1
+	@$(MAKE) lumrik-image
 
-.PHONY: bump-tag push-tag lumrik-release-image
+# Resume/download an already published image without rebuilding Rust.
+lumrik-image:
+	@set -eu; \
+	version="$(VERSION)"; \
+	if [ -z "$$version" ]; then version=$$(cd "$(CURDIR)/lumrik" && python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d.get("package",{}).get("version") or "")'); fi; \
+	printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo 'Specify VERSION=X.Y.Z'; exit 1; }; \
+	tag="v$$version"; \
+	cd "$(CURDIR)/lumrik"; \
+	git ls-remote --exit-code --tags origin "refs/tags/$$tag" >/dev/null; \
+	for attempt in $$(seq 1 60); do \
+		run_id=$$(gh run list --repo stela2502/lumrik --workflow 'Publish Lumrik runtime container' --branch "$$tag" --limit 1 --json databaseId --jq '.[0].databaseId // empty'); \
+		[ -z "$$run_id" ] || break; sleep 3; \
+	done; \
+	[ -n "$$run_id" ] || { echo 'No container workflow found; retry lumrik-image later'; exit 1; }; \
+	gh run watch "$$run_id" --repo stela2502/lumrik --exit-status; \
+	mkdir -p "$(SINGULARITY_LOCAL)"; \
+	sif="$(SINGULARITY_LOCAL)/ghcr.io-stela2502-lumrik-$$tag.img"; \
+	apptainer pull --force "$$sif" "docker://$(LUMRIK_IMAGE):$$tag"
 
-NORN_DIR := $(ROOT)/norn
-NORN_CONFIG := $(NORN_DIR)/nextflow.config
-NORN_SENS := $(HOME)/sens05_home/norn
-.PHONY: lumrik-release-image
+# VERSION optionally overrides the neighbouring Lumrik version.
+norn-release:
+	@set -eu; \
+	cd "$(CURDIR)/norn"; \
+	version="$(VERSION)"; \
+	if [ -z "$$version" ]; then version=$$(cd "$(CURDIR)/lumrik" && python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d.get("package",{}).get("version") or "")'); fi; \
+	printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo 'Specify VERSION=X.Y.Z'; exit 1; }; \
+	branch=$$(git symbolic-ref --short HEAD); \
+	[ -z "$$(git status --porcelain)" ] || { echo 'Commit existing Norn changes first'; git status --short; exit 1; }; \
+	python3 -c 'import pathlib,re,sys; p=pathlib.Path("nextflow.config"); s=p.read_text(); out,n=re.subn(r"ghcr\.io/stela2502/lumrik:v[0-9]+\.[0-9]+\.[0-9]+", "ghcr.io/stela2502/lumrik:v"+sys.argv[1],s); assert n==1,"Expected exactly one Lumrik image reference"; p.write_text(out)' "$$version"; \
+	$(NF_TEST) test; \
+	if ! git diff --quiet -- nextflow.config; then git add nextflow.config; git commit -m "Use Lumrik v$$version"; fi; \
+	[ -z "$$(git status --porcelain)" ] || { echo 'Norn tree is dirty after tests'; exit 1; }; \
+	git push origin "HEAD:refs/heads/$$branch"
 
-.PHONY: norn-deploy-sens
 .PHONY: norn_tar_file
 
 norn_tar_file:
@@ -374,140 +272,8 @@ norn_tar_file:
 
 
 
-norn-deploy-sens:
-	@set -e; \
-	echo "=== Norn deployment to COSMOS-SENS ==="; \
-	echo ""; \
-	\
-	cd "$(LUMRIK_DIR)"; \
-	tag=$$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1); \
-	if [ -z "$$tag" ]; then \
-		echo "ERROR: no Lumrik release tag found"; \
-		exit 1; \
-	fi; \
-	echo "Latest Lumrik release: $$tag"; \
-	\
-	sif="ghcr.io-stela2502-lumrik-$$tag.img"; \
-	local_sif="$(SINGULARITY_LOCAL)/$$sif"; \
-	\
-	if [ ! -f "$$local_sif" ]; then \
-		echo "ERROR: matching Lumrik container does not exist:"; \
-		echo "  $$local_sif"; \
-		echo ""; \
-		echo "Run 'make lumrik-release-image' first."; \
-		exit 1; \
-	fi; \
-	\
-	cd "$(NORN_DIR)"; \
-	\
-	current=$$(sed -n \
-		"s|.*ghcr.io/stela2502/lumrik:\(v[0-9][0-9.]*\).*|\1|p" \
-		"$(NORN_CONFIG)" | head -n1); \
-	if [ -z "$$current" ]; then \
-		echo "ERROR: could not find Lumrik container version in:"; \
-		echo "  $(NORN_CONFIG)"; \
-		exit 1; \
-	fi; \
-	\
-	echo "Norn currently uses:    $$current"; \
-	\
-	bumped=0; \
-	if [ "$$current" != "$$tag" ]; then \
-		echo "Updating Norn runtime:  $$current -> $$tag"; \
-		sed -i \
-			"s|ghcr.io/stela2502/lumrik:$$current|ghcr.io/stela2502/lumrik:$$tag|g" \
-			"$(NORN_CONFIG)"; \
-		bumped=1; \
-	else \
-		echo "Norn runtime is current."; \
-	fi; \
-	\
-	if ! grep -Fq "ghcr.io/stela2502/lumrik:$$tag" "$(NORN_CONFIG)"; then \
-		echo "ERROR: failed to set Norn runtime to Lumrik $$tag"; \
-		exit 1; \
-	fi; \
-	\
-	commit_message=""; \
-	if [ -n "$$(git status --porcelain)" ]; then \
-		echo ""; \
-		echo "=== Norn changes ==="; \
-		git status --short; \
-		echo ""; \
-		\
-		changed_files=$$(git status --porcelain | awk '{print $$2}'); \
-		default_message="Bump Lumrik runtime to $$tag"; \
-		\
-		if [ "$$changed_files" = "nextflow.config" ] && \
-		   grep -Fq "ghcr.io/stela2502/lumrik:$$tag" "$(NORN_CONFIG)"; then \
-			commit_message="$$default_message"; \
-			echo "Commit message: $$commit_message"; \
-		else \
-			printf "Commit message [$$default_message]: "; \
-			read commit_message; \
-			if [ -z "$$commit_message" ]; then \
-				commit_message="$$default_message"; \
-			fi; \
-		fi; \
-	else \
-		echo ""; \
-		echo "Norn repository has no changes to commit."; \
-	fi; \
-	\
-	echo ""; \
-	echo "=== Ready ==="; \
-	echo "Lumrik release: $$tag"; \
-	echo "Lumrik container:"; \
-	echo "  $$local_sif"; \
-	echo "Norn config:"; \
-	echo "  $(NORN_CONFIG)"; \
-	if [ -n "$$commit_message" ]; then \
-		echo "Norn commit:"; \
-		echo "  $$commit_message"; \
-	fi; \
-	echo ""; \
-	printf "Continue? [Y/n] "; \
-	read answer; \
-	case "$$answer" in \
-		n|N|no|NO) echo "Aborted."; exit 1 ;; \
-		*) ;; \
-	esac; \
-	\
-	if [ -n "$$commit_message" ]; then \
-		echo ""; \
-		echo "Committing Norn..."; \
-		git add -A; \
-		git commit -m "$$commit_message"; \
-		echo ""; \
-		echo "Pushing Norn..."; \
-		git push origin HEAD; \
-	fi; \
-	\
-	echo ""; \
-	echo "Deploying to COSMOS-SENS..."; \
-	mkdir -p "$(SINGULARITY_SENS)" "$(NORN_SENS)"; \
-	rsync -r --progress "$$local_sif" "$(SINGULARITY_SENS)/"; \
-	echo "Deploying complete Norn source tree:"; \
-	echo "  $(NORN_DIR) -> $(NORN_SENS)"; \
-	rsync -r --delete --progress \
-		--exclude='.git/' \
-		--exclude='.nextflow/' \
-		--exclude='.nextflow.log*' \
-		--exclude='work/' \
-		"$(NORN_DIR)/" "$(NORN_SENS)/"; \
-	if [ ! -f "$(NORN_SENS)/main.nf" ] || [ ! -f "$(NORN_SENS)/nextflow.config" ]; then \
-		echo "ERROR: incomplete Norn deployment in $(NORN_SENS)"; \
-		exit 1; \
-	fi; \
-	\
-	echo ""; \
-	echo "Done: Norn + Lumrik $$tag deployed to COSMOS-SENS"
-
-
-# PROJECT ?= lumrik
-# TARFILE := $(PROJECT)-source.tar.gz
-
-PROJECT ?= $(notdir $(abspath $(CURDIR)/$(notdir $(PWD))))
-TARFILE := $(PROJECT)-source.tar.gz
+PROJECT ?= $(notdir $(PWD))
+TARFILE = $(PROJECT)-source.tar.gz
 
 source_tar:
 	@test -d "$(PROJECT)" || { echo "ERROR: $(PROJECT) does not exist"; exit 1; }
@@ -536,55 +302,3 @@ source_tar:
 		"$(PROJECT)"
 	@du -h "$(TARFILE)"
 
-# Deploy the additional Nextflow pipelines using the same release/container
-# conventions as norn-deploy-sens. Do not touch existing analysis outputs.
-MIMIR_DIR := $(ROOT)/mimir
-VIDAR_DIR := $(ROOT)/vidar
-MIMIR_SENS := $(HOME)/sens05_home/mimir
-VIDAR_SENS := $(HOME)/sens05_home/vidar
-
-.PHONY: mimir-deploy-sens vidar-deploy-sens nextflow-deploy-sens
-
-mimir-deploy-sens:
-	@$(MAKE) nextflow-deploy-one PIPELINE=mimir PIPELINE_DIR="$(MIMIR_DIR)" PIPELINE_SENS="$(MIMIR_SENS)"
-
-vidar-deploy-sens:
-	@$(MAKE) nextflow-deploy-one PIPELINE=vidar PIPELINE_DIR="$(VIDAR_DIR)" PIPELINE_SENS="$(VIDAR_SENS)"
-
-# Internal reusable deploy target; the original Norn recipe is unchanged.
-.PHONY: nextflow-deploy-one
-nextflow-deploy-one:
-	@set -eu; \
-	name="$(PIPELINE)"; src="$(PIPELINE_DIR)"; dest="$(PIPELINE_SENS)"; \
-	[ -d "$$src/.git" ] || { echo "ERROR: $$src is not a Git repository"; exit 1; }; \
-	[ -f "$$src/main.nf" ] && [ -f "$$src/nextflow.config" ] || { echo "ERROR: missing Nextflow files in $$src"; exit 1; }; \
-	tag=$$(cd "$(LUMRIK_DIR)" && git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1); \
-	[ -n "$$tag" ] || { echo 'ERROR: no Lumrik release tag found'; exit 1; }; \
-	sif="$(SINGULARITY_LOCAL)/ghcr.io-stela2502-lumrik-$$tag.img"; \
-	[ -f "$$sif" ] || { echo "ERROR: missing container $$sif"; exit 1; }; \
-	config="$$src/nextflow.config"; \
-	current=$$(sed -n 's|.*ghcr.io/stela2502/lumrik:\(v[0-9][0-9.]*\).*|\1|p' "$$config" | head -n1); \
-	[ -n "$$current" ] || { echo "ERROR: no Lumrik version found in $$config"; exit 1; }; \
-	echo "=== Deploying $$name using Lumrik $$tag ==="; \
-	if [ "$$current" != "$$tag" ]; then \
-	  sed -i "s|ghcr.io/stela2502/lumrik:$$current|ghcr.io/stela2502/lumrik:$$tag|g" "$$config"; \
-	fi; \
-	grep -Fq "ghcr.io/stela2502/lumrik:$$tag" "$$config" || { echo 'ERROR: version update failed'; exit 1; }; \
-	cd "$$src"; \
-	if [ -n "$$(git status --porcelain)" ]; then \
-	  git status --short; \
-	  printf 'Commit and push these changes? [Y/n] '; read answer; \
-	  case "$$answer" in ""|y|Y|yes|YES) git add -A; git commit -m "Deploy $$name with Lumrik $$tag"; git push origin HEAD ;; *) echo 'Aborted'; exit 1 ;; esac; \
-	fi; \
-	printf 'Deploy $$name to %s? [Y/n] ' "$$dest"; read answer; \
-	case "$$answer" in ""|y|Y|yes|YES) ;; *) echo 'Aborted'; exit 1 ;; esac; \
-	mkdir -p "$(SINGULARITY_SENS)" "$$dest"; \
-	rsync -r --progress "$$sif" "$(SINGULARITY_SENS)/"; \
-	rsync -r --delete --progress \
-	  --exclude='.git/' --exclude='.nextflow/' --exclude='.nextflow.log*' \
-	  --exclude='work/' --exclude='results/' --exclude='output/' \
-	  "$$src/" "$$dest/"; \
-	[ -f "$$dest/main.nf" ] && [ -f "$$dest/nextflow.config" ] || { echo 'ERROR: incomplete deployment'; exit 1; }; \
-	echo "Deployed $$name to $$dest"
-
-nextflow-deploy-sens: norn-deploy-sens mimir-deploy-sens vidar-deploy-sens
