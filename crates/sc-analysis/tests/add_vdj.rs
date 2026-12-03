@@ -26,7 +26,7 @@ fn add_vdj_matches_samples_and_preserves_expression() -> anyhow::Result<()> {
     let other = dir.0.join("other.tsv");
     let header = "cell_id\tsequence_id\tjunction_aa\tvendor_field\n";
     fs::write(&t, format!("{header}AAAC-1\tt1\tCASS\tkeep\nAAAC-1\tt2\tCATS\tsecond\nTTTT-1\tmissing\tCAS\tx\n"))?;
-    fs::write(&b, format!("{header}AAAC-1\tb1\tCAR\tb\n"))?;
+    fs::write(&b, format!("{}\tlumrik_structural_id\tlumrik_recombination_id\nAAAC-1\tb1\tCAR\tb\tAQAAAAEAAAABAAAA\tHC:test\n", header.trim_end()))?;
     fs::write(&other, format!("{header}AAAC-1\tother\tCAT\tc\n"))?;
     let run = || Command::new(env!("CARGO_BIN_EXE_sc-analyse"))
         .arg("add-vdj").arg("--data").arg(&data)
@@ -47,6 +47,8 @@ fn add_vdj_matches_samples_and_preserves_expression() -> anyhow::Result<()> {
     assert_eq!(rows[0][0]["vendor_field"], "keep");
     assert_eq!(rows[0][1]["sequence_id"], "t2");
     assert_eq!(rows[0][2]["sequence_id"], "b1");
+    assert_eq!(rows[0][2]["lumrik_structural_id"], "AQAAAAEAAAABAAAA");
+    assert_eq!(rows[0][2]["lumrik_recombination_id"], "HC:test");
     assert_eq!(rows[1], serde_json::json!([{"cell_id":"AAAC-1","sequence_id":"other","junction_aa":"CAT","vendor_field":"c"}]));
     assert_eq!(rows[2], serde_json::json!([]));
     let order = obs.attr("column-order")?.read_raw::<VarLenUnicode>()?;

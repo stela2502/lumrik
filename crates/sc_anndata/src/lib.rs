@@ -34,6 +34,15 @@ pub enum Column {
     String(Vec<String>),
     F64(Vec<f64>),
     I64(Vec<i64>),
+    I8(Vec<i8>),
+    I16(Vec<i16>),
+    I32(Vec<i32>),
+    U8(Vec<u8>),
+    U16(Vec<u16>),
+    U32(Vec<u32>),
+    U64(Vec<u64>),
+    F32(Vec<f32>),
+
     Bool(Vec<bool>),
     NullableString(Vec<Option<String>>),
     NullableI64(Vec<Option<i64>>),
@@ -52,6 +61,14 @@ impl Column {
             Self::String(x) => x.len(),
             Self::F64(x) => x.len(),
             Self::I64(x) => x.len(),
+            Self::I8(x) => x.len(),
+            Self::I16(x) => x.len(),
+            Self::I32(x) => x.len(),
+            Self::U8(x) => x.len(),
+            Self::U16(x) => x.len(),
+            Self::U32(x) => x.len(),
+            Self::U64(x) => x.len(),
+            Self::F32(x) => x.len(),
             Self::Bool(x) => x.len(),
             Self::NullableString(x) => x.len(),
             Self::NullableI64(x) => x.len(),
@@ -83,6 +100,14 @@ impl Column {
                 self.get_str(row).map(str::to_owned),
             Self::F64(v) => v.get(row).map(ToString::to_string),
             Self::I64(v) => v.get(row).map(ToString::to_string),
+            Self::I8(v) => v.get(row).map(ToString::to_string),
+            Self::I16(v) => v.get(row).map(ToString::to_string),
+            Self::I32(v) => v.get(row).map(ToString::to_string),
+            Self::U8(v) => v.get(row).map(ToString::to_string),
+            Self::U16(v) => v.get(row).map(ToString::to_string),
+            Self::U32(v) => v.get(row).map(ToString::to_string),
+            Self::U64(v) => v.get(row).map(ToString::to_string),
+            Self::F32(v) => v.get(row).map(ToString::to_string),
             Self::Bool(v) => v.get(row).map(ToString::to_string),
             Self::NullableI64(v) => v.get(row)?.map(|n| n.to_string()),
             Self::NullableBool(v) => v.get(row)?.map(|b| b.to_string()),
@@ -94,6 +119,14 @@ impl Column {
         match self {
             Self::F64(v) => v.get(row).copied().filter(|x| !x.is_nan()),
             Self::I64(v) => v.get(row).map(|&x| x as f64),
+            Self::I8(v) => v.get(row).map(|&x| x as f64),
+            Self::I16(v) => v.get(row).map(|&x| x as f64),
+            Self::I32(v) => v.get(row).map(|&x| x as f64),
+            Self::U8(v) => v.get(row).map(|&x| x as f64),
+            Self::U16(v) => v.get(row).map(|&x| x as f64),
+            Self::U32(v) => v.get(row).map(|&x| x as f64),
+            Self::U64(v) => v.get(row).map(|&x| x as f64),
+            Self::F32(v) => v.get(row).map(|&x| x as f64).filter(|x| !x.is_nan()),
             Self::Bool(v) => v.get(row).map(|&x| if x { 1.0 } else { 0.0 }),
             Self::NullableI64(v) => v.get(row)?.map(|x| x as f64),
             Self::NullableBool(v) => v.get(row)?.map(|x| if x { 1.0 } else { 0.0 }),
@@ -108,6 +141,14 @@ impl Column {
             Self::String(v) => row >= v.len(),
             Self::F64(v) => v.get(row).is_none_or(|x| x.is_nan()),
             Self::I64(v) => row >= v.len(),
+            Self::I8(v) => row >= v.len(),
+            Self::I16(v) => row >= v.len(),
+            Self::I32(v) => row >= v.len(),
+            Self::U8(v) => row >= v.len(),
+            Self::U16(v) => row >= v.len(),
+            Self::U32(v) => row >= v.len(),
+            Self::U64(v) => row >= v.len(),
+            Self::F32(v) => v.get(row).is_none_or(|x| x.is_nan()),
             Self::Bool(v) => row >= v.len(),
             Self::NullableString(v) => v.get(row).is_none_or(Option::is_none),
             Self::NullableI64(v) => v.get(row).is_none_or(Option::is_none),
@@ -421,7 +462,8 @@ fn summarize_columns(table: &Table, max_categories: usize) -> Vec<AnnotationSumm
                 }
                 Column::NullableI64(_) => ("nullable-integer", None),
                 Column::NullableBool(_) => ("nullable-boolean", None),
-                Column::F64(_) => ("float", None),
+                Column::F64(_) | Column::F32(_) => ("float", None),
+                Column::I8(_) | Column::I16(_) | Column::I32(_) | Column::U8(_) | Column::U16(_) | Column::U32(_) | Column::U64(_) => ("integer", None),
             };
             let distinct_values = counts.as_ref().map(BTreeMap::len);
             let counts = counts.and_then(|counts| {
@@ -578,13 +620,48 @@ fn write_table(file: &File, name: &str, table: &Table) -> Result<()> {
                 attr_str(&ds, "encoding-type", "array")?;
                 attr_str(&ds, "encoding-version", "0.2.0")?;
             }
+            Column::I8(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
+            Column::I16(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
+            Column::I32(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
+            Column::U8(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
+            Column::U16(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
+            Column::U32(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
+            Column::U64(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
+            Column::F32(x) => {
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
+                attr_str(&ds, "encoding-type", "array")?;
+                attr_str(&ds, "encoding-version", "0.2.0")?;
+            }
             Column::Bool(x) => {
-                let vals: Vec<u8> = x.iter().map(|v| u8::from(*v)).collect();
-                let ds = g
-                    .new_dataset::<u8>()
-                    .shape(vals.len())
-                    .create(name.as_str())?;
-                ds.write(&vals)?;
+                let ds = g.new_dataset_builder().with_data(x).create(name.as_str())?;
                 attr_str(&ds, "encoding-type", "array")?;
                 attr_str(&ds, "encoding-version", "0.2.0")?;
             }
@@ -951,23 +1028,34 @@ fn read_table(file: &File, name: &str, warnings: &mut Vec<ReadWarning>) -> Resul
                 .with_context(|| format!("{path}: opening column dataset"))?;
             if let Some(values) = read_strings(&ds)? {
                 Some(Column::String(values))
-            } else if ds.dtype()?.is::<f64>() {
-                Some(Column::F64(ds.read_raw()?))
-            } else if ds.dtype()?.is::<i64>() {
-                Some(Column::I64(ds.read_raw()?))
-            } else if ds.dtype()?.is::<f32>() {
-                Some(Column::F64(
-                    ds.read_raw::<f32>()?
-                        .into_iter()
-                        .map(|x| x as f64)
-                        .collect(),
-                ))
             } else if let Some(cats) = g
                 .group("__categories")
                 .ok()
                 .and_then(|c| c.dataset(&member).ok())
             {
                 decode_categorical(&ds, &cats, false)?
+            } else if ds.dtype()?.is::<bool>() {
+                Some(Column::Bool(ds.read_raw()?))
+            } else if ds.dtype()?.is::<f64>() {
+                Some(Column::F64(ds.read_raw()?))
+            } else if ds.dtype()?.is::<i64>() {
+                Some(Column::I64(ds.read_raw()?))
+            } else if ds.dtype()?.is::<i8>() {
+                Some(Column::I8(ds.read_raw()?))
+            } else if ds.dtype()?.is::<i16>() {
+                Some(Column::I16(ds.read_raw()?))
+            } else if ds.dtype()?.is::<i32>() {
+                Some(Column::I32(ds.read_raw()?))
+            } else if ds.dtype()?.is::<u8>() {
+                Some(Column::U8(ds.read_raw()?))
+            } else if ds.dtype()?.is::<u16>() {
+                Some(Column::U16(ds.read_raw()?))
+            } else if ds.dtype()?.is::<u32>() {
+                Some(Column::U32(ds.read_raw()?))
+            } else if ds.dtype()?.is::<u64>() {
+                Some(Column::U64(ds.read_raw()?))
+            } else if ds.dtype()?.is::<f32>() {
+                Some(Column::F32(ds.read_raw()?))
             } else {
                 None
             }
@@ -1130,6 +1218,36 @@ mod tests {
             assert!(group.dataset("indptr")?.dtype()?.is::<i32>());
         }
         std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn primitive_column_roundtrip_preserves_types() -> Result<()> {
+        let p = std::env::temp_dir().join(format!("sc_anndata_primitives_{}.h5ad", std::process::id()));
+        let mut obs = Table::new("_index", vec!["a".into(), "b".into()]);
+        obs.add_column("flag", Column::Bool(vec![true, false]))?;
+        obs.add_column("vdj_available", Column::U64(vec![1, 0]))?;
+        obs.add_column("wide", Column::U64(vec![u64::MAX, 0]))?;
+        obs.add_column("signed", Column::I64(vec![i64::MIN, i64::MAX]))?;
+        obs.add_column("i8", Column::I8(vec![-1, 2]))?;
+        obs.add_column("i16", Column::I16(vec![-2, 3]))?;
+        obs.add_column("i32", Column::I32(vec![-3, 4]))?;
+        obs.add_column("u8", Column::U8(vec![0, 255]))?;
+        obs.add_column("u16", Column::U16(vec![0, u16::MAX]))?;
+        obs.add_column("u32", Column::U32(vec![0, u32::MAX]))?;
+        obs.add_column("f32", Column::F32(vec![1.5, 2.5]))?;
+        let data = AnnData {
+            x: Matrix::DenseF32(Array2::zeros((2, 1))), obs,
+            var: Table::new("_index", vec!["g".into()]),
+            obsm: BTreeMap::new(), layers: BTreeMap::new(),
+        };
+        data.write_h5ad(&p)?;
+        let read = AnnData::read_h5ad(&p)?;
+        for (name, expected) in &data.obs.columns {
+            let actual = read.data.obs.columns.get(name).expect(name);
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "column {name}");
+        }
+        std::fs::remove_file(p)?;
         Ok(())
     }
 

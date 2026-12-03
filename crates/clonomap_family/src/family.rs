@@ -9,6 +9,19 @@ use crate::ReferenceModels;
 use onehot_dna::{compatible_masks, iupac_mask};
 use std::collections::BTreeSet;
 
+/// Independent biological receptor systems, shared by selection and family logic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReceptorSystem { Bcr, TcrAb, TcrGd }
+impl ReceptorSystem {
+    pub fn from_chain(chain: &str) -> Option<Self> {
+        match chain { "IGH" | "IGK" | "IGL" => Some(Self::Bcr),
+            "TRA" | "TRB" => Some(Self::TcrAb), "TRG" | "TRD" => Some(Self::TcrGd), _ => None }
+    }
+    pub fn is_primary(chain: &str) -> bool { matches!(chain, "IGH" | "TRB" | "TRD") }
+    pub fn is_secondary(chain: &str) -> bool { matches!(chain, "IGK" | "IGL" | "TRA" | "TRG") }
+    pub fn directory(self) -> &'static str { match self { Self::Bcr => "BCR", Self::TcrAb => "TCR_ab", Self::TcrGd => "TCR_gd" } }
+}
+
 #[derive(Debug, Clone)]
 pub struct Receptor {
     pub id: String,
@@ -264,6 +277,7 @@ impl Family {
                 m.cell
                     .lc
                     .iter()
+                    .filter(|lc| ReceptorSystem::is_secondary(&lc.chain) && ReceptorSystem::from_chain(&lc.chain) == ReceptorSystem::from_chain(&m.cell.hc.chain))
                     .cloned()
                     .map(|lc| (m.cell.cell_id.clone(), lc))
             })
@@ -675,10 +689,12 @@ fn measure_receptor(receptor: &Receptor, novel_v: &ReferenceModels) -> MutationM
 }
 
 fn same_hc_labels(a: &Receptor, b: &Receptor) -> bool {
-    a.chain == "IGH" && b.chain == "IGH" && a.v == b.v && a.j == b.j
+    a.chain == b.chain && ReceptorSystem::is_primary(&a.chain) && a.v == b.v && a.j == b.j
+        && (a.chain == "IGH" || a.cdr3_nt == b.cdr3_nt)
 }
 fn same_lc_labels(a: &Receptor, b: &Receptor) -> bool {
-    a.chain == b.chain && matches!(a.chain.as_str(), "IGK" | "IGL") && a.v == b.v && a.j == b.j
+    a.chain == b.chain && ReceptorSystem::is_secondary(&a.chain) && a.v == b.v && a.j == b.j
+        && (matches!(a.chain.as_str(), "IGK" | "IGL") || a.cdr3_nt == b.cdr3_nt)
 }
 
 fn robust_upper_cutoff(depths: &[usize], cfg: &FamilyConfig) -> Option<usize> {
@@ -1025,6 +1041,38 @@ mod tests {
             lc: vec![],
         }
     }
+    #[test]
+    fn tcr_exact_cdr3_and_locus_are_required() {
+        let cfg = FamilyConfig::default();
+        let mut a = cell("a", "AAAA", "AAAACCCCGGGGTTTT");
+        a.hc.chain = "TRB".into();
+        let mut b = a.clone(); b.cell_id = "b".into();
+        let mut f = Family::new("T", a.clone());
+        assert!(f.add_candidate(b.clone(), &cfg).is_ok());
+        b.hc.cdr3_nt = "AAAT".into();
+        assert!(f.add_candidate(b.clone(), &cfg).is_err());
+        assert!(f.try_integrate(b, &cfg, &ReferenceModels::default()).is_err());
+        a.hc.chain = "TRD".into();
+        assert!(f.add_candidate(a, &cfg).is_err());
+    }
+
+    #[test]
+    fn tcr_secondary_matching_is_exact_and_system_specific() {
+        let cfg = FamilyConfig::default();
+        let refs = ReferenceModels::default();
+        let mut a = cell("a", "AAAA", "AAAACCCCGGGGTTTT");
+        a.hc.chain = "TRB".into();
+        let alpha = r("alpha", "TRA", "V1", "J1", "AAAA", "AAAACCCCGGGGTTTT", "AAAACCCCGGGGTTTT");
+        let mut other = alpha.clone(); other.cdr3_nt = "AAAT".into();
+        let mut wrong = alpha.clone(); wrong.chain = "IGK".into();
+        a.lc = vec![alpha, other, wrong];
+        let mut f = Family::new("T", a);
+        assert!(f.align(&cfg, &refs).is_empty());
+        f.split_light_chains(&cfg, &refs);
+        assert_eq!(f.light_clones.len(), 2);
+        assert!(f.light_clones.iter().all(|c| c.root.chain == "TRA"));
+    }
+
     #[test]
     fn initial_collection_is_cdr3_complete_link() {
         let cfg = FamilyConfig::default();

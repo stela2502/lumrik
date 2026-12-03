@@ -6,7 +6,6 @@ edition = "2024"
 description = "A lightweight Rust data table structure supporting numeric columns and categorical factors."
 license = "MIT"
 repository = "https://github.com/stela2502/rust_data_table"
-homepage = "https://github.com/stela2502/rust_data_table"
 documentation = "https://docs.rs/stela_data_table"
 readme = "README.md"
 

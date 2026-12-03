@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use clonomap::{
     AlignedCell, CellReceptor, ClonoMap, Family, FamilyConfig, LightClone, LightMember,
-    MutationMeasurement, Receptor, ReferenceModels, align_fragment, project_observed_bases,
+    MutationMeasurement, Receptor, ReceptorSystem, ReferenceModels, align_fragment, project_observed_bases,
     reconstruct_substitutions, rooted_categorical_hex, rooted_continuous_hex,
     translate_imgt_alignment,
 };
@@ -99,6 +99,7 @@ struct ClonoMapStatus {
     top_lc_rescues: Vec<String>,
     vault: Option<String>,
     vault_models: Option<usize>,
+    receptor_system: Option<ReceptorSystem>,
 }
 
 impl ClonoMapStatus {
@@ -127,7 +128,19 @@ impl ClonoMapStatus {
             top_lc_rescues: Vec::new(),
             vault: args.vault.as_ref().map(|p| p.display().to_string()),
             vault_models: None,
+            receptor_system: None,
         }
+    }
+
+    fn begin_system(&mut self, args: &Cli, system: ReceptorSystem, out: &Path, sources: usize) {
+        let mut next = Self::new(args);
+        next.started_unix_ms = self.started_unix_ms;
+        next.public_url = self.public_url.clone();
+        next.receptor_system = Some(system);
+        next.output = out.display().to_string();
+        next.input_sources = sources;
+        if system != ReceptorSystem::Bcr { next.vault = None; }
+        *self = next;
     }
 
     fn stage(&mut self, stage: &str, detail: impl Into<String>) {
@@ -168,6 +181,7 @@ impl ServerContent for ClonoMapStatus {
             StatusMetric::new("LC-only ambiguous", self.lc_only_ambiguous.to_string()),
             StatusMetric::new("LC-only unresolved", self.lc_only_unresolved.to_string()),
         ];
+        run.insert(0, StatusMetric::new("Receptor system", self.receptor_system.map(|s| s.directory()).unwrap_or("all inputs")));
         for (rank, summary) in self.top_lc_rescues.iter().enumerate() {
             run.push(StatusMetric::new(
                 format!("Top rescued LC #{}", rank + 1),
@@ -339,6 +353,64 @@ fn clone_id(hc: &Receptor, lc: &Receptor) -> Result<String> {
     ))
 }
 
+fn rescue_key(r: &Receptor) -> Result<String> {
+    if matches!(r.chain.as_str(), "IGK" | "IGL") { clone_chain_hex(r) }
+    else { Ok(format!("{}:{}:{}:{}", r.chain, r.v, r.j, r.cdr3_nt)) }
+}
+
+// Count observed paired V/J + nucleotide CDR3 clonotypes, not inferred
+// mutation families or rescued single-chain assignments.
+fn paired_clonotype_sizes(families: &[Family]) -> Vec<usize> {
+    fn key(r: &Receptor) -> (&str, &str, &str, &str) {
+        (&r.chain, &r.v, &r.j, &r.cdr3_nt)
+    }
+    let mut groups = BTreeMap::<_, BTreeSet<&str>>::new();
+    for family in families {
+        let primary: HashMap<_, _> = family.members.iter()
+            .map(|m| (m.cell.cell_id.as_str(), &m.cell.hc)).collect();
+        for clone in &family.light_clones {
+            for member in &clone.members {
+                if let Some(hc) = primary.get(member.cell.as_str()) {
+                    if !hc.cdr3_nt.is_empty() && !member.receptor.cdr3_nt.is_empty() {
+                        groups.entry((key(hc), key(&member.receptor)))
+                            .or_default().insert(member.cell.as_str());
+                    }
+                }
+            }
+        }
+    }
+    groups.into_values().map(|cells| cells.len()).collect()
+}
+
+fn write_clonotype_abundance(out: &Path, families: &[Family], system: ReceptorSystem) -> Result<()> {
+    let dir = out.join("plots");
+    create_dir_all(&dir)?;
+    let mut sizes = paired_clonotype_sizes(families);
+    sizes.sort_unstable_by(|a,b| b.cmp(a));
+    let mut w = BufWriter::new(File::create(dir.join("clonotype_abundance.svg"))?);
+    writeln!(w, r#"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420"><text x="20" y="25">Paired {} clonotype abundance (top 50; observed cells)</text>"#, system.directory())?;
+    if sizes.is_empty() {
+        writeln!(w, r#"<text x="20" y="60">No paired clonotypes available</text>"#)?;
+    }
+    let max = sizes.first().copied().unwrap_or(1).max(1) as f64;
+    writeln!(w, r#"<text x="20" y="40">Largest clone: {} cells; {} paired clonotypes</text>"#, sizes.first().copied().unwrap_or(0), sizes.len())?;
+    for (i, n) in sizes.iter().take(50).enumerate() {
+        let h = 320.0 * *n as f64 / max;
+        writeln!(w, r##"<rect x="{}" y="{}" width="11" height="{}" fill="#4477aa"><title>{} cells</title></rect>"##, 30+i*13, 380.0-h, h, n)?;
+    }
+    writeln!(w, "</svg>")?;
+    Ok(())
+}
+
+fn write_receptor_plots(out: &Path, families: &[Family], system: ReceptorSystem,
+    min_size: usize, max_p: f64, radial_layout: bool) -> Result<()> {
+    write_clonotype_abundance(out, families, system)?;
+    if system == ReceptorSystem::Bcr {
+        write_family_plots(&out.join("plots"), families, min_size, max_p, radial_layout)?;
+    }
+    Ok(())
+}
+
 struct StageLog {
     out: BufWriter<File>,
     started: Instant,
@@ -401,37 +473,13 @@ fn run(args: Cli) -> Result<()> {
     }
     eprintln!("[clonomap] health server: {url}");
 
-    set_status(
-        &status,
-        "preparing output",
-        format!("Creating {}", args.out.display()),
-    );
-    create_dir_all(&args.out).with_context(|| format!("create {}", args.out.display()))?;
-    let mut stage_log = StageLog::create(&args.out.join("clonomap.log"))?;
-    let cfg = FamilyConfig {
-        max_cdr3_distance: args.max_cdr3_distance,
-        min_alignment_identity: args.min_alignment_identity,
-        hard_alignment_identity: args.hard_alignment_identity,
-        ..FamilyConfig::default()
-    };
-
-    set_status(
-        &status,
-        "discovering inputs",
-        "Resolving VDJ output directories",
-    );
+    set_status(&status, "discovering inputs", "Discovering VDJ input directories");
     let vdj_paths: Vec<PathBuf> = args.vdj_out.iter().map(|p| p.to_path_buf()).collect();
     let sources = input_sources(&vdj_paths)?;
-    set_status(
-        &status,
-        "loading receptors",
-        format!(
-            "Reading receptor calls from {} VDJ source(s)",
-            sources.len()
-        ),
-    );
+    if let Ok(mut state) = status.write() { state.input_sources = sources.len(); }
     let mut rows = Vec::new();
     for (source, dir) in &sources {
+        set_status(&status, "loading receptors", format!("Loading {source} ({})", dir.display()));
         let mut input = read_vdj_output(dir, source)?;
         println!(
             "Loaded {} receptor calls from {} ({})",
@@ -440,13 +488,50 @@ fn run(args: Cli) -> Result<()> {
             dir.display()
         );
         rows.append(&mut input);
+        if let Ok(mut state) = status.write() { state.receptor_calls = rows.len(); }
     }
+    set_status(&status, "partitioning receptors", "Separating BCR and TCR calls");
+    let mut partitions = BTreeMap::<ReceptorSystem, Vec<CallRow>>::new();
+    for row in rows {
+        if let Some(system) = ReceptorSystem::from_chain(&row.receptor.chain) {
+            partitions.entry(system).or_default().push(row);
+        }
+    }
+    // Keep the historical root-level BCR contract, including empty BCR reports.
+    let bcr = partitions.remove(&ReceptorSystem::Bcr).unwrap_or_default();
+    run_system(&args, &args.out, ReceptorSystem::Bcr, bcr, sources.len(), &status)?;
+    for (system, rows) in partitions {
+        run_system(&args, &args.out.join(system.directory()), system, rows, sources.len(), &status)?;
+    }
+    if let Ok(mut state) = status.write() { state.finish(); }
+    Ok(())
+}
+
+fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<CallRow>, source_count: usize, status: &Arc<RwLock<ClonoMapStatus>>) -> Result<()> {
+    let is_bcr = system == ReceptorSystem::Bcr;
+    if let Ok(mut state) = status.write() {
+        state.begin_system(args, system, out, source_count);
+    }
+    set_status(
+        &status,
+        "preparing output",
+        format!("Creating {}", out.display()),
+    );
+    create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut stage_log = StageLog::create(&out.join("clonomap.log"))?;
+    let cfg = FamilyConfig {
+        max_cdr3_distance: if is_bcr { args.max_cdr3_distance } else { 0 },
+        min_alignment_identity: args.min_alignment_identity,
+        hard_alignment_identity: args.hard_alignment_identity,
+        ..FamilyConfig::default()
+    };
+
     if let Ok(mut s) = status.write() {
         s.receptor_calls = rows.len();
     }
     stage_log.mark(
         "load_receptors",
-        format!("sources={} receptor_calls={}", sources.len(), rows.len()),
+        format!("sources={} receptor_calls={}", source_count, rows.len()),
     )?;
     set_status(
         &status,
@@ -457,8 +542,8 @@ fn run(args: Cli) -> Result<()> {
     // owns their persistent identity, resolution state and external evidence.
     let curator_store = args
         .reference_curator
-        .clone()
-        .unwrap_or_else(|| args.out.join("reference_curator.bin"));
+        .clone().filter(|_| is_bcr)
+        .unwrap_or_else(|| out.join("reference_curator.bin"));
     let mut novel_v = ReferenceModels::open(Some(&curator_store), &args.chemistry)
         .map_err(anyhow::Error::msg)
         .context("opening reference curator")?;
@@ -476,14 +561,14 @@ fn run(args: Cli) -> Result<()> {
             rows.len()
         ),
     );
-    let refinement = refine_global_reference_outliers(&mut rows, &mut novel_v);
+    let refinement = if is_bcr { refine_global_reference_outliers(&mut rows, &mut novel_v) } else { Default::default() };
     println!("\nGlobal reference refinement (max distance from supplied germline)");
     print_refinement_line("HC", &refinement.hc);
     print_refinement_line("LC", &refinement.lc);
 
     let mut novel_receptors = refinement.hc.hypothesized + refinement.lc.hypothesized;
     for row in &mut rows {
-        if row.productive
+        if is_bcr && row.productive
             && !row.receptor.v.starts_with("RC-")
             && novel_v.resolve_receptor_for_sample(
                 &mut row.receptor,
@@ -541,13 +626,13 @@ fn run(args: Cli) -> Result<()> {
     for (cell_id, rows) in by_cell {
         let hcs: Vec<&CallRow> = rows
             .iter()
-            .filter(|r| r.productive && r.receptor.chain == "IGH" && receptor_complete(&r.receptor))
+            .filter(|r| r.productive && ReceptorSystem::is_primary(&r.receptor.chain) && receptor_complete(&r.receptor))
             .collect();
         match hcs.as_slice() {
             [] => {
                 no_hc += 1;
                 for row in rows.iter().filter(|r| {
-                    matches!(r.receptor.chain.as_str(), "IGK" | "IGL")
+                    ReceptorSystem::is_secondary(&r.receptor.chain)
                         && r.productive
                         && receptor_complete(&r.receptor)
                 }) {
@@ -557,7 +642,7 @@ fn run(args: Cli) -> Result<()> {
             [hc] => {
                 let lc_rows: Vec<&CallRow> = rows
                     .iter()
-                    .filter(|r| matches!(r.receptor.chain.as_str(), "IGK" | "IGL"))
+                    .filter(|r| ReceptorSystem::is_secondary(&r.receptor.chain))
                     .collect();
                 let functional_lc: Vec<&CallRow> = lc_rows
                     .iter()
@@ -599,7 +684,7 @@ fn run(args: Cli) -> Result<()> {
     // receptor sequence/state is represented once and carries all source cells.
     let mut light_only_by_sequence: BTreeMap<(String, String), LightOnlyGroup> = BTreeMap::new();
     for (cell, receptor) in light_only_raw {
-        let key = (receptor.id.clone(), receptor.observed.clone());
+        let key = (receptor.id.clone(), if is_bcr { receptor.observed.clone() } else { format!("{}:{}", receptor.cdr3_nt, receptor.observed) });
         let observation = LightOnlyCell {
             cell,
             evidence_reads: receptor.evidence_reads,
@@ -718,8 +803,8 @@ fn run(args: Cli) -> Result<()> {
     // is complete. The clone id is a tandem of the deliberately lossy HC and LC
     // structural hexes, never a concatenation of the full sc-vdj IDs.
     for family in &mut families {
-        for lc in &mut family.light_clones {
-            lc.name = clone_id(&family.root, &lc.root)?;
+        for (i, lc) in family.light_clones.iter_mut().enumerate() {
+            lc.name = if is_bcr { clone_id(&family.root, &lc.root)? } else { format!("{}:CLONE:{}", family.name, i + 1) };
         }
     }
 
@@ -727,9 +812,9 @@ fn run(args: Cli) -> Result<()> {
     // only when every observed HC/LC connection agrees on that HC root.
     let mut lc_to_hc: BTreeMap<String, BTreeSet<(String, String, String)>> = BTreeMap::new();
     for family in &families {
-        let hc_hex = clone_chain_hex(&family.root)?;
+        let hc_hex = if is_bcr { clone_chain_hex(&family.root)? } else { family.name.clone() };
         for lc in &family.light_clones {
-            let lc_hex = clone_chain_hex(&lc.root)?;
+            let lc_hex = rescue_key(&lc.root)?;
             lc_to_hc.entry(lc_hex).or_default().insert((
                 hc_hex.clone(),
                 family.name.clone(),
@@ -741,7 +826,7 @@ fn run(args: Cli) -> Result<()> {
     let mut light_only_ambiguous = 0usize;
     let mut light_only_unmatched = 0usize;
     for group in light_only_groups {
-        let lc_hex = clone_chain_hex(&group.receptor)?;
+        let lc_hex = rescue_key(&group.receptor)?;
         match lc_to_hc.get(&lc_hex) {
             Some(targets) if targets.len() == 1 => {
                 let (_hc_hex, family, clone_id) = targets.iter().next().unwrap().clone();
@@ -836,14 +921,14 @@ fn run(args: Cli) -> Result<()> {
         "writing analysis reports",
         "Writing family, cell, overlap and reference reports",
     );
-    write_family_report(&args.out.join("families.tsv"), &families)?;
+    write_family_report(&out.join("families.tsv"), &families)?;
     let cell_id_detectors: Vec<PrimerDetector> = args
         .chemistry
         .iter()
         .copied()
         .filter_map(|chemistry| PrimerDetector::from_chemistry(chemistry).ok())
         .collect();
-    let receptor_rows_tmp = args.out.join(".cells.receptor_rows.tmp.tsv");
+    let receptor_rows_tmp = out.join(".cells.receptor_rows.tmp.tsv");
     write_cell_report(
         &receptor_rows_tmp,
         &families,
@@ -852,19 +937,19 @@ fn run(args: Cli) -> Result<()> {
     )?;
     write_unique_cells_and_duplicates(
         &receptor_rows_tmp,
-        &args.out.join("cells.tsv"),
-        &args.out.join("potential_duplicates.tsv"),
+        &out.join("cells.tsv"),
+        &out.join("potential_duplicates.tsv"),
         &receptor_audit,
         &cell_id_detectors,
     )?;
     std::fs::remove_file(&receptor_rows_tmp).ok();
-    write_overlap_reports(&args.out, &families)?;
-    write_reference_candidate_report(&args.out.join("reference_candidates.tsv"), &novel_v)?;
+    write_overlap_reports(out, &families)?;
+    write_reference_candidate_report(&out.join("reference_candidates.tsv"), &novel_v)?;
     novel_v
         .save(&curator_store)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("saving reference curator {}", curator_store.display()))?;
-    write_unassigned(&args.out.join("hc_unassigned.tsv"), &unassigned)?;
+    write_unassigned(&out.join("hc_unassigned.tsv"), &unassigned)?;
     stage_log.mark(
         "analysis_reports",
         format!(
@@ -881,7 +966,7 @@ fn run(args: Cli) -> Result<()> {
         novel_receptors
     );
 
-    if let Some(vault_path) = &args.vault {
+    if let Some(vault_path) = args.vault.as_ref().filter(|_| is_bcr) {
         set_status(
             &status,
             "loading model vault",
@@ -898,7 +983,7 @@ fn run(args: Cli) -> Result<()> {
             "model-vault scoring",
             format!("Scoring family receptor states against {vault_models} models"),
         );
-        write_model_space(&args.out.join("model_space"), &families, &novel_v, &vault)?;
+        write_model_space(&out.join("model_space"), &families, &novel_v, &vault)?;
         stage_log.mark(
             "model_vault",
             format!(
@@ -910,21 +995,11 @@ fn run(args: Cli) -> Result<()> {
     }
 
     if !args.no_plots {
-        set_status(
-            &status,
-            "plotting",
-            format!("Rendering family plots for {} families", families.len()),
-        );
-        write_family_plots(
-            &args.out.join("plots"),
-            &families,
-            args.min_family_size,
-            args.max_pearson_p,
-            args.radial_layout,
-        )?;
-        stage_log.mark("plots", format!("families={}", families.len()))?;
+        set_status(&status, "plotting", "Rendering receptor-system plots");
+        write_receptor_plots(out, &families, system, args.min_family_size,
+            args.max_pearson_p, args.radial_layout)?;
+        stage_log.mark("plots", format!("primary_groups={}", families.len()))?;
     }
-
     let mut selected: Vec<_> = families
         .iter()
         .filter(|f| family_is_selected(f, args.min_family_size, args.max_pearson_p))
@@ -968,13 +1043,11 @@ fn run(args: Cli) -> Result<()> {
             selected.len()
         ),
     )?;
-    if let Ok(mut s) = status.write() {
-        s.finish();
-    }
-    println!("\nReports written to {}", args.out.display());
+
+    println!("\nReports written to {}", out.display());
     println!(
         "Stage timings written to {}",
-        args.out.join("clonomap.log").display()
+        out.join("clonomap.log").display()
     );
     Ok(())
 }
@@ -1081,13 +1154,13 @@ fn refine_global_reference_outliers(
     let hc_values: Vec<usize> = rows
         .iter()
         .zip(&distances)
-        .filter(|(r, _)| r.receptor.chain == "IGH")
+        .filter(|(r, _)| ReceptorSystem::is_primary(&r.receptor.chain))
         .filter_map(|(_, distance)| *distance)
         .collect();
     let lc_values: Vec<usize> = rows
         .iter()
         .zip(&distances)
-        .filter(|(r, _)| matches!(r.receptor.chain.as_str(), "IGK" | "IGL"))
+        .filter(|(r, _)| ReceptorSystem::is_secondary(&r.receptor.chain))
         .filter_map(|(_, distance)| *distance)
         .collect();
     let mut result = GlobalRefinement {
@@ -1837,7 +1910,7 @@ fn build_initial_families(mut cells: Vec<CellReceptor>, cfg: &FamilyConfig) -> V
             }
         }
         if let Some(seed) = pending {
-            let name = format!("HC:{}:{}:CDR3:{}", seed.hc.v, seed.hc.j, seed.hc.cdr3_nt);
+            let name = if seed.hc.chain == "IGH" { format!("HC:{}:{}:CDR3:{}", seed.hc.v, seed.hc.j, seed.hc.cdr3_nt) } else { format!("{}:{}:{}:CDR3:{}", seed.hc.chain, seed.hc.v, seed.hc.j, seed.hc.cdr3_nt) };
             families.push(Family::new(name, seed));
         }
     }
@@ -1933,68 +2006,13 @@ fn read_vdj_output(dir: &Path, source: &str) -> Result<Vec<CallRow>> {
     // join key is (cell, recombination_id), never recombination_id alone.
     let reconstruction_by_cell_and_id = read_reconstructions(&calls_path)?;
 
-    let f = File::open(&airr_path).with_context(|| format!("open {}", airr_path.display()))?;
-    let mut lines = BufReader::new(f).lines();
-    let header = lines.next().context("empty airr_rearrangements.tsv")??;
-    let names: Vec<&str> = header.split('\t').collect();
-    let index: HashMap<&str, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
-    let req = |name: &str| -> Result<usize> {
-        index.get(name).copied().with_context(|| {
-            format!(
-                "{}: missing required AIRR column {name}",
-                airr_path.display()
-            )
-        })
-    };
-    let cell_i = req("cell_id")?;
-    let id_i = req("lumrik_recombination_id")?;
-    let chain_i = req("locus")?;
-    let v_i = req("v_call")?;
-    let d_i = req("d_call")?;
-    let j_i = req("j_call")?;
-    let c_i = req("c_call")?;
-    let cdr3_i = index
-        .get("cdr3")
-        .copied()
-        .or_else(|| index.get("junction").copied())
-        .with_context(|| format!("{}: missing cdr3/junction", airr_path.display()))?;
-    let observed_i = req("sequence")?;
-    let productive_i = req("productive")?;
-    let max_i = [
-        cell_i,
-        id_i,
-        chain_i,
-        v_i,
-        d_i,
-        j_i,
-        c_i,
-        cdr3_i,
-        observed_i,
-        productive_i,
-    ]
-    .into_iter()
-    .max()
-    .unwrap();
-
     let mut out = Vec::new();
     let mut missing_naive = 0usize;
-    for (line_no, line) in lines.enumerate() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() <= max_i {
-            bail!(
-                "{}:{} has {} fields, need at least {}",
-                airr_path.display(),
-                line_no + 2,
-                fields.len(),
-                max_i + 1
-            );
-        }
-        let cell = fields[cell_i].trim();
-        let id = fields[id_i].trim();
+    for row in sc_vdj::airr::read_airr(&airr_path)? {
+        let get = |key: &str| row.get(key).map(String::as_str).unwrap_or("");
+        let cell = get("cell_id").trim();
+        let id = get("lumrik_recombination_id").trim();
+        if id.is_empty() { bail!("{}: missing Lumrik recombination ID", airr_path.display()); }
         let key = (cell.to_string(), id.to_string());
         let Some(reconstruction) = reconstruction_by_cell_and_id.get(&key) else {
             missing_naive += 1;
@@ -2003,20 +2021,15 @@ fn read_vdj_output(dir: &Path, source: &str) -> Result<Vec<CallRow>> {
         out.push(CallRow {
             cell: scoped_cell_id(source, cell),
             source: source.to_string(),
-            productive: productive_value(fields[productive_i]),
+            productive: productive_value(get("productive")),
             receptor: Receptor {
-                id: id.to_string(),
-                chain: fields[chain_i].to_string(),
-                v: fields[v_i].to_string(),
-                d: fields[d_i].to_string(),
-                j: fields[j_i].to_string(),
-                c: fields[c_i].to_string(),
-                cdr3_nt: fields[cdr3_i].to_string(),
-                naive: reconstruction.naive.clone(),
-                observed: reconstruction.observed_receptor.clone(),
+                id: id.to_string(), chain: get("locus").to_string(),
+                v: get("v_call").to_string(), d: get("d_call").to_string(),
+                j: get("j_call").to_string(), c: get("c_call").to_string(),
+                cdr3_nt: row.get("cdr3").map(String::as_str).unwrap_or_else(|| get("junction")).to_string(),
+                naive: reconstruction.naive.clone(), observed: reconstruction.observed_receptor.clone(),
                 alternative_reconstructions: reconstruction.alternatives,
-                evidence_reads: reconstruction.evidence_reads,
-                support_umis: reconstruction.support_umis,
+                evidence_reads: reconstruction.evidence_reads, support_umis: reconstruction.support_umis,
             },
         });
     }
@@ -2640,12 +2653,12 @@ fn write_unique_cells_and_duplicates(
         let hc: Vec<&CallRow> = cell_calls
             .iter()
             .copied()
-            .filter(|r| r.receptor.chain == "IGH")
+            .filter(|r| ReceptorSystem::is_primary(&r.receptor.chain))
             .collect();
         let lc: Vec<&CallRow> = cell_calls
             .iter()
             .copied()
-            .filter(|r| matches!(r.receptor.chain.as_str(), "IGK" | "IGL"))
+            .filter(|r| ReceptorSystem::is_secondary(&r.receptor.chain))
             .collect();
         let best_hc = best_call(&hc);
         let best_lc = best_call(&lc);
@@ -3742,4 +3755,76 @@ fn write_model_space(
         path.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod reporting_contract_tests {
+    use super::*;
+
+    #[test]
+    fn receptor_plot_contract() {
+        let root = std::env::temp_dir().join(format!("clonomap-plots-{}-{}",
+            std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        for (system, primary, secondary) in [
+            (ReceptorSystem::Bcr, "IGH", "IGK"),
+            (ReceptorSystem::TcrAb, "TRB", "TRA"),
+            (ReceptorSystem::TcrGd, "TRD", "TRG"),
+        ] {
+            let receptor = |chain: &str, cdr3: &str| Receptor {
+                id: format!("{chain}-root"), chain: chain.into(), v: format!("{chain}V1"),
+                d: String::new(), j: format!("{chain}J1"), c: String::new(),
+                cdr3_nt: cdr3.into(), naive: "ACGT".into(), observed: "ACGT".into(),
+                alternative_reconstructions: 1, evidence_reads: 10, support_umis: 2,
+            };
+            let measurement = |n| MutationMeasurement { substitutions: n,
+                substitution_positions: (0..n).collect(), indels: vec![],
+                informative_pairs: 4, matching_pairs: 4-n, identity: (4-n) as f64 / 4.0 };
+            let hc = receptor(primary, "ACGT");
+            let lc = receptor(secondary, "TGCA");
+            let cell = |id: &str, hc: Receptor| CellReceptor { cell_id: id.into(), hc, lc: vec![lc.clone()] };
+            let mut family = Family::new("family", cell("a", hc.clone()));
+            family.members = vec![
+                AlignedCell { cell: cell("a", hc.clone()), hc_mutations: measurement(0) },
+                AlignedCell { cell: cell("b", hc.clone()), hc_mutations: measurement(1) },
+                AlignedCell { cell: cell("c", receptor(primary, "ACGA")), hc_mutations: measurement(2) },
+            ];
+            family.light_clones = vec![LightClone { name: "clone".into(), root: lc.clone(),
+                members: ["a", "b", "c"].iter().map(|id| LightMember {
+                    cell: (*id).into(), receptor: lc.clone(), mutations: measurement(0)
+                }).collect() }];
+            let out = root.join(system.directory());
+            let mut sizes = paired_clonotype_sizes(std::slice::from_ref(&family));
+            sizes.sort_unstable();
+            assert_eq!(sizes, vec![1, 2]);
+            write_receptor_plots(&out, &[family], system, 1, 0.05, false).unwrap();
+            let plots = out.join("plots");
+            let svg = std::fs::read_to_string(plots.join("clonotype_abundance.svg")).unwrap();
+            assert!(svg.contains("Largest clone: 2 cells; 2 paired clonotypes"));
+            assert!(svg.contains(system.directory()));
+            assert_eq!(plots.join(format!("{primary}-root")).is_dir(), system == ReceptorSystem::Bcr);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn status_keeps_run_identity_across_receptor_systems() {
+        let args = Cli::try_parse_from(["clonomap", "--vdj-out", ".", "--out", "."]).unwrap();
+        let mut status = ClonoMapStatus::new(&args);
+        status.public_url = Some("http://localhost:8787".into());
+        let started = status.started_unix_ms;
+        status.stage("loading receptors", "Reading input");
+        assert_eq!(status.server_snapshot().stage, "loading receptors");
+        for system in [ReceptorSystem::Bcr, ReceptorSystem::TcrAb, ReceptorSystem::TcrGd] {
+            status.begin_system(&args, system, Path::new(system.directory()), 2);
+            let snapshot = status.server_snapshot();
+            assert_eq!(snapshot.started_unix_ms, started);
+            assert_eq!(snapshot.public_url.as_deref(), Some("http://localhost:8787"));
+            assert!(snapshot.finished_unix_ms.is_none());
+            assert_eq!(status.receptor_calls, 0);
+            assert!(snapshot.sections.iter().flat_map(|s| &s.metrics).any(|m| m.label == "Receptor system" && m.value == system.directory()));
+            status.receptor_calls = 42;
+        }
+        status.finish();
+        assert!(status.server_snapshot().finished_unix_ms.is_some());
+    }
 }

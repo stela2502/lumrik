@@ -8,7 +8,6 @@ description = "Reusable single-cell primer/read-structure grammar and detector f
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/stela2502/sc_primer"
-homepage = "https://github.com/stela2502/sc_primer"
 documentation = "https://docs.rs/sc_primer"
 keywords = ["single-cell", "primer", "fastq", "rhapsody", "10x"]
 categories = ["science", "parser-implementations"]

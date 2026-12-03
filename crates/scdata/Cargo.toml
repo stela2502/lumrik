@@ -9,7 +9,6 @@ license = "MIT"
 
 documentation = "https://docs.rs/scdata"
 repository = "https://github.com/stela2502/scdata"
-homepage = "https://github.com/stela2502/scdata"
 readme = "README.md"
 
 keywords = ["single-cell", "bioinformatics", "umi", "sparse", "rna-seq"]

@@ -7,7 +7,6 @@ authors = ["Stefan Lang"]
 license = "MIT"
 description = "Read tag storage, serialization, and deduplication utilities for single-cell sequencing workflows."
 repository = "https://github.com/stela2502/read-tag-table"
-homepage = "https://github.com/stela2502/read-tag-table"
 documentation = "https://docs.rs/read-tag-table"
 readme = "README.md"
 

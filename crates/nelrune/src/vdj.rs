@@ -1237,3 +1237,37 @@ pub fn run() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod reporting_contract_tests {
+    use super::*;
+
+    #[test]
+    fn vdj_snapshot_preserves_bcr_tcr_counts_and_completion() {
+        let status = Arc::new(RwLock::new(VdjRunStatus::new(4)));
+        advance_stage(&status, 2, "reconstruction");
+        update_status(&status, |s| {
+            s.bam_records = 1234;
+            s.calls_by_chain = [1, 2, 3, 4, 5, 6, 7];
+            s.receptor_evidence_cells = [11, 12, 13, 14, 15, 16, 17];
+            s.recombinations = 28;
+            s.productive = 14;
+        });
+        let snapshot = status.read().unwrap().server_snapshot();
+        assert_eq!(snapshot.stage, "reconstruction");
+        assert!(snapshot.finished_unix_ms.is_none());
+        for (label, value) in [
+            ("BAM records", "1234"),
+            ("IGH / IGK / IGL", "1 / 2 / 3"),
+            ("TRA / TRB / TRG / TRD", "4 / 5 / 6 / 7"),
+            ("TRA / TRB / TRG / TRD evidence cells", "14 / 15 / 16 / 17"),
+            ("Productive", "14 (50.0%)"),
+        ] {
+            assert!(snapshot.sections.iter().flat_map(|s| &s.metrics).any(|m| m.label == label && m.value == value), "missing metric {label}: {value}");
+        }
+        finish_status(&status, "complete");
+        let final_snapshot = status.read().unwrap().server_snapshot();
+        assert_eq!(final_snapshot.stage, "complete");
+        assert!(final_snapshot.finished_unix_ms.unwrap() >= snapshot.started_unix_ms);
+    }
+}

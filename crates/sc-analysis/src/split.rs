@@ -2,19 +2,24 @@
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use sc_anndata::{AnnData, Column, Matrix, Table};
-use std::{collections::BTreeMap, fs, path::PathBuf, time::Instant};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::PathBuf, time::Instant};
 
 #[derive(Args, Debug)]
 pub struct SplitCli {
     /// Source H5AD; never modified.
     #[arg(long)]
     data: lumrik_clap::ReadableFile,
-    /// obs column whose distinct values define the outputs.
-    #[arg(long)]
+    /// obs column whose values define groups or the combined selection.
+    #[arg(long, visible_alias = "column")]
     by: String,
-    /// Destination directory; existing files are never overwritten.
-    #[arg(long, default_value = "split")]
-    out: lumrik_clap::OutputDir,
+    /// Retain these values together in one H5AD instead of splitting by group.
+    /// Values are exact, case-sensitive matches; all must exist.
+    #[arg(long, num_args = 1.., requires = "out")]
+    subset: Vec<String>,
+    /// Output directory (default: split), or one .h5ad file with --subset.
+    /// Existing files are never overwritten. Required with --subset.
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 fn subset_column(c: &Column, rows: &[usize]) -> Column {
@@ -22,6 +27,14 @@ fn subset_column(c: &Column, rows: &[usize]) -> Column {
         Column::String(v) => Column::String(rows.iter().map(|&i| v[i].clone()).collect()),
         Column::F64(v) => Column::F64(rows.iter().map(|&i| v[i]).collect()),
         Column::I64(v) => Column::I64(rows.iter().map(|&i| v[i]).collect()),
+        Column::I8(v) => Column::I8(rows.iter().map(|&i| v[i]).collect()),
+        Column::I16(v) => Column::I16(rows.iter().map(|&i| v[i]).collect()),
+        Column::I32(v) => Column::I32(rows.iter().map(|&i| v[i]).collect()),
+        Column::U8(v) => Column::U8(rows.iter().map(|&i| v[i]).collect()),
+        Column::U16(v) => Column::U16(rows.iter().map(|&i| v[i]).collect()),
+        Column::U32(v) => Column::U32(rows.iter().map(|&i| v[i]).collect()),
+        Column::U64(v) => Column::U64(rows.iter().map(|&i| v[i]).collect()),
+        Column::F32(v) => Column::F32(rows.iter().map(|&i| v[i]).collect()),
         Column::Bool(v) => Column::Bool(rows.iter().map(|&i| v[i]).collect()),
         Column::NullableString(v) => Column::NullableString(rows.iter().map(|&i| v[i].clone()).collect()),
         Column::NullableI64(v) => Column::NullableI64(rows.iter().map(|&i| v[i]).collect()),
@@ -71,6 +84,12 @@ fn safe_name(value: &str) -> String {
 
 pub fn run_split(cli: SplitCli) -> Result<()> {
     let started = Instant::now();
+    let out = cli.out.clone().unwrap_or_else(|| PathBuf::from("split"));
+    if !cli.subset.is_empty() {
+        ensure!(out.extension().and_then(|e| e.to_str()) == Some("h5ad"),
+            "--subset requires --out pointing to a .h5ad file");
+        ensure!(!out.exists(), "Output already exists: {}. Nothing overwritten.", out.display());
+    }
     eprintln!("[1/4] Opening H5AD: {}", cli.data.display());
     ensure!(cli.data.is_file(), "Input H5AD not found: {}", cli.data.display());
     let source = hdf5::File::open(&cli.data)?;
@@ -114,14 +133,31 @@ pub fn run_split(cli: SplitCli) -> Result<()> {
     ensure!(!groups.is_empty(), "No cells to split");
     eprintln!("      Found {} groups covering {} cells", groups.len(), adata.obs.len());
     let mut destinations = Vec::new();
-    for (label, rows) in &groups {
-        let dest = cli.out.join(format!("{}.h5ad", safe_name(label)));
-        ensure!(!dest.exists(), "Output already exists: {}. Nothing overwritten; choose a different --out.", dest.display());
-        ensure!(!destinations.iter().any(|(other, _, _): &(PathBuf, String, Vec<usize>)| other == &dest), "Distinct values produce the same filename: {}. Rename labels first.", dest.display());
-        destinations.push((dest, label.clone(), rows.clone()));
+    if !cli.subset.is_empty() {
+        let requested: BTreeSet<&str> = cli.subset.iter().map(String::as_str).collect();
+        let missing: Vec<_> = requested.iter().filter(|v| !groups.contains_key(**v)).collect();
+        ensure!(missing.is_empty(), "Requested values not found in obs/{}: {:?}. No outputs created.", cli.by, missing);
+        let mut rows = Vec::new();
+        for value in requested {
+            let selected = &groups[value];
+            eprintln!("      {:>6} cells | {}", selected.len(), value);
+            rows.extend_from_slice(selected);
+        }
+        rows.sort_unstable();
+        destinations.push((out.clone(), "combined subset".to_owned(), rows));
+    } else {
+        for (label, rows) in &groups {
+            let dest = out.join(format!("{}.h5ad", safe_name(label)));
+            ensure!(!dest.exists(), "Output already exists: {}. Nothing overwritten; choose a different --out.", dest.display());
+            ensure!(!destinations.iter().any(|(other, _, _): &(PathBuf, String, Vec<usize>)| other == &dest), "Distinct values produce the same filename: {}. Rename labels first.", dest.display());
+            destinations.push((dest, label.clone(), rows.clone()));
+        }
     }
-    fs::create_dir_all(&cli.out).with_context(|| format!("creating {}", cli.out.display()))?;
-    eprintln!("[3/4] Writing {} split H5AD files", destinations.len());
+    let directory = if cli.subset.is_empty() { Some(out.as_path()) } else { out.parent().filter(|p| !p.as_os_str().is_empty()) };
+    if let Some(directory) = directory {
+        fs::create_dir_all(directory).with_context(|| format!("creating {}", directory.display()))?;
+    }
+    eprintln!("[3/4] Writing {} H5AD files", destinations.len());
     let total_files = destinations.len();
     let mut written_cells = 0usize;
     for (dest, label, rows) in destinations {

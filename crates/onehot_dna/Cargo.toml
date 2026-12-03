@@ -8,7 +8,6 @@ description = "Fixed-length one-hot DNA encoding for barcode matching and correc
 license = "MIT"
 
 repository = "https://github.com/stela2502/onehot_dna"
-homepage = "https://github.com/stela2502/onehot_dna"
 documentation = "https://docs.rs/onehot_dna"
 
 readme = "README.md"
