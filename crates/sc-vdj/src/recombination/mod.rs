@@ -285,6 +285,7 @@ pub(crate) fn process_chain_work_report(
     let mut count = |key, n| *counts.entry(key).or_default() += n;
     count("cells_attempted", 1);
 
+    let phase_started = std::time::Instant::now();
     let summaries = work.cell.summaries_for_chain(work.chain);
 
     count("summaries_attempted", summaries.len());
@@ -296,51 +297,10 @@ pub(crate) fn process_chain_work_report(
         })
         .collect();
 
-    if calls.is_empty() {
-        let has_kind = |s: &ReceptorSequenceEvidence, kind| s.segment_ids().any(|id| work.index.segment(id).is_some_and(|seg| seg.kind == kind));
-        if summaries.iter().any(|s| has_kind(s, SegmentKind::J) || has_kind(s, SegmentKind::C)) {
-            let unknown = work.cell.unknown_for_chain(work.chain);
-            // Prepare each orientation once per cell/chain, not once per seed.
-            let prepared: Vec<_> = unknown.iter().map(|(id, part, umi)| (*id,
-                [false, true].map(|reverse| ReceptorSequenceEvidence::from_part(part, &[], reverse, work.index, work.min_overlap, umi.as_deref())))).collect();
-            'seeds: for (i, seed) in summaries.iter().enumerate().filter(|(_, s)| has_kind(s, SegmentKind::V)) {
-                let mut model = seed.clone();
-                let mut used = std::collections::HashSet::new();
-                let mut used_unknown = std::collections::HashSet::new();
-                // Try identification only after a merge, and only at a J/C endpoint.
-                let mut check = |model: &ReceptorSequenceEvidence| {
-                    if !has_kind(model, SegmentKind::J) && !has_kind(model, SegmentKind::C) { return false; }
-                    if let Ok(call) = identify_summary_result_mode(model, work.index, work.chain, true) {
-                        if !call.cdr3.is_empty() { calls.push(call); count("sequence_rescued", 1); return true; }
-                    }
-                    false
-                };
-                loop {
-                    let mut changed = false;
-                    for (j, other) in summaries.iter().enumerate() {
-                        if i == j || used.contains(&j) { continue; }
-                        if model.rescue_extend(other, work.index, work.min_overlap).is_some() {
-                            used.insert(j); changed = true;
-                            if check(&model) { break 'seeds; }
-                        }
-                    }
-                    for (j, (id, orientations)) in prepared.iter().enumerate() {
-                        if used_unknown.contains(&j) { continue; }
-                        for other in orientations {
-                            if let Some((offset, matches)) = model.rescue_extend(other, work.index, work.min_overlap) {
-                                crate::cell_report::event(*id, "unknown_rescue", "EXTENDED", || format!("chain={} model={i} offset={offset} matches={matches}", work.chain));
-                                used_unknown.insert(j); changed = true;
-                                if check(&model) { break 'seeds; }
-                                break;
-                            }
-                        }
-                    }
-                    if !changed { break; }
-                }
-            }
-        }
-    }
-
+    count("diagnostic_direct_ns", phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+    let phase_started = std::time::Instant::now();
+    count("diagnostic_rescue_ns", phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+    let phase_started = std::time::Instant::now();
     // The transient summary count may exceed two because unlinked fragments are
     // intentionally kept apart.  A cell cannot retain two resolved calls for the
     // same V-(D)-J recombination merely because their reconstructed junctions differ.
@@ -362,6 +322,7 @@ pub(crate) fn process_chain_work_report(
     count(if calls.is_empty() { "cells_without_call" } else { "cells_with_call" }, 1);
 
     rescue_missing_constant_regions(&mut calls, work.cell, work.index, work.chain);
+    count("diagnostic_finalize_ns", phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
     calls
 }
 
@@ -444,6 +405,18 @@ fn identify_summary_result(
     assembled: &ReceptorSequenceEvidence, index: &VdjIndex, chain: Chain,
 ) -> std::result::Result<Recombination, &'static str> {
     identify_summary_result_mode(assembled, index, chain, false)
+}
+
+/// A complete seed needs a real junction and a supported downstream C alignment.
+pub(crate) fn supported_complete_summary(assembled: &ReceptorSequenceEvidence, index: &VdjIndex, chain: Chain) -> bool {
+    let Ok(call) = identify_summary_result(assembled, index, chain) else { return false; };
+    if call.airr_junction.is_empty() { return false; }
+    let Some(c) = call.constant else { return false; };
+    if c.supporting_features < 1 { return false; }
+    let tail = &call.observed_receptor_sequence[call.observed_rearrangement.len()..];
+    let aln = local_alignment(tail, &c.sequence);
+    let span = aln.query_end - aln.query_start;
+    span >= 24 && aln.reference_end - aln.reference_start >= 24 && aln.score >= (span as i32 * 16 / 10)
 }
 
 fn identify_summary_result_mode(
@@ -1343,7 +1316,7 @@ mod tests {
             ]).unwrap();
             let mut evidence = ReceptorSequenceEvidence::default();
             for (i, base) in b"ACGT".iter().enumerate() {
-                evidence.base_counts[i] = observed.iter().map(|x| u16::from(x == base)).collect();
+                evidence.base_counts[i] = observed.iter().map(|x| u32::from(x == base)).collect();
                 evidence.base_max_qual[i] = vec![40; observed.len()];
             }
             assert_eq!(identify_summary_result(&ReceptorSequenceEvidence::default(), &index, chain).unwrap_err(), "reject_empty_consensus");

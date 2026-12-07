@@ -1,0 +1,1155 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+cmd__addr2line /root/.debug/.build-id/86/53f21224b356811afce91cb09e501c52d5f061/elf: could not read first record
+cmd__addr2line /root/.debug/.build-id/86/53f21224b356811afce91cb09e501c52d5f061/elf: could not read first record
+cmd__addr2line /root/.debug/.build-id/86/53f21224b356811afce91cb09e501c52d5f061/elf: could not read first record
+#
+# Total Lost Samples: 0
+#
+# Samples: 2K of event 'cpu/cycles/P'
+# Event count (approx.): 107448758495
+#
+# Children      Self  Command  Shared Object      Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  ........  .......  .................  .......................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+  [31m  60.13%[m  [31m  59.53%[m  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::try_consume
+            |          
+            |--[31m15.60%[m--<sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::try_consume
+            |          sc_vdj::cellrep::summary::needleman_wunsch_overlap (inlined)
+            |          |          
+            |          |--[32m2.41%[m--<u8>::to_ascii_uppercase (inlined)
+            |          |          |          
+            |          |           --[32m1.96%[m--<u8>::is_ascii_lowercase (inlined)
+            |          |          
+            |          |--[32m1.56%[m--<core::ops::range::RangeInclusive<usize> as core::iter::traits::iterator::Iterator>::next (inlined)
+            |          |          |          
+            |          |           --[32m1.06%[m--<core::ops::range::RangeInclusive<usize>>::is_empty (inlined)
+            |          |                     <usize as core::cmp::PartialOrd>::le (inlined)
+            |          |          
+            |           --[32m0.65%[m--<alloc::vec::Vec<i32> as core::ops::index::Index<usize>>::index (inlined)
+            |                     <[i32] as core::ops::index::Index<usize>>::index (inlined)
+            |                     <usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+            |          
+             --[32m3.18%[m--0x59
+                       <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::try_consume
+                       sc_vdj::cellrep::summary::needleman_wunsch_overlap (inlined)
+                       |          
+                       |--[32m2.20%[m--<alloc::vec::Vec<i32> as core::ops::index::Index<usize>>::index (inlined)
+                       |          <[i32] as core::ops::index::Index<usize>>::index (inlined)
+                       |          <usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+                       |          
+                        --[32m0.98%[m--<alloc::vec::Vec<i32> as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+                                  <[i32] as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+                                  <usize as core::slice::index::SliceIndex<[i32]>>::index_mut (inlined)
+
+  [31m  19.54%[m     0.00%  nelrune  nelrune            [.] sc_vdj::cellrep::summary::needleman_wunsch_overlap (inlined)
+            |
+            ---sc_vdj::cellrep::summary::needleman_wunsch_overlap (inlined)
+               |          
+               |--[32m3.26%[m--<alloc::vec::Vec<i32> as core::ops::index::Index<usize>>::index (inlined)
+               |          <[i32] as core::ops::index::Index<usize>>::index (inlined)
+               |          <usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+               |          
+               |--[32m2.41%[m--<u8>::to_ascii_uppercase (inlined)
+               |          |          
+               |           --[32m1.96%[m--<u8>::is_ascii_lowercase (inlined)
+               |          
+               |--[32m1.56%[m--<core::ops::range::RangeInclusive<usize> as core::iter::traits::iterator::Iterator>::next (inlined)
+               |          |          
+               |           --[32m1.06%[m--<core::ops::range::RangeInclusive<usize>>::is_empty (inlined)
+               |                     <usize as core::cmp::PartialOrd>::le (inlined)
+               |          
+                --[32m1.38%[m--<alloc::vec::Vec<i32> as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+                          <[i32] as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+                          <usize as core::slice::index::SliceIndex<[i32]>>::index_mut (inlined)
+
+  [32m   4.74%[m  [32m   4.74%[m  nelrune  nelrune            [.] sc_vdj::cellrep::summary::insert_umi
+  [32m   3.38%[m     0.00%  nelrune  [unknown]          [.] 0x0000000000000059
+            |
+            ---0x59
+               |          
+                --[32m3.18%[m--<sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::try_consume
+                          sc_vdj::cellrep::summary::needleman_wunsch_overlap (inlined)
+                          |          
+                          |--[32m2.20%[m--<alloc::vec::Vec<i32> as core::ops::index::Index<usize>>::index (inlined)
+                          |          <[i32] as core::ops::index::Index<usize>>::index (inlined)
+                          |          <usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+                          |          
+                           --[32m0.98%[m--<alloc::vec::Vec<i32> as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+                                     <[i32] as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+                                     <usize as core::slice::index::SliceIndex<[i32]>>::index_mut (inlined)
+
+  [32m   3.26%[m     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<i32> as core::ops::index::Index<usize>>::index (inlined)
+            |
+            ---<alloc::vec::Vec<i32> as core::ops::index::Index<usize>>::index (inlined)
+               <[i32] as core::ops::index::Index<usize>>::index (inlined)
+               <usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+
+  [32m   3.26%[m     0.00%  nelrune  nelrune            [.] <[i32] as core::ops::index::Index<usize>>::index (inlined)
+            |
+            ---<[i32] as core::ops::index::Index<usize>>::index (inlined)
+               <usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+
+  [32m   3.26%[m     0.00%  nelrune  nelrune            [.] <usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+            |
+            ---<usize as core::slice::index::SliceIndex<[i32]>>::index (inlined)
+
+  [32m   2.91%[m  [32m   2.91%[m  nelrune  libc.so.6          [.] __memcmp_evex_movbe
+            |          
+             --[32m2.86%[m--__memcmp_evex_movbe
+
+  [32m   2.41%[m     0.00%  nelrune  nelrune            [.] <u8>::to_ascii_uppercase (inlined)
+            |
+            ---<u8>::to_ascii_uppercase (inlined)
+               |          
+                --[32m1.96%[m--<u8>::is_ascii_lowercase (inlined)
+
+  [32m   2.12%[m  [32m   2.12%[m  nelrune  nelrune            [.] <onehot_dna::OneHotSequence>::compatibility_counts
+            |          
+             --[32m1.39%[m--<onehot_dna::OneHotSequence>::compatibility_counts
+                       |          
+                        --[32m0.66%[m--<onehot_dna::OneHotSequence>::packed_pair_at (inlined)
+
+  [32m   2.01%[m  [32m   2.01%[m  nelrune  nelrune            [.] <core::str::lossy::Utf8Chunks as core::iter::traits::iterator::Iterator>::next
+  [32m   1.96%[m     0.00%  nelrune  nelrune            [.] <u8>::is_ascii_lowercase (inlined)
+            |
+            ---<u8>::is_ascii_lowercase (inlined)
+
+  [32m   1.96%[m  [32m   1.96%[m  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::consensus
+  [32m   1.91%[m  [32m   1.76%[m  nelrune  libc.so.6          [.] _int_malloc
+            |          
+             --[32m1.61%[m--_int_malloc
+
+  [32m   1.89%[m     0.00%  nelrune  [kernel.kallsyms]  [.] do_syscall_64
+            |          
+             --[32m1.89%[m--do_syscall_64
+                       x64_sys_call
+                       |          
+                        --[32m1.72%[m--__x64_sys_write
+                                  ksys_write
+                                  |          
+                                   --[32m1.62%[m--vfs_write
+                                             |          
+                                             |--[32m1.10%[m--ext4_file_write_iter
+                                             |          ext4_buffered_write_iter
+                                             |          |          
+                                             |           --[32m0.95%[m--generic_perform_write
+                                             |                     |          
+                                             |                      --[32m0.70%[m--ext4_da_write_begin
+                                             |                                |          
+                                             |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                                             |          
+                                              --[32m0.53%[m--__fsnotify_parent
+                                                        fsnotify
+                                                        send_to_group
+                                                        fanotify_handle_event
+
+  [32m   1.89%[m     0.00%  nelrune  [kernel.kallsyms]  [.] entry_SYSCALL_64_after_hwframe
+            |
+            ---entry_SYSCALL_64_after_hwframe
+               do_syscall_64
+               x64_sys_call
+               |          
+                --[32m1.72%[m--__x64_sys_write
+                          ksys_write
+                          |          
+                           --[32m1.62%[m--vfs_write
+                                     |          
+                                     |--[32m1.10%[m--ext4_file_write_iter
+                                     |          ext4_buffered_write_iter
+                                     |          |          
+                                     |           --[32m0.95%[m--generic_perform_write
+                                     |                     |          
+                                     |                      --[32m0.70%[m--ext4_da_write_begin
+                                     |                                |          
+                                     |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                                     |          
+                                      --[32m0.53%[m--__fsnotify_parent
+                                                fsnotify
+                                                send_to_group
+                                                fanotify_handle_event
+
+  [32m   1.89%[m     0.05%  nelrune  [kernel.kallsyms]  [.] x64_sys_call
+            |          
+             --[32m1.84%[m--x64_sys_call
+                       |          
+                        --[32m1.72%[m--__x64_sys_write
+                                  ksys_write
+                                  |          
+                                   --[32m1.62%[m--vfs_write
+                                             |          
+                                             |--[32m1.10%[m--ext4_file_write_iter
+                                             |          ext4_buffered_write_iter
+                                             |          |          
+                                             |           --[32m0.95%[m--generic_perform_write
+                                             |                     |          
+                                             |                      --[32m0.70%[m--ext4_da_write_begin
+                                             |                                |          
+                                             |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                                             |          
+                                              --[32m0.53%[m--__fsnotify_parent
+                                                        fsnotify
+                                                        send_to_group
+                                                        fanotify_handle_event
+
+  [32m   1.75%[m     0.00%  nelrune  libc.so.6          [.] __syscall_cancel
+            |
+            ---__syscall_cancel
+               __internal_syscall_cancel (inlined)
+               |          
+                --[32m1.74%[m--__syscall_cancel_arch_end
+                          |          
+                           --[32m1.74%[m--entry_SYSCALL_64_after_hwframe
+                                     do_syscall_64
+                                     x64_sys_call
+                                     |          
+                                      --[32m1.72%[m--__x64_sys_write
+                                                ksys_write
+                                                |          
+                                                 --[32m1.62%[m--vfs_write
+                                                           |          
+                                                           |--[32m1.10%[m--ext4_file_write_iter
+                                                           |          ext4_buffered_write_iter
+                                                           |          |          
+                                                           |           --[32m0.95%[m--generic_perform_write
+                                                           |                     |          
+                                                           |                      --[32m0.70%[m--ext4_da_write_begin
+                                                           |                                |          
+                                                           |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                                                           |          
+                                                            --[32m0.53%[m--__fsnotify_parent
+                                                                      fsnotify
+                                                                      send_to_group
+                                                                      fanotify_handle_event
+
+  [32m   1.75%[m     0.00%  nelrune  libc.so.6          [.] __internal_syscall_cancel (inlined)
+            |
+            ---__internal_syscall_cancel (inlined)
+               |          
+                --[32m1.74%[m--__syscall_cancel_arch_end
+                          |          
+                           --[32m1.74%[m--entry_SYSCALL_64_after_hwframe
+                                     do_syscall_64
+                                     x64_sys_call
+                                     |          
+                                      --[32m1.72%[m--__x64_sys_write
+                                                ksys_write
+                                                |          
+                                                 --[32m1.62%[m--vfs_write
+                                                           |          
+                                                           |--[32m1.10%[m--ext4_file_write_iter
+                                                           |          ext4_buffered_write_iter
+                                                           |          |          
+                                                           |           --[32m0.95%[m--generic_perform_write
+                                                           |                     |          
+                                                           |                      --[32m0.70%[m--ext4_da_write_begin
+                                                           |                                |          
+                                                           |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                                                           |          
+                                                            --[32m0.53%[m--__fsnotify_parent
+                                                                      fsnotify
+                                                                      send_to_group
+                                                                      fanotify_handle_event
+
+  [32m   1.74%[m     0.00%  nelrune  libc.so.6          [.] __syscall_cancel_arch_end
+            |
+            ---__syscall_cancel_arch_end
+               |          
+                --[32m1.74%[m--entry_SYSCALL_64_after_hwframe
+                          do_syscall_64
+                          x64_sys_call
+                          |          
+                           --[32m1.72%[m--__x64_sys_write
+                                     ksys_write
+                                     |          
+                                      --[32m1.62%[m--vfs_write
+                                                |          
+                                                |--[32m1.10%[m--ext4_file_write_iter
+                                                |          ext4_buffered_write_iter
+                                                |          |          
+                                                |           --[32m0.95%[m--generic_perform_write
+                                                |                     |          
+                                                |                      --[32m0.70%[m--ext4_da_write_begin
+                                                |                                |          
+                                                |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                                                |          
+                                                 --[32m0.53%[m--__fsnotify_parent
+                                                           fsnotify
+                                                           send_to_group
+                                                           fanotify_handle_event
+
+  [32m   1.72%[m     0.00%  nelrune  libc.so.6          [.] __GI___libc_write
+            |
+            ---__GI___libc_write
+               __syscall_cancel
+               __internal_syscall_cancel (inlined)
+               __syscall_cancel_arch_end
+               entry_SYSCALL_64_after_hwframe
+               do_syscall_64
+               x64_sys_call
+               __x64_sys_write
+               ksys_write
+               |          
+                --[32m1.62%[m--vfs_write
+                          |          
+                          |--[32m1.10%[m--ext4_file_write_iter
+                          |          ext4_buffered_write_iter
+                          |          |          
+                          |           --[32m0.95%[m--generic_perform_write
+                          |                     |          
+                          |                      --[32m0.70%[m--ext4_da_write_begin
+                          |                                |          
+                          |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                          |          
+                           --[32m0.53%[m--__fsnotify_parent
+                                     fsnotify
+                                     send_to_group
+                                     fanotify_handle_event
+
+  [32m   1.72%[m     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_write
+            |
+            ---__x64_sys_write
+               ksys_write
+               |          
+                --[32m1.62%[m--vfs_write
+                          |          
+                          |--[32m1.10%[m--ext4_file_write_iter
+                          |          ext4_buffered_write_iter
+                          |          |          
+                          |           --[32m0.95%[m--generic_perform_write
+                          |                     |          
+                          |                      --[32m0.70%[m--ext4_da_write_begin
+                          |                                |          
+                          |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                          |          
+                           --[32m0.53%[m--__fsnotify_parent
+                                     fsnotify
+                                     send_to_group
+                                     fanotify_handle_event
+
+  [32m   1.72%[m     0.00%  nelrune  [kernel.kallsyms]  [.] ksys_write
+            |
+            ---ksys_write
+               |          
+                --[32m1.62%[m--vfs_write
+                          |          
+                          |--[32m1.10%[m--ext4_file_write_iter
+                          |          ext4_buffered_write_iter
+                          |          |          
+                          |           --[32m0.95%[m--generic_perform_write
+                          |                     |          
+                          |                      --[32m0.70%[m--ext4_da_write_begin
+                          |                                |          
+                          |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+                          |          
+                           --[32m0.53%[m--__fsnotify_parent
+                                     fsnotify
+                                     send_to_group
+                                     fanotify_handle_event
+
+  [32m   1.62%[m     0.00%  nelrune  [kernel.kallsyms]  [.] vfs_write
+            |
+            ---vfs_write
+               |          
+               |--[32m1.10%[m--ext4_file_write_iter
+               |          ext4_buffered_write_iter
+               |          |          
+               |           --[32m0.95%[m--generic_perform_write
+               |                     |          
+               |                      --[32m0.70%[m--ext4_da_write_begin
+               |                                |          
+               |                                 --[32m0.50%[m--__filemap_get_folio_mpol
+               |          
+                --[32m0.53%[m--__fsnotify_parent
+                          fsnotify
+                          send_to_group
+                          fanotify_handle_event
+
+  [32m   1.56%[m     0.00%  nelrune  nelrune            [.] <core::ops::range::RangeInclusive<usize> as core::iter::traits::iterator::Iterator>::next (inlined)
+            |
+            ---<core::ops::range::RangeInclusive<usize> as core::iter::traits::iterator::Iterator>::next (inlined)
+               |          
+                --[32m1.06%[m--<core::ops::range::RangeInclusive<usize>>::is_empty (inlined)
+                          <usize as core::cmp::PartialOrd>::le (inlined)
+
+  [32m   1.38%[m     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<i32> as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+            |
+            ---<alloc::vec::Vec<i32> as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+               <[i32] as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+               <usize as core::slice::index::SliceIndex<[i32]>>::index_mut (inlined)
+
+  [32m   1.38%[m     0.00%  nelrune  nelrune            [.] <[i32] as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+            |
+            ---<[i32] as core::ops::index::IndexMut<usize>>::index_mut (inlined)
+               <usize as core::slice::index::SliceIndex<[i32]>>::index_mut (inlined)
+
+  [32m   1.38%[m     0.00%  nelrune  nelrune            [.] <usize as core::slice::index::SliceIndex<[i32]>>::index_mut (inlined)
+            |
+            ---<usize as core::slice::index::SliceIndex<[i32]>>::index_mut (inlined)
+
+  [32m   1.30%[m  [32m   1.20%[m  nelrune  nelrune            [.] sc_primer::read_tag::hex_decode
+  [32m   1.20%[m     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_file_write_iter
+            |
+            ---ext4_file_write_iter
+               |          
+                --[32m1.10%[m--ext4_buffered_write_iter
+                          |          
+                           --[32m0.95%[m--generic_perform_write
+                                     |          
+                                      --[32m0.70%[m--ext4_da_write_begin
+                                                |          
+                                                 --[32m0.50%[m--__filemap_get_folio_mpol
+
+  [32m   1.11%[m  [32m   0.86%[m  nelrune  libc.so.6          [.] __libc_malloc2
+            |          
+             --[32m1.06%[m--__libc_malloc2
+
+  [32m   1.10%[m  [32m   1.05%[m  nelrune  libc.so.6          [.] _int_free_merge_chunk
+            |          
+             --[32m0.85%[m--_int_free_merge_chunk
+
+  [32m   1.10%[m     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_buffered_write_iter
+            |
+            ---ext4_buffered_write_iter
+               |          
+                --[32m0.95%[m--generic_perform_write
+                          |          
+                           --[32m0.70%[m--ext4_da_write_begin
+                                     |          
+                                      --[32m0.50%[m--__filemap_get_folio_mpol
+
+  [32m   1.08%[m  [32m   1.08%[m  nelrune  nelrune            [.] sc_vdj::cell_report::line
+  [32m   1.06%[m     0.00%  nelrune  nelrune            [.] <core::ops::range::RangeInclusive<usize>>::is_empty (inlined)
+            |
+            ---<core::ops::range::RangeInclusive<usize>>::is_empty (inlined)
+               <usize as core::cmp::PartialOrd>::le (inlined)
+
+  [32m   1.06%[m     0.00%  nelrune  nelrune            [.] <usize as core::cmp::PartialOrd>::le (inlined)
+            |
+            ---<usize as core::cmp::PartialOrd>::le (inlined)
+
+  [32m   1.00%[m  [32m   1.00%[m  nelrune  libc.so.6          [.] __memset_avx512_unaligned_erms
+            |          
+             --[32m0.50%[m--__memset_avx512_unaligned_erms
+
+  [32m   0.95%[m  [32m   0.55%[m  nelrune  libc.so.6          [.] _int_free_chunk
+            |          
+             --[32m0.90%[m--_int_free_chunk
+
+  [32m   0.95%[m     0.05%  nelrune  [kernel.kallsyms]  [.] generic_perform_write
+            |          
+             --[32m0.90%[m--generic_perform_write
+                       |          
+                        --[32m0.70%[m--ext4_da_write_begin
+                                  |          
+                                   --[32m0.50%[m--__filemap_get_folio_mpol
+
+  [32m   0.95%[m  [32m   0.95%[m  nelrune  nelrune            [.] core::str::converts::from_utf8
+  [32m   0.90%[m  [32m   0.90%[m  nelrune  nelrune            [.] sc_vdj::cellrep::summary::fast_anchor_offset
+  [32m   0.86%[m  [32m   0.86%[m  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::mapping_sequence
+  [32m   0.77%[m  [32m   0.77%[m  nelrune  nelrune            [.] <sc_vdj::index::VdjIndex>::overlapping
+  [32m   0.76%[m  [32m   0.76%[m  nelrune  nelrune            [.] inflate_fast
+  [32m   0.75%[m  [32m   0.70%[m  nelrune  libc.so.6          [.] __memmove_avx512_unaligned_erms
+            |          
+             --[32m0.55%[m--__memmove_avx512_unaligned_erms
+
+  [32m   0.73%[m     0.00%  nelrune  nelrune            [.] <onehot_dna::OneHotSequence>::packed_pair_at (inlined)
+            |
+            ---<onehot_dna::OneHotSequence>::packed_pair_at (inlined)
+
+  [32m   0.70%[m     0.05%  nelrune  [kernel.kallsyms]  [.] ext4_da_write_begin
+            |          
+             --[32m0.65%[m--ext4_da_write_begin
+
+  [32m   0.65%[m  [32m   0.65%[m  nelrune  libc.so.6          [.] cfree@GLIBC_2.2.5
+  [32m   0.65%[m  [32m   0.65%[m  nelrune  libc.so.6          [.] malloc
+  [32m   0.65%[m  [32m   0.60%[m  nelrune  nelrune            [.] <alloc::vec::Vec<u8> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u8, core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}>>>::from_iter
+  [32m   0.60%[m  [32m   0.55%[m  nelrune  nelrune            [.] <alloc::vec::Vec<alloc::vec::Vec<u8>> as core::clone::Clone>::clone
+  [32m   0.53%[m     0.00%  nelrune  [kernel.kallsyms]  [.] __fsnotify_parent
+            |
+            ---__fsnotify_parent
+               |          
+                --[32m0.53%[m--fsnotify
+                          send_to_group
+                          fanotify_handle_event
+
+  [32m   0.53%[m     0.05%  nelrune  [kernel.kallsyms]  [.] send_to_group
+  [32m   0.53%[m     0.00%  nelrune  [kernel.kallsyms]  [.] fsnotify
+            |
+            ---fsnotify
+               send_to_group
+               fanotify_handle_event
+
+  [32m   0.53%[m     0.00%  nelrune  [kernel.kallsyms]  [.] fanotify_handle_event
+            |
+            ---fanotify_handle_event
+
+  [32m   0.51%[m     0.40%  nelrune  nelrune            [.] alloc::fmt::format::format_inner
+  [32m   0.50%[m     0.00%  nelrune  [kernel.kallsyms]  [.] __filemap_get_folio_mpol
+            |
+            ---__filemap_get_folio_mpol
+
+     0.50%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::with_capacity_zeroed_in (inlined)
+     0.50%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::try_allocate_in (inlined)
+     0.50%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global as core::alloc::Allocator>::allocate_zeroed (inlined)
+     0.50%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl (inlined)
+     0.50%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl_runtime (inlined)
+     0.50%     0.00%  nelrune  nelrune            [.] alloc::alloc::alloc_zeroed (inlined)
+     0.49%     0.29%  nelrune  libc.so.6          [.] realloc
+     0.45%     0.45%  nelrune  nelrune            [.] <onehot_dna::OneHotSequence>::from_masks
+     0.45%     0.00%  nelrune  nelrune            [.] alloc::vec::from_elem::<i32> (inlined)
+     0.45%     0.00%  nelrune  nelrune            [.] <i32 as alloc::vec::spec_from_elem::SpecFromElem>::from_elem::<alloc::alloc::Global> (inlined)
+     0.45%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVec<i32>>::with_capacity_zeroed_in (inlined)
+     0.44%     0.20%  nelrune  nelrune            [.] core::fmt::write
+     0.43%     0.43%  nelrune  nelrune            [.] crc32_z
+     0.41%     0.05%  nelrune  [kernel.kallsyms]  [.] fanotify_alloc_event
+     0.41%     0.00%  nelrune  [kernel.kallsyms]  [.] fanotify_alloc_name_event.constprop.0
+     0.36%     0.05%  nelrune  [kernel.kallsyms]  [.] __kmalloc_noprof
+     0.35%     0.00%  nelrune  [unknown]          [.] 0x0000000000000057
+     0.35%     0.20%  nelrune  libc.so.6          [.] _int_realloc
+     0.35%     0.00%  nelrune  [kernel.kallsyms]  [.] asm_sysvec_apic_timer_interrupt
+     0.35%     0.00%  nelrune  [kernel.kallsyms]  [.] sysvec_apic_timer_interrupt
+     0.35%     0.05%  nelrune  [kernel.kallsyms]  [.] __hrtimer_run_queues
+     0.35%     0.00%  nelrune  [kernel.kallsyms]  [.] __sysvec_apic_timer_interrupt
+     0.35%     0.00%  nelrune  [kernel.kallsyms]  [.] hrtimer_interrupt
+     0.35%     0.35%  nelrune  nelrune            [.] <sc_vdj::index::VdjIndex>::intronic_constant_overlapping
+     0.30%     0.25%  nelrune  nelrune            [.] <alloc::string::String as core::fmt::Write>::write_str
+     0.30%     0.30%  nelrune  libc.so.6          [.] unlink_chunk.isra.0
+     0.30%     0.00%  nelrune  [unknown]          [.] 0x0000000000000056
+     0.30%     0.05%  nelrune  [kernel.kallsyms]  [.] alloc_pages_mpol
+     0.30%     0.15%  nelrune  nelrune            [.] <sc_vdj::runner::VdjRunner>::read_bam_with_progress_for_cells_limited::<&lumrik_clap::ReadableFile, sc_vdj::runner::NelruneIdentityResolver, nelrune::vdj::run::{closure#5}>
+     0.30%     0.30%  nelrune  nelrune            [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&sc_vdj::index::SegmentKind>
+     0.30%     0.00%  nelrune  [kernel.kallsyms]  [.] tick_nohz_handler
+     0.30%     0.00%  nelrune  [kernel.kallsyms]  [.] update_process_times
+     0.30%     0.00%  nelrune  [kernel.kallsyms]  [.] sched_tick
+     0.30%     0.30%  nelrune  nelrune            [.] core::slice::memchr::memchr_aligned
+     0.29%     0.00%  nelrune  nelrune            [.] <core::option::Option<&u8>>::copied (inlined)
+     0.25%     0.00%  nelrune  [kernel.kallsyms]  [.] asm_exc_page_fault
+     0.25%     0.05%  nelrune  [kernel.kallsyms]  [.] exc_page_fault
+     0.25%     0.00%  nelrune  [kernel.kallsyms]  [.] do_user_addr_fault
+     0.25%     0.00%  nelrune  libc.so.6          [.] _int_free_create_chunk (inlined)
+     0.25%     0.25%  nelrune  [vdso]             [.] 0x0000000000000a06
+     0.25%     0.00%  nelrune  [vdso]             [.] 0x00007aa5acb0da06
+     0.25%     0.25%  nelrune  nelrune            [.] __rustc::__rdl_alloc
+     0.25%     0.00%  nelrune  [kernel.kallsyms]  [.] filemap_alloc_folio_noprof
+     0.25%     0.00%  nelrune  [kernel.kallsyms]  [.] folio_alloc_noprof
+     0.24%     0.00%  nelrune  nelrune            [.] <core::fmt::rt::Argument>::fmt (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <str>::replace::<[char; 3]> (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <core::str::iter::MatchIndices<[char; 3]> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <core::str::iter::MatchIndicesInternal<[char; 3]>>::next (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <core::str::pattern::CharArraySearcher<3> as core::str::pattern::Searcher>::next_match (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <core::str::pattern::MultiCharEqSearcher<[char; 3]> as core::str::pattern::Searcher>::next_match (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <core::str::pattern::MultiCharEqSearcher<[char; 3]> as core::str::pattern::Searcher>::next (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <core::str::iter::CharIndices as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] <core::str::iter::Chars as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.23%     0.00%  nelrune  nelrune            [.] core::str::validations::next_code_point::<core::slice::iter::Iter<u8>> (inlined)
+     0.20%     0.20%  nelrune  nelrune            [.] bam_aux_next
+     0.20%     0.05%  nelrune  [kernel.kallsyms]  [.] handle_mm_fault
+     0.20%     0.20%  nelrune  nelrune            [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     0.20%     0.10%  nelrune  [kernel.kallsyms]  [k] get_page_from_freelist
+     0.20%     0.00%  nelrune  [kernel.kallsyms]  [.] sched_balance_trigger
+     0.20%     0.00%  nelrune  [kernel.kallsyms]  [.] nohz_balancer_kick
+     0.20%     0.00%  nelrune  libc.so.6          [.] checked_request2size (inlined)
+     0.20%     0.00%  nelrune  [unknown]          [.] 0x0000000000000001
+     0.20%     0.05%  nelrune  [kernel.kallsyms]  [.] mark_buffer_dirty
+     0.20%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_da_write_end
+     0.20%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_da_do_write_end.isra.0
+     0.20%     0.15%  nelrune  [kernel.kallsyms]  [k] exportfs_encode_inode_fh
+     0.20%     0.20%  nelrune  nelrune            [.] <alloc::vec::Vec<&[u8]> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<&[u8], core::slice::iter::Split<u8, <sc_vdj::runner::NelruneIdentityResolver as sc_vdj::runner::BamIdentityResolver>::cell::{closure#0}>>>::from_iter
+     0.20%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_block_write_begin
+     0.20%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_da_get_block_prep
+     0.16%     0.05%  nelrune  [kernel.kallsyms]  [.] __memcg_slab_post_alloc_hook
+     0.16%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::take::Take<core::array::iter::IntoIter<i32, 2>> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] file_modified
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] file_update_time_flags
+     0.15%     0.05%  nelrune  [kernel.kallsyms]  [k] __rcu_read_lock
+     0.15%     0.15%  nelrune  nelrune            [.] <run_stats::RunStats>::report_n::<&str>
+     0.15%     0.15%  nelrune  [kernel.kallsyms]  [k] sched_use_asym_prio.isra.0
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] filemap_add_folio
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] __handle_mm_fault
+     0.15%     0.05%  nelrune  [kernel.kallsyms]  [.] handle_pte_fault
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] do_anonymous_page
+     0.15%     0.00%  nelrune  [unknown]          [.] 0x0000000000002e7e
+     0.15%     0.10%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::finish_grow
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] __alloc_frozen_pages_noprof
+     0.15%     0.10%  nelrune  nelrune            [.] bam_aux_get
+     0.15%     0.15%  nelrune  nelrune            [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     0.15%     0.15%  nelrune  nelrune            [.] <hashbrown::map::HashMap<alloc::vec::Vec<u8>, alloc::vec::Vec<(u32, u32)>, std::hash::random::RandomState>>::rustc_entry
+     0.15%     0.15%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] block_write_end
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] block_commit_write
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] __folio_mark_dirty
+     0.15%     0.15%  nelrune  nelrune            [.] <sc_primer::read_tag::ReadTagRecord>::from_qname
+     0.15%     0.10%  nelrune  [kernel.kallsyms]  [.] kernel_init_pages
+     0.15%     0.15%  nelrune  nelrune            [.] <sc_vdj::cellrep::CellEvidence>::consume_compact_metadata
+     0.15%     0.15%  nelrune  nelrune            [.] <hashbrown::raw::RawTable<(sc_vdj::index::SegmentKind, ())>>::reserve_rehash::<hashbrown::map::make_hasher<sc_vdj::index::SegmentKind, (), std::hash::random::RandomState>::{closure#0}>
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_da_map_blocks.constprop.0
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_insert_delayed_blocks
+     0.15%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_es_insert_delayed_extent
+     0.11%     0.00%  nelrune  [kernel.kallsyms]  [.] obj_cgroup_charge_account
+     0.11%     0.00%  nelrune  nelrune            [.] sc_vdj::cell_report::record::<<sc_vdj::runner::VdjRunner>::read_bam_with_progress_for_cells_limited<&lumrik_clap::ReadableFile, sc_vdj::runner::NelruneIdentityResolver, nelrune::vdj::run::{closure#5}>::{closure#4}>
+     0.11%     0.00%  nelrune  nelrune            [.] <<sc_vdj::runner::VdjRunner>::read_bam_with_progress_for_cells_limited<&lumrik_clap::ReadableFile, sc_vdj::runner::NelruneIdentityResolver, nelrune::vdj::run::{closure#5}>::{closure#4} as core::ops::function::FnOnce<()>>::call_once (inlined)
+     0.11%     0.00%  nelrune  nelrune            [.] <sc_vdj::runner::VdjRunner>::read_bam_with_progress_for_cells_limited::<&lumrik_clap::ReadableFile, sc_vdj::runner::NelruneIdentityResolver, nelrune::vdj::run::{closure#5}>::{closure#4} (inlined)
+     0.11%     0.00%  nelrune  nelrune            [.] alloc::fmt::format (inlined)
+     0.11%     0.00%  nelrune  nelrune            [.] <core::option::Option<&str>>::map_or_else::<alloc::string::String, alloc::fmt::format::{closure#0}, <str as alloc::borrow::ToOwned>::to_owned> (inlined)
+     0.11%     0.00%  nelrune  nelrune            [.] alloc::fmt::format::{closure#0} (inlined)
+     0.11%     0.00%  nelrune  nelrune            [.] <alloc::string::String as core::fmt::Write>::write_fmt (inlined)
+     0.11%     0.00%  nelrune  nelrune            [.] <&mut alloc::string::String as core::fmt::Write::write_fmt::SpecWriteFmt>::spec_write_fmt (inlined)
+     0.11%     0.11%  nelrune  [kernel.kallsyms]  [k] security_file_permission
+     0.10%     0.10%  nelrune  nelrune            [.] <&mut <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}::{closure#0} as core::ops::function::FnMut<(sc_vdj::cellrep::RawBamFeatureEvidence,)>>::call_mut
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::with_capacity (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::with_capacity_in (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVec<u8>>::with_capacity_in (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::with_capacity_in (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::try_allocate_in (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global as core::alloc::Allocator>::allocate (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl_runtime (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] alloc::alloc::alloc (inlined)
+     0.10%     0.10%  nelrune  libc.so.6          [.] __libc_calloc
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8> as alloc::vec::spec_extend::SpecExtend<u8, core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}>>>::spec_extend (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::extend_trusted::<core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}>> (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}> as core::iter::traits::iterator::Iterator>::for_each::<<alloc::vec::Vec<u8>>::extend_trusted<core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}>>::{closure#0}> (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<u8, <alloc::vec::Vec<u8>>::extend_trusted<core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}>>::{closure#0}>::{closure#0}> (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <core::ops::range::Range<usize> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::adapters::map::map_fold<usize, u8, (), <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}, core::iter::traits::iterator::Iterator::for_each::call<u8, <alloc::vec::Vec<u8>>::extend_trusted<core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}>>::{closure#0}>::{closure#0}>::{closure#0}> (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] core::iter::adapters::map::map_fold::<usize, u8, (), <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}, core::iter::traits::iterator::Iterator::for_each::call<u8, <alloc::vec::Vec<u8>>::extend_trusted<core::iter::adapters::map::Map<core::ops::range::Range<usize>, <rust_htslib::bam::record::Seq>::as_bytes::{closure#0}>>::{closure#0}>::{closure#0}>::{closure#0} (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <rust_htslib::bam::record::Seq>::as_bytes::{closure#0} (inlined)
+     0.10%     0.05%  nelrune  nelrune            [.] <core::fmt::Formatter>::debug_tuple_field1_finish
+     0.10%     0.05%  nelrune  nelrune            [.] <core::option::Option<alloc::string::String> as core::fmt::Debug>::fmt
+     0.10%     0.10%  nelrune  nelrune            [.] <alloc::vec::Vec<u8> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u8, core::iter::adapters::map::Map<core::iter::adapters::rev::Rev<core::slice::iter::Iter<u8>>, sc_vdj::index::reverse_complement::{closure#0}>>>::from_iter
+     0.10%     0.10%  nelrune  nelrune            [.] sc_vdj::cellrep::summary::consume_chain_features::{closure#0}
+     0.10%     0.10%  nelrune  nelrune            [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&sc_vdj::index::Chain>
+     0.10%     0.00%  nelrune  nelrune            [.] <u8>::from_str_radix (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <u8>::from_ascii_bytes_radix_impl (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <char>::to_digit (inlined)
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] rmqueue.isra.0
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] rmqueue_pcplist
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] __rmqueue_pcplist
+     0.10%     0.05%  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ChainSummaryWork>::summarize
+     0.10%     0.00%  nelrune  libc.so.6          [.] sysmalloc (inlined)
+     0.10%     0.00%  nelrune  libc.so.6          [.] grow_heap (inlined)
+     0.10%     0.00%  nelrune  libc.so.6          [.] __mprotect
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_mprotect
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] do_mprotect_pkey
+     0.10%     0.10%  nelrune  nelrune            [.] core::ptr::drop_glue::<sc_vdj::cellrep::summary::ReceptorSequenceEvidence>
+     0.10%     0.00%  nelrune  libc.so.6          [.] tcache_get (inlined)
+     0.10%     0.00%  nelrune  libc.so.6          [.] tcache_get_n (inlined)
+     0.10%     0.10%  nelrune  nelrune            [.] __rustc::__rdl_dealloc
+     0.10%     0.10%  nelrune  nelrune            [.] sc_vdj::cellrep::summary::collapse_from
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] __mem_cgroup_charge
+     0.10%     0.05%  nelrune  [kernel.kallsyms]  [k] refill_obj_stock
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] mprotect_fixup
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::grow_amortized (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<sc_vdj::cellrep::RawBamFeatureEvidence>>::push (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<sc_vdj::cellrep::RawBamFeatureEvidence>>::push_mut (inlined)
+     0.10%     0.00%  nelrune  nelrune            [.] core::ptr::write::<sc_vdj::cellrep::RawBamFeatureEvidence> (inlined)
+     0.10%     0.00%  nelrune  [unknown]          [.] 0x0000000000000055
+     0.10%     0.00%  nelrune  [unknown]          [.] 0x000000000000031b
+     0.10%     0.05%  nelrune  [kernel.kallsyms]  [k] percpu_counter_add_batch
+     0.10%     0.00%  nelrune  [unknown]          [.] 0x000000000000000f
+     0.10%     0.10%  nelrune  nelrune            [.] <core::fmt::Formatter>::pad_integral
+     0.10%     0.00%  nelrune  [unknown]          [.] 0x000000000000189d
+     0.10%     0.05%  nelrune  nelrune            [.] <rust_htslib::bam::record::Record>::aux
+     0.10%     0.10%  nelrune  nelrune            [.] bam_read1
+     0.10%     0.00%  nelrune  nelrune            [.] core::str::validations::run_utf8_validation (inlined)
+     0.10%     0.10%  nelrune  nelrune            [.] <alloc::vec::Vec<&sc_vdj::cellrep::BamFeatureEvidence> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<&sc_vdj::cellrep::BamFeatureEvidence, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence>>, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}::{closure#1}>>>::from_iter
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] xas_set_mark
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] fanotify_encode_fh
+     0.10%     0.10%  nelrune  nelrune            [.] <rust_htslib::bam::record::Record>::read_aux_field
+     0.10%     0.10%  nelrune  nelrune            [.] <alloc::vec::Vec<u16> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u16, core::iter::adapters::filter::Filter<core::iter::adapters::map::Map<core::slice::iter::Iter<(u16, u32)>, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::segment_ids::{closure#0}>, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict::{closure#0}>>>::from_iter
+     0.10%     0.00%  nelrune  [kernel.kallsyms]  [.] task_tick_fair
+     0.10%     0.00%  nelrune  nelrune            [.] core::slice::memchr::memchr_aligned::runtime (inlined)
+     0.10%     0.10%  nelrune  nelrune            [.] <hashbrown::map::HashMap<sc_vdj::index::SegmentKind, (), std::hash::random::RandomState>>::insert
+     0.09%     0.09%  nelrune  [kernel.kallsyms]  [.] entry_SYSRETQ_unsafe_stack
+     0.08%     0.08%  nelrune  nelrune            [.] core::slice::sort::unstable::quicksort::quicksort::<&sc_vdj::cellrep::BamFeatureEvidence, <[&sc_vdj::cellrep::BamFeatureEvidence]>::sort_unstable_by_key<(i32, u32), sc_vdj::cellrep::summary::consume_chain_features::{closure#1}>::{closure#0}>
+     0.07%     0.00%  nelrune  [unknown]          [.] 0x00000000000000d2
+     0.06%     0.00%  nelrune  [kernel.kallsyms]  [.] __rcu_read_unlock
+     0.06%     0.01%  nelrune  [kernel.kallsyms]  [.] drain_obj_stock
+     0.06%     0.00%  nelrune  [kernel.kallsyms]  [k] __wake_up_common
+     0.06%     0.00%  nelrune  [kernel.kallsyms]  [.] pollwake
+     0.06%     0.00%  nelrune  [kernel.kallsyms]  [.] __wake_up
+     0.06%     0.01%  nelrune  [kernel.kallsyms]  [.] try_to_wake_up
+     0.06%     0.00%  nelrune  [kernel.kallsyms]  [.] default_wake_function
+     0.06%     0.05%  nelrune  [kernel.kallsyms]  [k] select_task_rq_fair
+     0.06%     0.00%  nelrune  [kernel.kallsyms]  [.] fsnotify_insert_event
+     0.06%     0.00%  nelrune  [kernel.kallsyms]  [.] select_task_rq
+     0.06%     0.06%  nelrune  nelrune            [.] <str as core::fmt::Debug>::fmt
+     0.06%     0.06%  nelrune  nelrune            [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::vec::Vec<u8>>
+     0.06%     0.06%  nelrune  nelrune            [.] inflate_table
+     0.05%     0.05%  nelrune  nelrune            [.] <int_to_dna::int_to_dna::IntToDna>::enc_bytes
+     0.05%     0.00%  nelrune  libc.so.6          [.] tcache_put (inlined)
+     0.05%     0.00%  nelrune  libc.so.6          [.] tcache_put_n (inlined)
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] __es_insert_extent
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000046
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000002f
+     0.05%     0.05%  nelrune  nelrune            [.] __rustc::__rust_no_alloc_shim_is_unstable_v2
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [k] current_time
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] balance_dirty_pages_ratelimited
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] balance_dirty_pages_ratelimited_flags
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] __filemap_add_folio
+     0.05%     0.00%  nelrune  libc.so.6          [.] clear_memory (inlined)
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] mnt_get_write_access_file
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] inode_update_time
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] timestamp_truncate
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000009
+     0.05%     0.00%  nelrune  libc.so.6          [.] tcache_put (inlined)
+     0.05%     0.00%  nelrune  libc.so.6          [.] tcache_put_n (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <rust_htslib::bam::record::Record>::qname
+     0.05%     0.05%  nelrune  nelrune            [.] sc_vdj::cell_report::event::<sc_vdj::cellrep::interpret_raw_feature::{closure#6}>
+     0.05%     0.05%  nelrune  nelrune            [.] <rust_htslib::bam::record::CigarStringView as core::fmt::Display>::fmt
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] generic_write_checks
+     0.05%     0.00%  nelrune  nelrune            [.] <core::slice::iter::ChunksExact<u8> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <[u8]>::split_at_checked (inlined)
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] lock_vma_under_rcu
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] mas_walk
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x7350dc02e7c08ed5
+     0.05%     0.00%  nelrune  nelrune            [.] <core::fmt::builders::DebugTuple>::field (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::result::Result<(), core::fmt::Error>>::and_then::<(), <core::fmt::builders::DebugTuple>::field::{closure#0}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::fmt::builders::DebugTuple>::field::{closure#0} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::result::Result<core::ptr::non_null::NonNull<[u8]>, alloc::collections::TryReserveError> as core::ops::try_trait::Try>::branch (inlined)
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] _raw_write_lock
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] rb_next
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000202
+     0.05%     0.00%  nelrune  libc.so.6          [.] tcache_get (inlined)
+     0.05%     0.00%  nelrune  libc.so.6          [.] tcache_get_n (inlined)
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] node_dirty_ok
+     0.05%     0.05%  nelrune  nelrune            [.] <alloc::string::String as core::fmt::Write>::write_char
+     0.05%     0.05%  nelrune  nelrune            [.] <core::fmt::Formatter>::pad
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] folio_mapping
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] folio_add_lru_vma
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] folio_add_lru
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __folio_batch_add_and_move
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] folio_batch_move_lru
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] lru_add
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] lru_gen_add_folio
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] propagate_entity_load_avg
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] reweight_entity
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000091
+     0.05%     0.00%  nelrune  nelrune            [.] <[alloc::vec::Vec<u8>]>::to_vec_in::<alloc::alloc::Global> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8> as <[_]>::to_vec_in::ConvertVec>::to_vec::<alloc::alloc::Global> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8> as core::clone::Clone>::clone (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <[u8]>::to_vec_in::<alloc::alloc::Global> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <u8 as <[_]>::to_vec_in::ConvertVec>::to_vec::<alloc::alloc::Global> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <*const u8>::copy_to_nonoverlapping (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] core::ptr::copy_nonoverlapping::<u8> (inlined)
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000000b
+     0.05%     0.00%  nelrune  nelrune            [.] sc_vdj::cellrep::summary::merge_summary_batch_core
+     0.05%     0.00%  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::merge_aligned (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u16> as core::ops::deref::Deref>::deref (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u16>>::as_slice (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u16>>::as_ptr (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVec<u16>>::ptr (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::ptr::<u16> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::non_null::<u16> (inlined)
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x00000000000000ae
+     0.05%     0.00%  nelrune  nelrune            [.] <core::option::Option<&u8>>::copied (inlined)
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000741
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000073f
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000338
+     0.05%     0.05%  nelrune  nelrune            [.] <hashbrown::raw::RawTable<(sc_vdj::cellrep::EvidenceId, alloc::vec::Vec<&sc_vdj::cellrep::BamFeatureEvidence>)>>::reserve_rehash::<hashbrown::map::make_hasher<sc_vdj::cellrep::EvidenceId, alloc::vec::Vec<&sc_vdj::cellrep::BamFeatureEvidence>, std::hash::random::RandomState>::{closure#0}>
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000345
+     0.05%     0.00%  nelrune  nelrune            [.] <core::option::Option<usize>>::unwrap_or_else::<<sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::consensus::{closure#0}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::consensus::{closure#0} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::ops::range::Range<usize> as core::iter::traits::iterator::Iterator>::find::<<sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::consensus::{closure#0}::{closure#0}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::ops::range::Range<usize> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::find::check<usize, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::consensus::{closure#0}::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<usize>> (inlined)
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000013b
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000189c
+     0.05%     0.00%  nelrune  libc.so.6          [.] checked_request2size (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <sc_primer::grammar::GrammarType>::from_code
+     0.05%     0.00%  nelrune  nelrune            [.] sc_vdj::cellrep::summary::consume_chain_features (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::option::Option<&[u8]>>::is_some_and::<sc_vdj::cellrep::summary::consume_chain_features::{closure#9}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] sc_vdj::cellrep::summary::consume_chain_features::{closure#9} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<alloc::vec::Vec<u8>> as core::iter::traits::iterator::Iterator>::any::<sc_vdj::cellrep::summary::consume_chain_features::{closure#9}::{closure#0}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] sc_vdj::cellrep::summary::consume_chain_features::{closure#9}::{closure#0} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <&[u8] as core::cmp::PartialEq>::eq (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <[u8] as core::cmp::PartialEq>::eq (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <u8 as core::slice::cmp::SlicePartialEq<u8>>::equal_same_length (inlined)
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000075
+     0.05%     0.00%  nelrune  libc.so.6          [.] arena_for_chunk (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <rust_htslib::bam::record::Record>::cigar
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000336
+     0.05%     0.05%  nelrune  nelrune            [.] <alloc::vec::Vec<rust_htslib::bam::record::Cigar> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<rust_htslib::bam::record::Cigar, core::iter::adapters::map::Map<core::slice::iter::Iter<u32>, <rust_htslib::bam::record::Record>::unpack_cigar::{closure#0}>>>::from_iter
+     0.05%     0.00%  nelrune  nelrune            [.] alloc::vec::from_elem::<u8> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <u8 as alloc::vec::spec_from_elem::SpecFromElem>::from_elem::<alloc::alloc::Global> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVec<u8>>::with_capacity_zeroed_in (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <std::sys::pal::unix::time::Timespec>::now
+     0.05%     0.00%  nelrune  nelrune            [.] sc_vdj::cell_report::REPORT+0x7
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::io::buffered::bufwriter::BufWriter<std::fs::File>>::flush_buf
+     0.05%     0.00%  nelrune  nelrune            [.] <std::fs::File as core::io::write::Write>::write
+     0.05%     0.00%  nelrune  nelrune            [.] <&std::fs::File as core::io::write::Write>::write (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <std::sys::fs::unix::File>::write (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <std::sys::fd::unix::FileDesc>::write (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <alloc::collections::btree::map::BTreeMap<u8, usize> as core::ops::drop::Drop>::drop
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] alloc_anon_folio
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] vma_alloc_folio_noprof
+     0.05%     0.05%  nelrune  nelrune            [.] sc_vdj::runner::bam_umi
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] _find_first_bit
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] rmqueue_bulk
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] may_expand_vm
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] security_vm_enough_memory_mm
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000032a
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000095
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x00000000000010d2
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::copied::Copied<core::slice::iter::Iter<rust_htslib::bam::record::Cigar>> as core::iter::traits::iterator::Iterator>::collect::<alloc::vec::Vec<rust_htslib::bam::record::Cigar>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<rust_htslib::bam::record::Cigar> as core::iter::traits::collect::FromIterator<rust_htslib::bam::record::Cigar>>::from_iter::<core::iter::adapters::copied::Copied<core::slice::iter::Iter<rust_htslib::bam::record::Cigar>>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<rust_htslib::bam::record::Cigar> as alloc::vec::spec_from_iter::SpecFromIter<rust_htslib::bam::record::Cigar, core::iter::adapters::copied::Copied<core::slice::iter::Iter<rust_htslib::bam::record::Cigar>>>>::from_iter (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<rust_htslib::bam::record::Cigar> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<rust_htslib::bam::record::Cigar, core::iter::adapters::copied::Copied<core::slice::iter::Iter<rust_htslib::bam::record::Cigar>>>>::from_iter (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<rust_htslib::bam::record::Cigar>>::with_capacity (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<rust_htslib::bam::record::Cigar>>::with_capacity_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVec<rust_htslib::bam::record::Cigar>>::with_capacity_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::with_capacity_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::try_allocate_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global as core::alloc::Allocator>::allocate (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl_runtime (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] alloc::alloc::alloc (inlined)
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] tick_do_update_jiffies64
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] __ext4_handle_dirty_metadata
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __mark_inode_dirty
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_dirty_inode
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __ext4_mark_inode_dirty
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_mark_iloc_dirty
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] get_mem_cgroup_from_mm
+     0.05%     0.05%  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::PendingPackedRead>::into_summary
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000329
+     0.05%     0.00%  nelrune  nelrune            [.] <[u8]>::get::<usize> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <usize as core::slice::index::SliceIndex<[u8]>>::get (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <u32 as core::fmt::Display>::fmt
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] vma_merge_existing_range
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] vma_modify_flags
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] vma_modify
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] can_vma_merge_left.constprop.0
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x00000000000014a4
+     0.05%     0.00%  nelrune  libc.so.6          [.] arena_for_chunk (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] bam_aux_first
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] obj_cgroup_charge_pages
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __css_rstat_updated
+     0.05%     0.00%  nelrune  nelrune            [.] <nelrune::prepare_fastqs::PrepareFastqsCli as clap_builder::derive::Args>::augment_args::DEFAULT_VALUE+0x1f
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] ext4_get_reserved_space
+     0.05%     0.05%  nelrune  nelrune            [.] <&str as core::fmt::Display>::fmt
+     0.05%     0.05%  nelrune  nelrune            [.] <int_to_dna::int_to_dna::IntToDna>::encode_binary
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::finish_grow
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global as core::alloc::Allocator>::grow (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::grow_impl (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::grow_impl_runtime (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] alloc::alloc::realloc_nonnull (inlined)
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] __folio_throttle_swaprate
+     0.05%     0.05%  nelrune  libc.so.6          [.] _int_free_maybe_trim
+     0.05%     0.05%  nelrune  nelrune            [.] <alloc::vec::Vec<sc_vdj::cellrep::RawBamFeatureEvidence>>::retain::<<sc_vdj::cellrep::RawCellEvidence>::retain_umi_region_extensions::{closure#0}>::{closure#0}
+     0.05%     0.00%  nelrune  nelrune            [.] std::sys::alloc::unix::alloc (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::string::String>::push_str (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::extend_from_slice (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8> as alloc::vec::spec_extend::SpecExtend<&u8, core::slice::iter::Iter<u8>>>::spec_extend (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::append_elements (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::reserve (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVec<u8>>::reserve (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::reserve (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global as core::alloc::Allocator>::grow (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::grow_impl (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::grow_impl_runtime (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] alloc::alloc::realloc_nonnull (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::with_capacity (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::with_capacity_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVec<u8>>::with_capacity_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::with_capacity_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner>::try_allocate_in (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global as core::alloc::Allocator>::allocate (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::alloc::Global>::alloc_impl_runtime (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] alloc::alloc::alloc (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <usize>::is_multiple_of (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&sc_vdj::cellrep::EvidenceId>
+     0.05%     0.05%  nelrune  nelrune            [.] <sc_vdj::runner::NelruneIdentityResolver as sc_vdj::runner::BamIdentityResolver>::cell
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] __irqentry_text_end
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000012a
+     0.05%     0.00%  nelrune  nelrune            [.] <core::option::Option<&u8>>::copied (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <&[u8] as core::cmp::PartialEq>::ne (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <[u8] as core::cmp::PartialEq>::ne (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <[u8] as core::cmp::PartialEq>::eq (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <u8 as core::slice::cmp::SlicePartialEq<u8>>::equal_same_length (inlined)
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] post_alloc_hook
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] perf_pmu_nop_void
+     0.05%     0.00%  nelrune  nelrune            [.] <&<scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0} as core::ops::function::FnMut<((std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>, &std::collections::hash::map::HashMap<u64, ()>),)>>::call_mut
+     0.05%     0.00%  nelrune  nelrune            [.] <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats::<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence>>, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}::{closure#1}> as core::iter::traits::iterator::Iterator>::collect::<alloc::vec::Vec<&sc_vdj::cellrep::BamFeatureEvidence>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<&sc_vdj::cellrep::BamFeatureEvidence> as core::iter::traits::collect::FromIterator<&sc_vdj::cellrep::BamFeatureEvidence>>::from_iter::<core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence>>, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}::{closure#1}>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<&sc_vdj::cellrep::BamFeatureEvidence> as alloc::vec::spec_from_iter::SpecFromIter<&sc_vdj::cellrep::BamFeatureEvidence, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence>>, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}::{closure#1}>>>::from_iter (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence>>, <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0}> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::copied::Copied<core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence>> as core::iter::traits::iterator::Iterator>::find::<&mut <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::copied::Copied<core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence>> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::find::check<&sc_vdj::cellrep::BamFeatureEvidence, &mut <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<&sc_vdj::cellrep::BamFeatureEvidence>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<&sc_vdj::cellrep::BamFeatureEvidence> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::copied::copy_try_fold<&sc_vdj::cellrep::BamFeatureEvidence, (), core::ops::control_flow::ControlFlow<&sc_vdj::cellrep::BamFeatureEvidence>, core::iter::traits::iterator::Iterator::find::check<&sc_vdj::cellrep::BamFeatureEvidence, &mut <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<&sc_vdj::cellrep::BamFeatureEvidence>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] core::iter::adapters::copied::copy_try_fold::<&sc_vdj::cellrep::BamFeatureEvidence, (), core::ops::control_flow::ControlFlow<&sc_vdj::cellrep::BamFeatureEvidence>, core::iter::traits::iterator::Iterator::find::check<&sc_vdj::cellrep::BamFeatureEvidence, &mut <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0}>::{closure#0}>::{closure#0} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] core::iter::traits::iterator::Iterator::find::check::<&sc_vdj::cellrep::BamFeatureEvidence, &mut <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0}>::{closure#0} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <&mut <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0} as core::ops::function::FnMut<(&&sc_vdj::cellrep::BamFeatureEvidence,)>>::call_mut (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <sc_vdj::cellrep::CellEvidenceVdj>::consume_batch::{closure#0}::{closure#0} (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] sc_vdj::cellrep::feature_has_rearrangement_segment (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<sc_vdj::cellrep::MapperEvidence> as core::iter::traits::iterator::Iterator>::any::<sc_vdj::cellrep::feature_has_rearrangement_segment::{closure#0}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<sc_vdj::cellrep::MapperEvidence> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000000000013f
+     0.05%     0.05%  nelrune  nelrune            [.] <std::time::Instant>::elapsed
+     0.05%     0.05%  nelrune  nelrune            [.] __rustc::__rdl_realloc
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] mod_memcg_lruvec_state
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __mod_node_page_state
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_futex
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] do_futex
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] xas_load
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __xa_set_mark
+     0.05%     0.00%  nelrune  libc.so.6          [.] arena_for_chunk (inlined)
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] futex_wake
+     0.05%     0.00%  nelrune  libc.so.6          [.] pthread_cond_signal@@GLIBC_2.3.2
+     0.05%     0.00%  nelrune  libc.so.6          [.] futex_wake (inlined)
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] futex_hash
+     0.05%     0.00%  nelrune  [kernel.kallsyms]  [.] __futex_hash
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x000000006000001f
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::filter::Filter<core::iter::adapters::map::Map<core::slice::iter::Iter<(u16, u32)>, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::segment_ids::{closure#0}>, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict::{closure#0}> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::map::Map<core::slice::iter::Iter<(u16, u32)>, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::segment_ids::{closure#0}> as core::iter::traits::iterator::Iterator>::find::<&mut <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict::{closure#0}> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::iter::adapters::map::Map<core::slice::iter::Iter<(u16, u32)>, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::segment_ids::{closure#0}> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::find::check<u16, &mut <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<u16>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<(u16, u32)> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::map::map_try_fold<&(u16, u32), u16, (), core::ops::control_flow::ControlFlow<u16>, <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::segment_ids::{closure#0}, core::iter::traits::iterator::Iterator::find::check<u16, &mut <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict::{closure#0}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<u16>> (inlined)
+     0.05%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<(u16, u32)> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] sc_vdj::cell_report::event::<<sc_vdj::cellrep::RawCellEvidence>::retain_umi_region_extensions::{closure#0}::{closure#2}>
+     0.05%     0.05%  nelrune  nelrune            [.] <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+     0.05%     0.00%  nelrune  nelrune            [.] <core::option::Option<&std::collections::hash::set::HashSet<u64>>>::is_some_and::<<sc_vdj::runner::VdjRunner>::read_bam_with_progress_for_cells_limited<&lumrik_clap::ReadableFile, sc_vdj::runner::NelruneIdentityResolver, nelrune::vdj::run::{closure#5}>::{closure#6}> (inlined)
+     0.05%     0.05%  nelrune  nelrune            [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>
+     0.05%     0.00%  nelrune  nelrune            [.] onehot_dna::compatible_masks (inlined)
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000069
+     0.05%     0.05%  nelrune  [kernel.kallsyms]  [k] sched_clock
+     0.05%     0.00%  nelrune  [unknown]          [.] 0x0000000000000027
+     0.04%     0.04%  nelrune  [kernel.kallsyms]  [k] ext4_claim_free_clusters
+     0.04%     0.00%  nelrune  libc.so.6          [.] __GI___clone3
+     0.04%     0.00%  nelrune  libc.so.6          [.] start_thread
+     0.03%     0.00%  nelrune  libc.so.6          [.] __pthread_cond_wait_common (inlined)
+     0.03%     0.00%  nelrune  libc.so.6          [.] __GI___futex_abstimed_wait_cancelable64
+     0.03%     0.00%  nelrune  libc.so.6          [.] __futex_abstimed_wait_common (inlined)
+     0.03%     0.00%  nelrune  libc.so.6          [.] __futex_abstimed_wait_common64 (inlined)
+     0.03%     0.00%  nelrune  libc.so.6          [.] __internal_syscall_cancel
+     0.03%     0.00%  nelrune  libc.so.6          [.] pthread_cond_wait@@GLIBC_2.3.2
+     0.03%     0.00%  nelrune  nelrune            [.] tpool_worker
+     0.03%     0.00%  nelrune  nelrune            [.] bgzf_decode_func
+     0.03%     0.00%  nelrune  nelrune            [.] bgzf_uncompress (inlined)
+     0.03%     0.00%  nelrune  libc.so.6          [.] read
+     0.02%     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_read
+     0.02%     0.00%  nelrune  [kernel.kallsyms]  [.] ksys_read
+     0.02%     0.00%  nelrune  [kernel.kallsyms]  [.] ext4_file_read_iter
+     0.01%     0.00%  nelrune  nelrune            [.] <i32 as core::fmt::Display>::fmt
+     0.01%     0.00%  nelrune  nelrune            [.] <core::fmt::Formatter>::write_str (inlined)
+     0.01%     0.00%  nelrune  nelrune            [.] bgzf_mt_reader
+     0.01%     0.00%  nelrune  nelrune            [.] bgzf_mt_read_block
+     0.01%     0.00%  nelrune  nelrune            [.] fd_read
+     0.01%     0.00%  nelrune  nelrune            [.] read (inlined)
+     0.01%     0.00%  nelrune  nelrune            [.] hpeek
+     0.01%     0.00%  nelrune  nelrune            [.] refill_buffer (inlined)
+     0.01%     0.00%  nelrune  [kernel.kallsyms]  [.] vfs_read
+     0.01%     0.00%  nelrune  [kernel.kallsyms]  [.] generic_file_read_iter
+     0.01%     0.00%  nelrune  [kernel.kallsyms]  [.] filemap_read
+     0.01%     0.01%  nelrune  [kernel.kallsyms]  [k] _copy_to_iter
+     0.01%     0.00%  nelrune  nelrune            [.] inflate
+     0.01%     0.00%  nelrune  nelrune            [.] <[u8]>::get::<usize> (inlined)
+     0.01%     0.00%  nelrune  nelrune            [.] <usize as core::slice::index::SliceIndex<[u8]>>::get (inlined)
+     0.01%     0.01%  nelrune  nelrune            [.] <core::fmt::Formatter>::pad_integral::write_prefix
+     0.01%     0.00%  nelrune  nelrune            [.] <usize as core::cmp::Ord>::min (inlined)
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] copy_page_to_iter
+     0.00%     0.00%  nelrune  [unknown]          [.] 0x0000000000000037
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] entry_SYSCALL_64
+     0.00%     0.00%  nelrune  nelrune            [.] hts_tpool_dispatch3
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __schedule
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] schedule
+     0.00%     0.00%  nelrune  libc.so.6          [.] __sched_yield
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::registry::WorkerThread>::wait_until_cold
+     0.00%     0.00%  nelrune  libc.so.6          [.] __isatty
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_sched_yield
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] do_sched_yield
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] futex_wait
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __futex_wait
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] futex_do_wait
+     0.00%     0.00%  nelrune  nelrune            [.] atty::is
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] finish_task_switch.isra.0
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::sleep::Sleep>::no_work_found::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> (inlined)
+     0.00%     0.00%  nelrune  libc.so.6          [.] syscall
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_ioctl
+     0.00%     0.00%  nelrune  nelrune            [.] rayon::iter::plumbing::bridge_producer_consumer::helper::<rayon::iter::zip::ZipProducer<rayon::slice::IterMutProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>, rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>>, rayon::iter::map::MapConsumer<rayon::iter::reduce::ReduceConsumer<<scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#2}, <scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#1}>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#0}>>
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] perf_ibs_add
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] perf_event_sched_in
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ctx_sched_in
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] visit_groups_merge.constprop.0.isra.0
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __perf_event_task_sched_in
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] tty_ioctl
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] asm_sysvec_irq_work
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] sysvec_irq_work
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __sysvec_irq_work
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] irq_work_run
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] irq_work_run_list
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] perf_pending_irq
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] perf_event_wakeup
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::sleep::Sleep>::wake_any_threads
+     0.00%     0.00%  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict
+     0.00%     0.00%  nelrune  [unknown]          [.] 0x0000000000000002
+     0.00%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<u16> as core::iter::traits::iterator::Iterator>::any::<<sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict::{closure#2}> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <sc_vdj::cellrep::summary::ReceptorSequenceEvidence>::has_hard_segment_conflict::{closure#2} (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <[u16]>::contains (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <u16 as core::slice::cmp::SliceContains>::slice_contains (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<u16> as core::iter::traits::iterator::Iterator>::any::<<u16 as core::slice::cmp::SliceContains>::slice_contains::{closure#1}> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <core::slice::iter::Iter<u16> as core::iter::traits::iterator::Iterator>::next (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <core::ptr::non_null::NonNull<u16> as core::cmp::PartialEq>::eq (inlined)
+     0.00%     0.00%  nelrune  [unknown]          [.] 0x0000000000000117
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] pick_next_task
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __pick_next_task
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] pick_next_task_fair
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] pick_task_fair
+     0.00%     0.00%  nelrune  nelrune            [.] <sc_vdj::runner::BamInput>::next_record
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sys::sync::condvar::futex::Condvar>::wait
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sys::sync::condvar::futex::Condvar>::wait_optional_timeout (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] std::sys::sync::futex::unix::futex_wait (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+     0.00%     0.00%  nelrune  nelrune            [.] <std::thread::local::LocalKey<crossbeam_epoch::collector::LocalHandle>>::try_with::<crossbeam_epoch::default::with_handle<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>::{closure#0}, crossbeam_epoch::guard::Guard> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>::{closure#0} (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] crossbeam_epoch::default::pin::{closure#0} (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <crossbeam_epoch::collector::LocalHandle>::pin (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <crossbeam_epoch::internal::Local>::pin (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}>
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sync::poison::condvar::Condvar>::wait::<bool> (inlined)
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] mas_prev
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] mas_prev_slot
+     0.00%     0.00%  nelrune  [unknown]          [k] 0x0000000000000005
+     0.00%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::slice::iter::Iter<lumrik_status::StatusMetric>, lumrik_status::section_json::{closure#0}>>>::from_iter
+     0.00%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<sc_vdj::cellrep::MapperEvidence> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<sc_vdj::cellrep::MapperEvidence, core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<alloc::vec::into_iter::IntoIter<u16>, sc_vdj::cellrep::interpret_raw_feature::{closure#9}>, sc_vdj::cellrep::interpret_raw_feature::{closure#10}>>>::from_iter
+     0.00%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<&alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<&alloc::string::String, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<u16>, sc_vdj::cellrep::interpret_raw_feature::{closure#5}::{closure#0}>>>::from_iter
+     0.00%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::push (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<u8>>::push_mut (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] core::ptr::write::<u8> (inlined)
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] merge_sched_in
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] event_sched_in
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] perf_ibs_start
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] perf_event_groups_next
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] _raw_spin_unlock
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] perf_event_update_userpage
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] security_file_ioctl
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] kfree
+     0.00%     0.00%  nelrune  libc.so.6          [.] send
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_sendto
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __sys_sendto
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] inet_sendmsg
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] tcp_sendmsg
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] tcp_sendmsg_locked
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] tcp_push
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __tcp_push_pending_frames
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] tcp_write_xmit
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __tcp_transmit_skb
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ip_queue_xmit
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __ip_queue_xmit
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ip_local_out
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ip_output
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ip_finish_output
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __ip_finish_output
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ip_finish_output2
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] neigh_hh_output
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __dev_queue_xmit
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __local_bh_enable_ip
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] do_softirq.part.0
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __do_softirq
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] handle_softirqs
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] net_rx_action
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] skb_defer_free_flush
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] kfree_skbmem
+     0.00%     0.00%  nelrune  nelrune            [.] <hashbrown::map::HashMap<(sc_vdj::index::Chain, &str), (u32, u32), std::hash::random::RandomState>>::rustc_entry
+     0.00%     0.00%  nelrune  nelrune            [.] <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+     0.00%     0.00%  nelrune  nelrune            [.] crossbeam_epoch::default::is_pinned (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::is_pinned::{closure#0}, bool> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <std::thread::local::LocalKey<crossbeam_epoch::collector::LocalHandle>>::try_with::<crossbeam_epoch::default::with_handle<crossbeam_epoch::default::is_pinned::{closure#0}, bool>::{closure#0}, bool> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <crossbeam_epoch::default::HANDLE::{K#0}::{closure#0} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<crossbeam_epoch::collector::LocalHandle>>,)>>::call_once (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] crossbeam_epoch::default::HANDLE::{K#0}::{closure#0} (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sys::thread_local::native::lazy::Storage<crossbeam_epoch::collector::LocalHandle, ()>>::get_or_init::<crossbeam_epoch::default::HANDLE::__rust_std_internal_init_fn> (inlined)
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] tty_mode_ioctl
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] n_tty_ioctl
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] n_tty_ioctl_helper
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] down_read
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] rcu_note_context_switch
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] arch_exit_to_user_mode_prepare.isra.0
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::sleep::Sleep>::work_found (inlined)
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] dequeue_entity
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] try_to_block_task.constprop.0.isra.0
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] dequeue_task
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] dequeue_task_fair
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] dequeue_entities
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::job::StackJob<rayon_core::latch::LatchRef<rayon_core::latch::LockLatch>, <rayon_core::registry::Registry>::in_worker_cold<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#0}, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#1}, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>>::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>::{closure#0}::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)> as rayon_core::job::Job>::execute
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::job::JobResult<(rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>>::call::<<rayon_core::registry::Registry>::in_worker_cold<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#0}, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#1}, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>>::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>::{closure#0}::{closure#0}> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] rayon_core::unwind::halt_unwinding::<<rayon_core::job::JobResult<(rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>>::call<<rayon_core::registry::Registry>::in_worker_cold<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#0}, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#1}, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>>::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>::{closure#0}::{closure#0}>::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] std::panic::catch_unwind::<core::panic::unwind_safe::AssertUnwindSafe<<rayon_core::job::JobResult<(rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>>::call<<rayon_core::registry::Registry>::in_worker_cold<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#0}, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#1}, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>>::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>::{closure#0}::{closure#0}>::{closure#0}>, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] std::panicking::catch_unwind::<(rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>), core::panic::unwind_safe::AssertUnwindSafe<<rayon_core::job::JobResult<(rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>>::call<<rayon_core::registry::Registry>::in_worker_cold<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#0}, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#1}, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>>::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>::{closure#0}::{closure#0}>::{closure#0}>> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] std::panicking::catch_unwind::do_call::<core::panic::unwind_safe::AssertUnwindSafe<<rayon_core::job::JobResult<(rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>>::call<<rayon_core::registry::Registry>::in_worker_cold<rayon_core::join::join_context<rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#0}, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::iter::zip::ZipProducer<rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::RawCellEvidence>>, rayon::slice::IterProducer<std::collections::hash::map::HashMap<u64, ()>>>, rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::RawCellEvidence>>::par_map_owned_with_stats<(), sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#6}>::{closure#0}>>::{closure#1}, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>>::{closure#0}, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)>::{closure#0}::{closure#0}>::{closure#0}>, (rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>, rayon::iter::collect::consumer::CollectResult<(std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, run_stats::RunStats)>)> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <run_stats::RunStats>::new
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon::iter::zip::ZipProducer<rayon::slice::IterMutProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>, rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>> as rayon::iter::plumbing::Producer>::fold_with::<rayon::iter::map::MapFolder<rayon::iter::reduce::ReduceFolder<<scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#2}, run_stats::RunStats>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#0}>> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon::iter::map::MapFolder<rayon::iter::reduce::ReduceFolder<<scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#2}, run_stats::RunStats>, <scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#0}> as rayon::iter::plumbing::Folder<(&mut std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>, std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>)>>::consume_iter::<core::iter::adapters::zip::Zip<core::slice::iter::IterMut<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>, rayon::vec::SliceDrain<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>>> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon::iter::reduce::ReduceFolder<<scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#2}, run_stats::RunStats> as rayon::iter::plumbing::Folder<run_stats::RunStats>>::consume_iter::<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::IterMut<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>, rayon::vec::SliceDrain<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>>, &<scdata::cell_hash::CellHash<sc_vdj::cellrep::CellEvidence>>::par_merge_owned_with_mapping<sc_vdj::cellrep::CellEvidence, <sc_vdj::cellrep::CellEvidenceVdj>::consume_raw_batch::{closure#8}>::{closure#0}>> (inlined)
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] update_se
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] yield_task_fair
+     0.00%     0.00%  nelrune  [vdso]             [.] 0x0000000000000a0b
+     0.00%     0.00%  nelrune  [vdso]             [.] 0x00007aa5acb0da0b
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] touch_atime
+     0.00%     0.00%  nelrune  libc.so.6          [.] __GI_memset (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon::iter::zip::ZipProducer<rayon::slice::IterMutProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>, rayon::vec::DrainProducer<std::collections::hash::map::HashMap<u64, sc_vdj::cellrep::CellEvidence>>> as rayon::iter::plumbing::Producer>::split_at (inlined)
+     0.00%     0.00%  nelrune  [vdso]             [.] __vdso_clock_gettime
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] ldsem_up_read
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] fput
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] srso_alias_safe_ret
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::registry::WorkerThread>::execute (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::job::JobRef>::execute (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::sleep::Sleep>::wake_specific_thread
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] wake_up_q
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ttwu_queue_wakelist
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] filemap_get_pages
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] native_sched_clock
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] update_curr
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __pi__text
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] calc_timer_values
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] irqentry_exit
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] asm_sysvec_reschedule_ipi
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] sysvec_reschedule_ipi
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] local_clock
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] local_clock_noinstr
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] native_write_msr
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] sched_clock_noinstr
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] raw_irqentry_exit_cond_resched
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] preempt_schedule_irq
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] perf_event_idx_default
+     0.00%     0.00%  nelrune  [unknown]          [k] 0x0000000000000007
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __x64_sys_accept4
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __sys_accept4
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] asm_sysvec_call_function_single
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] sysvec_call_function_single
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __sysvec_call_function_single
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] do_accept
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] generic_smp_call_function_single_interrupt
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __flush_smp_call_function_queue
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] event_function
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] __perf_event_enable
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] ctx_resched
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] inet_accept
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] inet_csk_accept
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] preempt_schedule_thunk
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] preempt_schedule
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] remote_function
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [.] schedule_timeout
+     0.00%     0.00%  nelrune  nelrune            [.] <sc_vdj::cellrep::CellEvidence>::merge_compact_delta
+     0.00%     0.00%  nelrune  nelrune            [.] <alloc::vec::Vec<(sc_vdj::cellrep::EvidenceId, sc_vdj::cellrep::SequencePart, core::option::Option<alloc::vec::Vec<u8>>)> as core::iter::traits::collect::Extend<(sc_vdj::cellrep::EvidenceId, sc_vdj::cellrep::SequencePart, core::option::Option<alloc::vec::Vec<u8>>)>>::extend::<alloc::vec::Vec<(sc_vdj::cellrep::EvidenceId, sc_vdj::cellrep::SequencePart, core::option::Option<alloc::vec::Vec<u8>>)>> (inlined)
+     0.00%     0.00%  nelrune  libc.so.6          [.] __lll_lock_wait_private
+     0.00%     0.00%  nelrune  libc.so.6          [.] accept4
+     0.00%     0.00%  nelrune  libc.so.6          [.] futex_wait (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <rayon_core::latch::LockLatch>::wait_and_reset
+     0.00%     0.00%  nelrune  nelrune            [.] <std::net::tcp::Incoming as core::iter::traits::iterator::Iterator>::next
+     0.00%     0.00%  nelrune  nelrune            [.] <std::net::tcp::TcpListener>::accept
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sync::poison::condvar::Condvar>::wait::<bool> (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sys::net::connection::socket::TcpListener>::accept (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sys::net::connection::socket::unix::Socket>::accept
+     0.00%     0.00%  nelrune  nelrune            [.] <std::sys::net::connection::socket::unix::Socket>::accept::{closure#0} (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] hread (inlined)
+     0.00%     0.00%  nelrune  nelrune            [.] hread2
+     0.00%     0.00%  nelrune  nelrune            [.] std::sys::pal::unix::cvt_r::<i32, <std::sys::net::connection::socket::unix::Socket>::accept::{closure#0}> (inlined)
+     0.00%     0.00%  nelrune  [unknown]          [k] 0xfffffffffffffff3
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] perf_ibs_handle_irq
+     0.00%     0.00%  nelrune  [kernel.kallsyms]  [k] srso_alias_return_thunk
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

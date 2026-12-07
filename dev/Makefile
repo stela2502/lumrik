@@ -170,6 +170,7 @@ rust-release:
 	test "$$(git rev-parse --show-toplevel)" = "$$(pwd -P)"; \
 	branch=$$(git symbolic-ref --short HEAD); \
 	tag="v$$version"; \
+	printf '\n=== Rust release: %s ===\nVersion: %s\nGit tag: %s\nBranch: %s\n\n' "$(PROJECT)" "$$version" "$$tag" "$$branch"; \
 	remote=$$(git ls-remote --tags origin "refs/tags/$$tag" "refs/tags/$$tag^{}"); \
 	if [ -n "$$remote" ]; then \
 		remote_commit=$$(printf '%s\n' "$$remote" | awk 'END{print $$1}'); \
@@ -179,7 +180,9 @@ rust-release:
 		git status --short; printf 'Commit all changes for release? [y/N] '; read answer; \
 		case "$$answer" in y|Y|yes|YES) git add -A; git commit ;; *) exit 1 ;; esac; \
 	fi; \
+	printf '%s: %s\n' 'Building release' "$$tag"; \
 	cargo build --release --workspace; \
+	printf '%s: %s\n' 'Testing release' "$$tag"; \
 	cargo test --release --workspace; \
 	if [ "$(RELEASE_MUSL)" = 1 ]; then CMAKE_CROSSCOMPILING_EMULATOR=/usr/bin/env cargo build --release --workspace --target "$(MUSL_TRIPLE)"; fi; \
 	[ -z "$$(git status --porcelain)" ] || { echo 'Build changed files; review and retry'; exit 1; }; \
@@ -191,6 +194,7 @@ rust-release:
 			case "$$answer" in y|Y|yes|YES) git tag -f "$$tag" ;; *) exit 1 ;; esac; \
 		fi; \
 	else git tag "$$tag"; fi; \
+	printf '%s: %s\n' 'Publishing release' "$$tag"; \
 	git push --atomic origin "HEAD:refs/heads/$$branch" "refs/tags/$$tag"; \
 	echo "Published $$tag"
 
@@ -209,6 +213,7 @@ lumrik-image:
 	if [ -z "$$version" ]; then version=$$(cd "$(CURDIR)/lumrik" && python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d.get("package",{}).get("version") or "")'); fi; \
 	printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo 'Specify VERSION=X.Y.Z'; exit 1; }; \
 	tag="v$$version"; \
+	printf '\n=== Lumrik container ===\nGit tag: %s\nContainer: %s:%s\n\n' "$$tag" "$(LUMRIK_IMAGE)" "$$tag"; \
 	cd "$(CURDIR)/lumrik"; \
 	git ls-remote --exit-code --tags origin "refs/tags/$$tag" >/dev/null; \
 	for attempt in $$(seq 1 60); do \
@@ -216,9 +221,11 @@ lumrik-image:
 		[ -z "$$run_id" ] || break; sleep 3; \
 	done; \
 	[ -n "$$run_id" ] || { echo 'No container workflow found; retry lumrik-image later'; exit 1; }; \
+	echo "Waiting for container workflow $$run_id ($$tag)"; \
 	gh run watch "$$run_id" --repo stela2502/lumrik --exit-status; \
 	mkdir -p "$(SINGULARITY_LOCAL)"; \
 	sif="$(SINGULARITY_LOCAL)/ghcr.io-stela2502-lumrik-$$tag.img"; \
+	echo "Downloading container $$tag to $$sif"; \
 	apptainer pull --force "$$sif" "docker://$(LUMRIK_IMAGE):$$tag"
 
 # VERSION optionally overrides the neighbouring Lumrik version.
@@ -229,12 +236,22 @@ norn-release:
 	if [ -z "$$version" ]; then version=$$(cd "$(CURDIR)/lumrik" && python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d.get("package",{}).get("version") or "")'); fi; \
 	printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo 'Specify VERSION=X.Y.Z'; exit 1; }; \
 	branch=$$(git symbolic-ref --short HEAD); \
+	tag="v$$version"; \
+	printf '\n=== Norn release ===\nLumrik version: %s\nNorn tag: %s\nContainer: %s:%s\nBranch: %s\n\n' "$$version" "$$tag" "$(LUMRIK_IMAGE)" "$$tag" "$$branch"; \
+	git fetch origin --tags; \
+	if git show-ref --verify --quiet "refs/tags/$$tag"; then echo "Norn tag $$tag already exists; refusing to move it"; exit 1; fi; \
 	[ -z "$$(git status --porcelain)" ] || { echo 'Commit existing Norn changes first'; git status --short; exit 1; }; \
 	python3 -c 'import pathlib,re,sys; p=pathlib.Path("nextflow.config"); s=p.read_text(); out,n=re.subn(r"ghcr\.io/stela2502/lumrik:v[0-9]+\.[0-9]+\.[0-9]+", "ghcr.io/stela2502/lumrik:v"+sys.argv[1],s); assert n==1,"Expected exactly one Lumrik image reference"; p.write_text(out)' "$$version"; \
+	printf '%s: %s\n' '[1/5] Running regression tests' "$$tag"; \
 	$(NF_TEST) test; \
+	printf '%s: %s\n' '[2/5] Committing container update if needed' "$$tag"; \
 	if ! git diff --quiet -- nextflow.config; then git add nextflow.config; git commit -m "Use Lumrik v$$version"; fi; \
 	[ -z "$$(git status --porcelain)" ] || { echo 'Norn tree is dirty after tests'; exit 1; }; \
-	git push origin "HEAD:refs/heads/$$branch"
+	printf '%s: %s\n' '[3/5] Creating release tag' "$$tag"; \
+	git tag -a "$$tag" -m "Norn release $$tag (Lumrik v$$version)"; \
+	printf '%s: %s\n' '[4/5] Pushing branch and tag' "$$tag"; \
+	git push --atomic origin "HEAD:refs/heads/$$branch" "refs/tags/$$tag"; \
+	echo "[5/5] Published Norn $$tag"
 
 .PHONY: norn_tar_file
 

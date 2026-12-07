@@ -348,15 +348,15 @@ impl ServerContent for VdjRunStatus {
                     ],
                 ),
                 StatusSection::new(
-                    "Unmapped IGH rescue",
+                    "Unmapped model refinement",
                     vec![
                         StatusMetric::new("Candidates", self.unmapped_candidates.to_string()),
                         StatusMetric::new(
-                            "JH-admitted records",
+                            "Model-matched records",
                             format_count_pct(self.unmapped_igh_admitted, self.unmapped_candidates),
                         ),
                         StatusMetric::new(
-                            "Rescued cells",
+                            "Refined cells",
                             self.unmapped_igh_rescued_cells.to_string(),
                         ),
                         StatusMetric::new(

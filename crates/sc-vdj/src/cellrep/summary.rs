@@ -3,6 +3,7 @@ use crate::index::{Chain, SegmentId, VdjIndex};
 use int_to_dna::IntToDna;
 use onehot_dna::OneHotSequence;
 use run_stats::RunStats;
+use std::collections::BTreeSet;
 
 /// Compact germline-aware sequence summary for one connected receptor fragment.
 ///
@@ -12,7 +13,7 @@ use run_stats::RunStats;
 /// is kept after a successful merge.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReceptorSequenceEvidence {
-    pub base_counts: [Vec<u16>; 4],
+    pub base_counts: [Vec<u32>; 4],
     pub base_max_qual: [Vec<u8>; 4],
     /// (segment id, number of contributing BAM features nominating it).
     pub segment_support: Vec<(SegmentId, u32)>,
@@ -22,15 +23,13 @@ pub struct ReceptorSequenceEvidence {
     pub germline_anchors: Vec<GermlineAnchor>,
     pub support_features: u32,
     /// Unique corrected molecule barcodes contributing to this assembled receptor.
-    pub supporting_umis: Vec<Vec<u8>>,
+    pub supporting_umis: BTreeSet<Vec<u8>>,
     /// Packed current best sequence. Kept in lock-step with the A/C/G/T
     /// evidence so hot-path matching and the later rediscovery pass do not
     /// have to rebuild a sequence representation from the count vectors.
     /// `None` means the current consensus contains an unobserved/ambiguous N.
     packed_consensus: Option<IntToDna>,
-    /// Bounded refinement observations waiting to be folded into this model.
-    /// This state intentionally survives BAM/Rayon batch boundaries.
-    pending_refinement: Vec<PendingPackedRead>,
+    overlap_seeds: Vec<(usize, u16)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,11 +38,31 @@ pub struct GermlineAnchor {
     pub summary_start: isize,
 }
 
-const PACKED_BOOTSTRAP_READS: usize = 50;
-const PACKED_REFINEMENT_READS: usize = 20;
+/// A shared segment has one coordinate-zero placement. Conflicting offsets
+/// are not alternative hypotheses inside an already assembled collector.
+fn anchors_agree(a: &[GermlineAnchor], b: &[GermlineAnchor], offset: isize) -> bool {
+    a.iter().all(|x| b.iter().all(|y| x.segment_id != y.segment_id
+        || x.summary_start == y.summary_start + offset))
+}
+
+fn unique_offset(offsets: impl Iterator<Item = isize>) -> Option<isize> {
+    let mut result = None;
+    for offset in offsets {
+        if result.is_some_and(|old| old != offset) { return None; }
+        result = Some(offset);
+    }
+    result
+}
+
+fn verified_overlap(a: &IntToDna, b: &IntToDna, offset: isize, min_overlap: usize) -> bool {
+    let required = min_overlap.max(24);
+    let n = a.size.saturating_sub(offset.max(0) as usize)
+        .min(b.size.saturating_sub(if offset < 0 { offset.unsigned_abs() } else { 0 }));
+    n >= required && a.overlap_mismatches(b, offset, n / 10).is_some()
+        && a.informative_overlap(b, offset, required)
+}
+
 const MODEL_MIN_EXTENSION: isize = 4;
-const PACKED_STAR_WINDOW_BASES: u32 = 16;
-const PACKED_STAR_WINDOW_MIN_READS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 struct PendingPackedRead {
@@ -68,6 +87,7 @@ impl PendingPackedRead {
         } else {
             part.bases.clone()
         };
+        if bases.iter().any(|&b| base_index(b).is_none()) { return None; }
         let packed = IntToDna::try_new(&bases).ok()?;
         let mut qualities = part.qualities.clone();
         if reverse {
@@ -111,7 +131,7 @@ impl PendingPackedRead {
             support_features: 1,
             supporting_umis: self.umi.into_iter().collect(),
             packed_consensus: Some(self.packed.clone()),
-            pending_refinement: Vec::new(),
+            overlap_seeds: self.packed.overlap_seeds(),
         };
         for pos in 0..n {
             let byte = self.packed.u8_encoded[pos >> 2];
@@ -198,7 +218,7 @@ impl ReceptorSequenceEvidence {
         let n = self.len();
         let mut out = Vec::with_capacity(n);
         for pos in 0..n {
-            let mut max_count = 0u16;
+            let mut max_count = 0u32;
             for b in 0..4 {
                 max_count = max_count.max(self.base_counts[b].get(pos).copied().unwrap_or(0));
             }
@@ -291,9 +311,9 @@ impl ReceptorSequenceEvidence {
             segment_support: Vec::with_capacity(segment_ids.len()),
             germline_anchors: Vec::with_capacity(segment_ids.len()),
             support_features: 1,
-            supporting_umis: Vec::new(),
+            supporting_umis: BTreeSet::new(),
             packed_consensus: None,
-            pending_refinement: Vec::new(),
+            overlap_seeds: Vec::new(),
         };
         for (i, &base) in bases.iter().enumerate() {
             let Some(k) = base_index(base) else { continue };
@@ -318,7 +338,7 @@ impl ReceptorSequenceEvidence {
             }
         }
         if let Some(umi) = umi {
-            out.supporting_umis.push(umi.to_vec());
+            out.supporting_umis.insert(umi.to_vec());
         }
         out.refresh_packed_consensus(index);
         out
@@ -327,7 +347,8 @@ impl ReceptorSequenceEvidence {
     #[inline]
     fn refresh_packed_consensus(&mut self, index: &VdjIndex) {
         let consensus = self.consensus(index);
-        self.packed_consensus = IntToDna::try_new(&consensus).ok();
+        self.packed_consensus = if consensus.contains(&b'N') { None } else { IntToDna::try_new(&consensus).ok() };
+        self.overlap_seeds = self.packed_consensus.as_ref().map(IntToDna::overlap_seeds).unwrap_or_default();
     }
 
     fn shares_segment(&self, other: &Self) -> bool {
@@ -358,10 +379,11 @@ impl ReceptorSequenceEvidence {
 
     fn try_consume(
         &mut self,
-        other: &mut Self,
+        other: &Self,
         index: &VdjIndex,
         min_overlap: usize,
         stats: &mut RunStats,
+        allow_nw: bool,
     ) -> bool {
         stats.report("vdj.model_route.try_consume_calls");
         if self.has_hard_segment_conflict(other, index) {
@@ -370,88 +392,68 @@ impl ReceptorSequenceEvidence {
             return false;
         }
 
-        // Map against every nucleotide state actually supported by the compact
-        // evidence instead of repeatedly materializing a lossy byte consensus.
-        // OneHot compatibility is a nibble AND and the overlap scorer consumes
-        // 32 positions at a time.
-        let a = self.mapping_sequence();
-        let b = other.mapping_sequence();
-        if a.is_empty() || b.is_empty() {
-            stats.report("vdj.model_route.empty_mappings");
-            stats.report("vdj.model_route.try_consume_rejections");
-            return false;
-        }
-
-        // Shared germline anchors narrow the expected offset. For this path,
-        // trust that biological placement: if none of the anchor-derived
-        // offsets is compatible, fall through directly to the existing
-        // indel-aware rescue rather than exhaustively sliding the summaries.
-        let mut candidates = Vec::<isize>::new();
-        for aa in &self.germline_anchors {
-            for bb in &other.germline_anchors {
-                if aa.segment_id == bb.segment_id {
-                    candidates.push(aa.summary_start - bb.summary_start);
-                }
-            }
-        }
-        candidates.sort_unstable();
-        candidates.dedup();
-        stats.report_n("vdj.model_route.anchor_offsets_tested", candidates.len());
-
-        // Mapper/germline geometry has already proposed these offsets. Do not
-        // search the alignment space for the common case: verify the known
-        // placement directly with packed OneHot comparisons. Up to five
-        // incompatible informative positions are accepted here; uglier
-        // overlaps fall through to the existing indel-aware rescue.
-        let offset = candidates
-            .into_iter()
-            .find(|off| known_offset_is_compatible_packed(&a, &b, *off, min_overlap, 5));
-        if let Some(offset) = offset {
-            stats.report("vdj.model_route.anchor_merges");
-            trace_overlap_placement("packed", self, other, index, offset);
+        if let Some(offset) = self.verified_model_offset(other, min_overlap) {
+            stats.report("vdj.model_route.packed_search_merges");
             self.merge_at(other, offset);
-            self.pending_refinement
-                .append(&mut other.pending_refinement);
             self.refresh_packed_consensus(index);
             return true;
         }
 
-        // The cheap mapper above is deliberately ungapped.  A single indel in
-        // an otherwise convincing receptor overlap therefore shifts the rest
-        // of the read and can incorrectly seed a second summary.  Only after
-        // that fast path fails, try an indel-aware overlap alignment.  This is
-        // Needleman-Wunsch with free terminal gaps (semi-global / overlap
-        // alignment): internal gaps are penalised, while unrelated read ends
-        // are not.
-        //
-        // Keep this rescue conservative: it is only allowed for summaries
-        // already linked by a germline segment, and the aligned evidence must
-        // still be >=90% identical over a substantial overlap.  The merge is
-        // performed through the alignment itself, so an insertion/deletion
-        // does not shift downstream evidence into the wrong collector bins.
-        if self.shares_segment(other) {
-            let ac = self.consensus(index);
-            let bc = other.consensus(index);
-            stats.report("vdj.model_route.nw_attempts");
-            stats.report_n(
-                "vdj.model_route.nw_dp_cells",
-                ac.len()
-                    .saturating_add(1)
-                    .saturating_mul(bc.len().saturating_add(1)),
-            );
-            if let Some(aln) = needleman_wunsch_overlap(&ac, &bc, min_overlap) {
-                stats.report("vdj.model_route.nw_merges");
+        if allow_nw && self.shares_segment(other) {
+            stats.report("vdj.model_route.final_nw_attempts");
+            if let Some(aln) = needleman_wunsch_overlap(&self.consensus(index), &other.consensus(index), min_overlap) {
+                if !self.aligned_anchors_agree(other, &aln.columns, index, min_overlap) {
+                    stats.report("vdj.model_route.try_consume_rejections");
+                    return false;
+                }
                 self.merge_aligned(other, &aln.columns);
-                self.pending_refinement
-                    .append(&mut other.pending_refinement);
                 self.refresh_packed_consensus(index);
+                stats.report("vdj.model_route.final_nw_merges");
                 return true;
             }
-            stats.report("vdj.model_route.nw_rejections");
         }
-
         stats.report("vdj.model_route.try_consume_rejections");
         false
+    }
+
+    fn verified_model_offset(&self, other: &Self, min_overlap: usize) -> Option<isize> {
+        let a = self.packed_consensus()?;
+        let b = other.packed_consensus()?;
+        let mut shared = self.germline_anchors.iter().flat_map(|x| other.germline_anchors.iter()
+            .filter(move |y| x.segment_id == y.segment_id)
+            .map(move |y| x.summary_start - y.summary_start));
+        if let Some(off) = shared.next() {
+            return (shared.all(|x| x == off) && verified_overlap(a, b, off, min_overlap)).then_some(off);
+        }
+        if !self.shares_segment(other) { return None; }
+        unique_offset(a.overlap_offsets_with_seeds(b, min_overlap.max(24), &self.overlap_seeds, &other.overlap_seeds)
+            .into_iter().filter(|&off| verified_overlap(a, b, off, min_overlap)))
+    }
+
+    fn aligned_anchors_agree(&self, other: &Self, columns: &[(Option<usize>, Option<usize>)], index: &VdjIndex, min_overlap: usize) -> bool {
+        let mut a_map = vec![0; self.len()];
+        let mut b_map = vec![0; other.len()];
+        let a = self.consensus(index);
+        let b = other.consensus(index);
+        let mut paired_a = Vec::new();
+        let mut paired_b = Vec::new();
+        for (dst, &(ai, bi)) in columns.iter().enumerate() {
+            if let Some(i) = ai { a_map[i] = dst as isize; }
+            if let Some(i) = bi { b_map[i] = dst as isize; }
+            if let (Some(i), Some(j)) = (ai, bi) { paired_a.push(a[i]); paired_b.push(b[j]); }
+        }
+        let project = |anchors: &[GermlineAnchor], map: &[isize]| -> Option<Vec<GermlineAnchor>> {
+            anchors.iter().map(|anchor| {
+                let start = if anchor.summary_start < 0 { anchor.summary_start + *map.first()? }
+                    else { *map.get(anchor.summary_start as usize)? };
+                Some(GermlineAnchor { segment_id: anchor.segment_id, summary_start: start })
+            }).collect()
+        };
+        let (Some(aa), Some(bb)) = (project(&self.germline_anchors, &a_map), project(&other.germline_anchors, &b_map)) else { return false; };
+        if !anchors_agree(&aa, &aa, 0) || !anchors_agree(&bb, &bb, 0) || !anchors_agree(&aa, &bb, 0) { return false; }
+        if paired_a.iter().chain(&paired_b).any(|&x| base_index(x).is_none()) { return false; }
+        let (Ok(pa), Ok(pb)) = (IntToDna::try_new(&paired_a), IntToDna::try_new(&paired_b)) else { return false; };
+        verified_overlap(&pa, &pb, 0, min_overlap)
     }
 
     fn merge_aligned(&mut self, other: &Self, columns: &[(Option<usize>, Option<usize>)]) {
@@ -460,7 +462,7 @@ impl ReceptorSequenceEvidence {
         // positions; terminal unaligned sequence is included by the overlap
         // aligner as one-sided columns.
         let n = columns.len();
-        let mut counts: [Vec<u16>; 4] = std::array::from_fn(|_| vec![0; n]);
+        let mut counts: [Vec<u32>; 4] = std::array::from_fn(|_| vec![0; n]);
         let mut quals: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0; n]);
         let mut self_to_new = vec![None; self.len()];
         let mut other_to_new = vec![None; other.len()];
@@ -626,12 +628,42 @@ impl ReceptorSequenceEvidence {
         self.refresh_packed_consensus(index);
     }
 
+    /// Return a verified ungapped placement, without germline discovery.
+    pub(super) fn complete_supported(&self, index: &VdjIndex) -> bool {
+        use crate::index::SegmentKind;
+        let Some(chain) = self.segment_ids().find_map(|id| index.segment(id).map(|s| s.chain)) else { return false; };
+        if ![SegmentKind::V, SegmentKind::J, SegmentKind::C].iter().all(|&kind|
+            self.segment_ids().any(|id| self.segment_support(id) >= 1 && index.segment(id).is_some_and(|s| s.kind == kind))) { return false; }
+        crate::recombination::supported_complete_summary(self, index, chain)
+    }
+
+    pub(super) fn unmapped_offset(&self, read: &IntToDna, seeds: &[(usize, u16)], min_overlap: usize) -> Option<isize> {
+        let model = self.packed_consensus()?;
+        let required = min_overlap.max(24);
+        unique_offset(model.overlap_offsets_with_seeds(read, required, &self.overlap_seeds, seeds)
+            .into_iter().filter(|&off| verified_overlap(model, read, off, required)))
+    }
+
+    /// Contained reads contribute only previously unseen molecule IDs.
+    /// Extensions contribute sequence evidence, but no invented segment mappings.
+    pub(super) fn admit_unmapped(&mut self, packed: IntToDna, qualities: Vec<u8>, umi: Option<Vec<u8>>, offset: isize, index: &VdjIndex) -> bool {
+        if offset >= 0 && (offset as usize).saturating_add(packed.size) <= self.len() {
+            if let Some(umi) = umi { self.supporting_umis.insert(umi); }
+            return false;
+        }
+        self.merge_packed_at(&PendingPackedRead { packed, qualities, umi, segment_ids: vec![], germline_anchors: vec![] }, offset, index);
+        true
+    }
+
     /// Rescue only an extending placement, using the existing packed compatibility rule.
     pub(crate) fn rescue_extend(&mut self, other: &Self, index: &VdjIndex, min_overlap: usize) -> Option<(isize, usize)> {
-        let a = self.mapping_sequence();
-        let b = other.mapping_sequence();
-        let (offset, matches) = best_offset_packed(&a, &b, min_overlap)?;
-        if offset >= 0 && offset + b.len() as isize <= a.len() as isize { return None; }
+        if self.has_hard_segment_conflict(other, index) { return None; }
+        let offset = self.verified_model_offset(other, min_overlap)?;
+        let a = self.packed_consensus()?;
+        let b = other.packed_consensus()?;
+        if offset >= 0 && offset + b.size as isize <= a.size as isize { return None; }
+        let (n, mismatches) = a.overlap_mismatches(b, offset, a.size.min(b.size) / 10)?;
+        let matches = n - mismatches;
         self.merge_at(other, offset);
         self.refresh_packed_consensus(index);
         Some((offset, matches))
@@ -721,12 +753,6 @@ impl ChainSummaryWork<'_> {
             stats,
         );
 
-        // A ChainSummaryWork is the Rayon-local modeling boundary. Nothing
-        // that still requires read-level interpretation may escape from here
-        // into persistent state. Fold even partial refinement buffers now so
-        // the later persistent merge is strictly model-to-model accumulation.
-        flush_refinement_buffers(&mut summaries, self.index, self.min_overlap, true, stats);
-
         // Finish the cell locally: if two completed models can be joined by
         // the cheap completed-model compatibility rule, do it here while this
         // cell is still owned by one Rayon bucket. Persistent state should see
@@ -787,62 +813,11 @@ pub(crate) fn merge_completed_models(
     count_persistent_merge: bool,
 ) {
     for incoming in batch_summaries {
-        let incoming_packed = incoming.mapping_sequence();
         let mut target = None;
         let mut target_offset = 0isize;
-
-        // A cell normally has very few receptor models.  Probe only compatible
-        // completed models, using already-computed germline anchors to propose
-        // placement and packed OneHot evidence to verify it.  No reconstruction
-        // or alignment is allowed on this side of the Rayon boundary.
         for (i, existing) in summaries.iter().enumerate() {
-            if existing.has_hard_segment_conflict(&incoming, index) {
-                continue;
-            }
-
-            let existing_packed = existing.mapping_sequence();
-            if existing_packed.is_empty() || incoming_packed.is_empty() {
-                continue;
-            }
-
-            let mut offsets = Vec::<isize>::new();
-            for aa in &existing.germline_anchors {
-                for bb in &incoming.germline_anchors {
-                    if aa.segment_id == bb.segment_id {
-                        offsets.push(aa.summary_start - bb.summary_start);
-                    }
-                }
-            }
-            offsets.sort_unstable();
-            offsets.dedup();
-
-            let anchored_offset = offsets.into_iter().find(|off| {
-                known_offset_is_compatible_packed(
-                    &existing_packed,
-                    &incoming_packed,
-                    *off,
-                    min_overlap,
-                    5,
-                )
-            });
-            let offset = if let Some(offset) = anchored_offset {
-                Some(offset)
-            } else {
-                // Some completed models have no usable germline anchor (short
-                // D/junction-heavy evidence).  The fallback is still packed
-                // bit arithmetic only: no Needleman-Wunsch and no read-level
-                // interpretation.
-                let fallback = existing
-                    .shares_segment(&incoming)
-                    .then(|| {
-                        best_offset_packed(&existing_packed, &incoming_packed, min_overlap)
-                            .map(|(off, _)| off)
-                    })
-                    .flatten();
-                fallback
-            };
-
-            if let Some(offset) = offset {
+            if existing.has_hard_segment_conflict(&incoming, index) { continue; }
+            if let Some(offset) = existing.verified_model_offset(&incoming, min_overlap) {
                 target = Some(i);
                 target_offset = offset;
                 break;
@@ -866,109 +841,79 @@ pub(crate) fn merge_completed_models(
     summaries.sort_by_key(|s| std::cmp::Reverse(s.support_features));
 }
 
-pub(crate) fn merge_summary_batch(
+/// Rank mapped collectors and rescue at most two independent hypotheses.
+/// The remaining collectors are donors, never independent merge targets.
+pub(crate) fn consolidate_final_models(
     summaries: &mut Vec<ReceptorSequenceEvidence>,
-    batch_summaries: Vec<ReceptorSequenceEvidence>,
     index: &VdjIndex,
     min_overlap: usize,
     stats: &mut RunStats,
 ) {
-    merge_summary_batch_core(summaries, batch_summaries, index, min_overlap, stats);
-    flush_refinement_buffers(summaries, index, min_overlap, false, stats);
-    summaries.sort_by_key(|s| std::cmp::Reverse(s.support_features));
-}
-
-fn merge_summary_batch_core(
-    summaries: &mut Vec<ReceptorSequenceEvidence>,
-    batch_summaries: Vec<ReceptorSequenceEvidence>,
-    index: &VdjIndex,
-    min_overlap: usize,
-    stats: &mut RunStats,
-) {
-    for mut incoming in batch_summaries {
-        let mut target = None;
-
-        // Shared germline identity is the normal path and is both cheaper and
-        // biologically more constrained than a sequence-only search.
-        for i in 0..summaries.len() {
-            if !summaries[i].shares_segment(&incoming) {
-                continue;
-            }
-            if summaries[i].try_consume(&mut incoming, index, min_overlap, stats) {
-                target = Some(i);
-                break;
-            }
-        }
-
-        // A genuinely bridging batch summary can connect components that do
-        // not yet share a segment identity.  Keep the old observed-overlap
-        // fallback, but pay for it once per compact batch summary, not once per
-        // original read.
-        if target.is_none() {
-            for i in 0..summaries.len() {
-                if summaries[i].shares_segment(&incoming) {
-                    continue;
-                }
-                if summaries[i].try_consume(&mut incoming, index, min_overlap, stats) {
-                    target = Some(i);
-                    break;
-                }
-            }
-        }
-
-        let target = match target {
-            Some(i) => i,
-            None => {
-                stats.report("vdj.model_route.new_summaries");
-                trace_new_summary_split("merge_summary_batch", &incoming, summaries, index);
-                summaries.push(incoming);
-                summaries.len() - 1
-            }
+    use crate::index::SegmentKind;
+    let best = |s: &ReceptorSequenceEvidence, kind| s.segment_ids()
+        .filter(|&id| index.segment(id).is_some_and(|seg| seg.kind == kind))
+        .max_by_key(|&id| (s.segment_support(id), std::cmp::Reverse(id)));
+    let gene = |id| index.segment(id).map(|seg| seg.name.split('*').next().unwrap_or(&seg.name));
+    let signature = |s: &ReceptorSequenceEvidence| (
+        best(s, SegmentKind::V).and_then(gene),
+        best(s, SegmentKind::J).and_then(gene),
+    );
+    let rank = |s: &ReceptorSequenceEvidence| {
+        let (v, j) = signature(s);
+        let c = best(s, SegmentKind::C);
+        (v.is_some() && j.is_some() && c.is_some(),
+         v.is_some() && j.is_some(), v.is_some(), j.is_some(),
+         s.support_features, s.supporting_umis.len())
+    };
+    let mut donors = std::mem::take(summaries);
+    donors.sort_by_key(|s| std::cmp::Reverse(rank(s)));
+    stats.report_n("vdj.selection.collectors", donors.len());
+    for _ in 0..2 {
+        let eligible = |s: &ReceptorSequenceEvidence| {
+            let (v, j) = signature(s);
+            v.is_some() && summaries.iter().all(|chosen| {
+                let (cv, cj) = signature(chosen);
+                v != cv || (j.is_some() && cj.is_some() && j != cj)
+            })
         };
-
-        // One incoming compact component may bridge two persistent components.
-        // Reconcile only around the component that changed.
-        collapse_from(summaries, target, index, min_overlap, stats);
-    }
-}
-
-pub(crate) fn flush_refinement_buffers(
-    summaries: &mut Vec<ReceptorSequenceEvidence>,
-    index: &VdjIndex,
-    min_overlap: usize,
-    flush_all: bool,
-    stats: &mut RunStats,
-) {
-    loop {
-        let mut incoming = Vec::new();
-        for summary in summaries.iter_mut() {
-            if summary.pending_refinement.is_empty()
-                || (!flush_all && summary.pending_refinement.len() < PACKED_REFINEMENT_READS)
-            {
-                continue;
+        let Some(pos) = donors.iter().position(eligible) else { break; };
+        let mut model = donors.remove(pos);
+        if model.complete_supported(index) {
+            stats.report("vdj.selection.complete_untouched");
+        } else {
+            // One bounded pass; only extending, verified placements may change a seed.
+            for donor in &donors {
+                if model.has_hard_segment_conflict(donor, index) { continue; }
+                let (Some(a), Some(b)) = (model.packed_consensus(), donor.packed_consensus()) else { continue; };
+                let shared = model.germline_anchors.iter().flat_map(|x| donor.germline_anchors.iter()
+                    .filter(move |y| x.segment_id == y.segment_id).map(move |y| x.summary_start - y.summary_start));
+                let offsets: Vec<_> = shared.collect();
+                let offset = if offsets.is_empty() {
+                    unique_offset(a.overlap_offsets_with_seeds(b, min_overlap.max(24), &model.overlap_seeds, &donor.overlap_seeds)
+                        .into_iter().filter(|&off| verified_overlap(a, b, off, min_overlap)))
+                } else {
+                    unique_offset(offsets.into_iter()).filter(|&off| verified_overlap(a, b, off, min_overlap))
+                };
+                let Some(off) = offset else { continue; };
+                if off >= 0 && off as usize + b.size <= a.size { continue; }
+                model.merge_at(donor, off);
+                model.refresh_packed_consensus(index);
+                stats.report("vdj.selection.donor_extensions");
+                if model.complete_supported(index) { break; }
             }
-            incoming.extend(
-                summary
-                    .pending_refinement
-                    .drain(..)
-                    .map(|read| read.into_summary(index)),
-            );
         }
-        if incoming.is_empty() {
-            break;
-        }
-        merge_summary_batch_core(summaries, incoming, index, min_overlap, stats);
+        summaries.push(model);
     }
-    summaries.sort_by_key(|s| std::cmp::Reverse(s.support_features));
+    stats.report_n("vdj.selection.selected", summaries.len());
+    stats.report_n("vdj.selection.unselected_collectors", donors.len());
+    // Donors are not independent reconstruction targets.
 }
 
-fn insert_umi(umis: &mut Vec<Vec<u8>>, umi: &[u8]) {
-    if !umis.iter().any(|x| x.as_slice() == umi) {
-        umis.push(umi.to_vec());
-    }
+fn insert_umi(umis: &mut BTreeSet<Vec<u8>>, umi: &[u8]) {
+    if !umis.contains(umi) { umis.insert(umi.to_vec()); }
 }
 
-fn merge_umis(dst: &mut Vec<Vec<u8>>, src: &[Vec<u8>]) {
+fn merge_umis(dst: &mut BTreeSet<Vec<u8>>, src: &BTreeSet<Vec<u8>>) {
     for umi in src {
         insert_umi(dst, umi);
     }
@@ -982,63 +927,6 @@ fn consume_chain_features(
     min_overlap: usize,
     stats: &mut RunStats,
 ) {
-    let mut pending = Vec::<PendingPackedRead>::with_capacity(PACKED_BOOTSTRAP_READS);
-    let mut pending_star_window: Option<(i32, u32)> = None;
-
-    let flush_pending = |pending: &mut Vec<PendingPackedRead>,
-                         summaries: &mut Vec<ReceptorSequenceEvidence>,
-                         stats: &mut RunStats| {
-        if pending.is_empty() {
-            return;
-        }
-
-        // The bootstrap reads have not entered ReceptorSequenceEvidence yet.
-        // Seed one collector, then use shared germline geometry to propose an
-        // exact coordinate for the remaining packed reads. OneHot verifies only
-        // that coordinate; accepted reads splat directly into the collector.
-        let first = pending.remove(0);
-        let mut collector = first.into_summary(index);
-        let mut unresolved = Vec::new();
-
-        for read in pending.drain(..) {
-            let a = collector.mapping_sequence();
-            let b = read.mapping_sequence();
-            let mut offsets = Vec::<isize>::new();
-            for aa in &collector.germline_anchors {
-                for bb in &read.germline_anchors {
-                    if aa.segment_id == bb.segment_id {
-                        offsets.push(aa.summary_start - bb.summary_start);
-                    }
-                }
-            }
-            offsets.sort_unstable();
-            offsets.dedup();
-
-            if let Some(offset) = offsets
-                .into_iter()
-                .find(|off| known_offset_is_compatible_packed(&a, &b, *off, min_overlap, 5))
-            {
-                collector.merge_packed_at(&read, offset, index);
-            } else {
-                unresolved.push(read);
-            }
-        }
-
-        // Only the assembled stack and genuinely unresolved reads enter the old
-        // general summary machinery. Successful packed reads never become
-        // individual ReceptorSequenceEvidence objects.
-        let mut incoming = Vec::with_capacity(1 + unresolved.len());
-        incoming.push(collector);
-        incoming.extend(unresolved.into_iter().map(|read| read.into_summary(index)));
-        merge_summary_batch(summaries, incoming, index, min_overlap, stats);
-    };
-
-    // STAR has already done the expensive genomic placement.  Feed nearby
-    // alignments to the packed collector together instead of preserving BAM
-    // arrival order: this makes the existing shared-anchor/direct packed check
-    // see the reads in genomic order and lets one collector absorb a local pile
-    // before persistent summaries are touched.  Unmapped/rescued evidence sorts
-    // last and retains the old fallback behaviour.
     let mut ordered_features = features.to_vec();
     ordered_features.sort_unstable_by_key(|feature| {
         feature
@@ -1051,40 +939,13 @@ fn consume_chain_features(
     });
 
     for feature in ordered_features {
-        let feature_star_start = feature
-            .mappings
-            .iter()
-            .filter(|m| m.alignment.tid >= 0)
-            .map(|m| (m.alignment.tid, m.alignment.start))
-            .min();
-
-        // Keep the packed collector local in STAR coordinate space.  Sixteen
-        // bases is enough to amortize a real placement, but never flush a tiny
-        // pile: retain at least three observations so sparse HC evidence is not
-        // accidentally reduced to a single anchor.  Every read still enters
-        // either the packed collector or the exact old fallback below.
-        if let (Some((window_tid, window_start)), Some((tid, start))) =
-            (pending_star_window, feature_star_start)
-        {
-            let outside_window =
-                tid != window_tid || start.saturating_sub(window_start) >= PACKED_STAR_WINDOW_BASES;
-            if outside_window && pending.len() >= PACKED_STAR_WINDOW_MIN_READS {
-                flush_pending(&mut pending, summaries, stats);
-                pending_star_window = None;
-            }
-        }
-
-        if pending_star_window.is_none() {
-            pending_star_window = feature_star_start;
-        }
-
         let mut segment_ids: Vec<_> = feature
             .mappings
             .iter()
             .filter_map(|m| {
                 index
                     .segment(m.segment_id)
-                    .filter(|s| s.chain == chain && s.kind != crate::index::SegmentKind::C)
+                    .filter(|s| s.chain == chain)
                     .map(|_| m.segment_id)
             })
             .collect();
@@ -1110,6 +971,8 @@ fn consume_chain_features(
             .into_iter()
             .flatten()
         {
+            let trimmed = part.trim_unreliable_ends();
+            let part = trimmed.as_ref().unwrap_or(part);
             if part.bases.is_empty() {
                 crate::cell_report::event(feature.id, "assembly", "NO_empty_sequence", || chain.as_str().into());
                 continue;
@@ -1122,106 +985,65 @@ fn consume_chain_features(
                 min_overlap,
                 feature.umi.as_deref(),
             ) {
-                // Discovery is deliberately unfiltered until an initial model
-                // exists.  Once models exist, route reads matching a known V/J
-                // component through a small model-specific refinement buffer.
-                let target = summaries
-                    .iter()
-                    .position(|summary| summary.matches_vj_segments(index, &segment_ids));
-
-                if let Some(target) = target {
-                    stats.report("vdj.model_route.known_model_reads");
-                    // Completion is deliberately not queried here. This loop is
-                    // the per-read hot path for one bounded evidence batch: all
-                    // useful reads in the batch are allowed to fill/refine their
-                    // model. Cell/locus completion is evaluated only after the
-                    // compact batch delta has been merged into persistent state.
-                    let new_umi = read.umi.as_deref().is_some_and(|umi| {
-                        !summaries[target]
-                            .supporting_umis
-                            .iter()
-                            .any(|known| known.as_slice() == umi)
-                    });
-                    let model_seq = summaries[target].mapping_sequence();
-                    let read_seq = read.mapping_sequence();
-                    let mut useful_extension = false;
-                    for model_anchor in &summaries[target].germline_anchors {
-                        for read_anchor in &read.germline_anchors {
-                            if model_anchor.segment_id != read_anchor.segment_id {
-                                continue;
-                            }
-                            let offset = model_anchor.summary_start - read_anchor.summary_start;
-                            if !known_offset_is_compatible_packed(
-                                &model_seq,
-                                &read_seq,
-                                offset,
-                                min_overlap,
-                                5,
-                            ) {
-                                continue;
-                            }
-                            let read_end = offset + read.packed.size as isize;
-                            useful_extension = offset <= -MODEL_MIN_EXTENSION
-                                || read_end
-                                    >= summaries[target].len() as isize + MODEL_MIN_EXTENSION;
-                            if useful_extension {
-                                break;
-                            }
-                        }
-                        if useful_extension {
-                            break;
-                        }
-                    }
-
-                    // A repeated observation from the same molecule that adds no
-                    // reach carries no independent reconstruction information.
-                    if !new_umi && !useful_extension {
-                        stats.report("vdj.model_route.same_umi_nonextending_skips");
-                    crate::cell_report::event(feature.id, "assembly", "NO_same_umi_nonextending", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
-                        continue;
-                    }
-
-                    // Keep refinement evidence cheap while this outer evidence batch is
-                    // being filled. Full buffers are folded once, after the batch has
-                    // been consumed, instead of repeatedly flushing from the per-read
-                    // routing hot path.
-                    stats.report("vdj.model_route.refinement_admissions");
-                    crate::cell_report::event(feature.id, "assembly", "YES_refinement_queue", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
-                    summaries[target].pending_refinement.push(read);
-                } else {
-                    stats.report("vdj.model_route.bootstrap_admissions");
-                    crate::cell_report::event(feature.id, "assembly", "YES_bootstrap_queue", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
-                    pending.push(read);
-                    if pending.len() == PACKED_BOOTSTRAP_READS {
-                        flush_pending(&mut pending, summaries, stats);
-                        pending_star_window = None;
+                // Probe existing collectors directly. No read is queued or
+                // converted to a model unless every compatible placement fails.
+                let seeds = read.packed.overlap_seeds();
+                let mut target = None;
+                for (i, model) in summaries.iter().enumerate() {
+                    if let Some(offset) = read_offset(model, &read, &seeds, index, min_overlap) {
+                        target = Some((i, offset));
+                        break;
                     }
                 }
+                if let Some((i, offset)) = target {
+                    let model = &mut summaries[i];
+                    let known_umi = read.umi.as_deref().is_some_and(|u| model.supporting_umis.contains(u));
+                    let extends = offset <= -MODEL_MIN_EXTENSION || offset + read.packed.size as isize >= model.len() as isize + MODEL_MIN_EXTENSION;
+                    if known_umi && !extends {
+                        stats.report("vdj.model_route.same_umi_nonextending_skips");
+                        crate::cell_report::event(feature.id, "assembly", "NO_same_umi_nonextending", || chain.as_str().into());
+                        continue;
+                    }
+                    model.merge_packed_at(&read, offset, index);
+                    stats.report("vdj.model_route.direct_read_admissions");
+                    crate::cell_report::event(feature.id, "assembly", "YES_direct_admission", || chain.as_str().into());
+                } else {
+                    crate::cell_report::event(feature.id, "assembly", "YES_new_collector", || chain.as_str().into());
+                    let incoming = read.into_summary(index);
+                    trace_new_summary_split("direct admission", &incoming, summaries, index);
+                    summaries.push(incoming);
+                    stats.report("vdj.model_route.new_summaries");
+                }
             } else {
+                // Preserve ambiguous observations without lossy 2-bit encoding.
+                let incoming = ReceptorSequenceEvidence::from_part(part, &segment_ids, reverse, index, min_overlap, feature.umi.as_deref());
+                merge_completed_models(summaries, vec![incoming], index, min_overlap, stats, false);
                 stats.report("vdj.model_route.unpackable_fallbacks");
-                    crate::cell_report::event(feature.id, "assembly", "YES_ambiguous_fallback", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
-                // IUPAC/ambiguous input cannot be represented losslessly in
-                // the 2-bit staging buffer. Preserve the old path for it.
-                flush_pending(&mut pending, summaries, stats);
-                pending_star_window = None;
-                let incoming = ReceptorSequenceEvidence::from_part(
-                    part,
-                    &segment_ids,
-                    reverse,
-                    index,
-                    min_overlap,
-                    feature.umi.as_deref(),
-                );
-                merge_summary_batch(summaries, vec![incoming], index, min_overlap, stats);
             }
         }
     }
+}
 
-    flush_pending(&mut pending, summaries, stats);
-    // Fold full refinement buffers once per bounded BAM/Rayon batch. Partial
-    // buffers deliberately survive into the next batch; the runner performs one
-    // explicit final flush after the complete BAM is consumed.
-    flush_refinement_buffers(summaries, index, min_overlap, false, stats);
+/// Ungapped placement of a read, without allocating a temporary evidence model.
+fn read_offset(model: &ReceptorSequenceEvidence, read: &PendingPackedRead, seeds: &[(usize, u16)], index: &VdjIndex, min_overlap: usize) -> Option<isize> {
+    use crate::index::SegmentKind;
+    for kind in [SegmentKind::V, SegmentKind::D, SegmentKind::J, SegmentKind::C] {
+        let is_kind = |id| index.segment(id).is_some_and(|s| s.kind == kind);
+        if model.segment_ids().any(is_kind) && read.segment_ids.iter().copied().any(is_kind)
+            && !read.segment_ids.iter().copied().any(|id| is_kind(id) && model.segment_support(id) > 0) {
+            return None;
+        }
+    }
+    let p = model.packed_consensus()?;
+    let mut shared = model.germline_anchors.iter().flat_map(|a| read.germline_anchors.iter()
+        .filter(move |b| a.segment_id == b.segment_id)
+        .map(move |b| a.summary_start - b.summary_start));
+    if let Some(off) = shared.next() {
+        return (shared.all(|x| x == off) && verified_overlap(p, &read.packed, off, min_overlap)).then_some(off);
+    }
+    if !read.segment_ids.iter().any(|id| model.segment_support(*id) > 0) { return None; }
+    unique_offset(p.overlap_offsets_with_seeds(&read.packed, min_overlap.max(24), &model.overlap_seeds, seeds)
+        .into_iter().filter(|&off| verified_overlap(p, &read.packed, off, min_overlap)))
 }
 
 fn collapse_from(
@@ -1230,6 +1052,7 @@ fn collapse_from(
     index: &VdjIndex,
     min_overlap: usize,
     stats: &mut RunStats,
+    allow_nw: bool,
 ) {
     loop {
         let mut merged = false;
@@ -1241,8 +1064,14 @@ fn collapse_from(
                 continue;
             }
 
-            let mut candidate = summaries[other].clone();
-            if !summaries[target].try_consume(&mut candidate, index, min_overlap, stats) {
+            let (model, candidate) = if target < other {
+                let (left, right) = summaries.split_at_mut(other);
+                (&mut left[target], &right[0])
+            } else {
+                let (left, right) = summaries.split_at_mut(target);
+                (&mut right[0], &left[other])
+            };
+            if !model.try_consume(candidate, index, min_overlap, stats, allow_nw) {
                 continue;
             }
 
@@ -1283,6 +1112,7 @@ fn base_from_index(i: usize) -> u8 {
     [b'A', b'C', b'G', b'T'][i.min(3)]
 }
 
+#[allow(dead_code)]
 #[derive(Debug)]
 struct OverlapAlignment {
     columns: Vec<(Option<usize>, Option<usize>)>,
@@ -1293,6 +1123,7 @@ struct OverlapAlignment {
 /// gaps: choose the best endpoint on the last row/column, then traceback to an
 /// edge.  We require >=90% identity among aligned A/C/G/T pairs and at least
 /// `max(min_overlap, 24)` informative aligned bases.
+#[allow(dead_code)] // Not used by receptor assembly.
 fn needleman_wunsch_overlap(a: &[u8], b: &[u8], min_overlap: usize) -> Option<OverlapAlignment> {
     if a.is_empty() || b.is_empty() {
         return None;
@@ -1585,4 +1416,57 @@ pub(super) fn fast_anchor_offset(reference: &[u8], query: &[u8], seed_len: usize
         }
     }
     best.map(|(_, off)| off)
+}
+
+#[cfg(test)]
+mod direct_assembly_tests {
+    use super::*;
+
+    #[test]
+    fn conflicting_offsets_and_ambiguous_placements_are_rejected() {
+        assert_eq!(unique_offset([3, 3].into_iter()), Some(3));
+        assert_eq!(unique_offset([3, 4].into_iter()), None);
+        let a = IntToDna::try_new(b"ACGTGCTAGCTGATCGATGCTAGCTGAC").unwrap();
+        assert!(verified_overlap(&a, &a, 0, 24));
+        assert!(!verified_overlap(&a, &a, 20, 24));
+    }
+
+    #[test]
+    fn unmapped_containment_and_extension() {
+        let index = VdjIndex::from_segments(vec![]).unwrap();
+        let bases = b"ACGTTGCAACCTGATCGTACCGATGCTAGCATGGA";
+        let read = PendingPackedRead { packed: IntToDna::try_new(bases).unwrap(), qualities: vec![30; bases.len()], segment_ids: vec![], germline_anchors: vec![], umi: Some(b"AAAA".to_vec()) };
+        let mut model = read.into_summary(&index);
+        let before = model.base_counts.clone();
+        let contained = IntToDna::try_new(bases).unwrap();
+        let offset = model.unmapped_offset(&contained, &contained.overlap_seeds(), 12).unwrap();
+        assert!(!model.admit_unmapped(contained, vec![], Some(b"CCCC".to_vec()), offset, &index));
+        assert_eq!(model.base_counts, before);
+        assert_eq!(model.supporting_umis.len(), 2);
+        let mut extended = bases.to_vec();
+        extended.extend_from_slice(b"TTGAC");
+        let packed = IntToDna::try_new(&extended).unwrap();
+        let offset = model.unmapped_offset(&packed, &packed.overlap_seeds(), 12).unwrap();
+        assert!(model.admit_unmapped(packed, vec![30; extended.len()], None, offset, &index));
+        assert_eq!(model.consensus(&index), extended);
+        assert!(model.unmapped_offset(&IntToDna::try_new(b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap(), &[], 12).is_none());
+    }
+
+    #[test]
+    fn direct_accumulation_preserves_deep_counts_and_unique_umis() {
+        let index = VdjIndex::from_segments(vec![]).unwrap();
+        let read = PendingPackedRead {
+            packed: IntToDna::try_new(b"ACGTACGT").unwrap(),
+            qualities: vec![30; 8],
+            segment_ids: vec![],
+            germline_anchors: vec![],
+            umi: Some(b"ACGT".to_vec()),
+        };
+        let mut model = read.clone().into_summary(&index);
+        for _ in 0..70_000 { model.merge_packed_at(&read, 0, &index); }
+        assert_eq!(model.base_counts[0][0], 70_001);
+        assert_eq!(model.support_features, 70_001);
+        assert_eq!(model.supporting_umis.len(), 1);
+        assert_eq!(model.consensus(&index), b"ACGTACGT");
+    }
 }

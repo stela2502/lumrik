@@ -21,3 +21,7 @@ AIRR fields must reflect the reconstructed biological state consistently, includ
 ## Performance
 
 The crate is expected to operate on large BAMs. Chunking/batching may change implementation strategy but MUST NOT change per-cell evidence semantics or make results depend on chunk boundaries.
+
+Receptor assembly uses ungapped overlap placement; a potential indel is diagnostic evidence, not permission to merge models. Preserve separate models when placement fails.
+
+Read admission uses ungapped packed placement and direct evidence accumulation. No dynamic programming or global model collapse during read admission. Needleman–Wunsch is restricted to final model consolidation after BAM collection. Keep cell-level parallelism unchanged.

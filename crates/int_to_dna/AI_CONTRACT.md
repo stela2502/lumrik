@@ -11,3 +11,5 @@ Encoded representation, base ordering, reverse-complement behavior, and handling
 ## Performance
 
 This crate is used in hot paths. Avoid unnecessary allocation/string conversion in core encoding operations.
+
+Packed overlap coordinates are nucleotide offsets, not byte offsets. Four-base seeds propose offsets only; callers must verify the full overlap. The packed encoder loses N identity, so callers must exclude or separately mask ambiguous evidence.
