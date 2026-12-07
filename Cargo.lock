@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "ai_llm_con"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -240,7 +240,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "bam_tide"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -789,7 +789,7 @@ checksum = "ef8ae57c4978a2acd8b869ce6b9ca1dfe817bff704c220209fdef2c0b75a01b9"
 
 [[package]]
 name = "data_table"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -810,7 +810,7 @@ checksum = "930c7171c8df9fb1782bdf9b918ed9ed2d33d1d22300abb754f9085bc48bf8e8"
 
 [[package]]
 name = "degenerate-index"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bincode",
  "onehot_dna",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "fast_tag_mapper"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1370,7 +1370,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gtf_splice_index"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -1500,7 +1500,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hmm"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "hts-sys"
@@ -1664,7 +1664,7 @@ checksum = "9007da9cacbd3e6343da136e98b0d2df013f553d35bdec8b518f07bea768e19c"
 
 [[package]]
 name = "imgt"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "int-to-dna"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "int-to-prot",
@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "int-to-prot"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "interpol"
@@ -2026,14 +2026,14 @@ dependencies = [
 
 [[package]]
 name = "lumrik-status"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
 ]
 
 [[package]]
 name = "lumrik_clap"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
 ]
@@ -2259,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "nelrune"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bam_tide",
@@ -2443,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "ommverse"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bigtools",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "read-tag-table"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -3010,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "reference_curator"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -3064,7 +3064,7 @@ dependencies = [
 
 [[package]]
 name = "run_stats"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "atty",
  "chrono",
@@ -3210,7 +3210,7 @@ dependencies = [
 
 [[package]]
 name = "sc-analysis"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3235,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "sc-beacon"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3251,7 +3251,7 @@ dependencies = [
 
 [[package]]
 name = "sc-mapper"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bam_tide",
@@ -3267,11 +3267,11 @@ dependencies = [
 
 [[package]]
 name = "sc-regnet"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "sc-te"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bam_tide",
@@ -3289,7 +3289,7 @@ dependencies = [
 
 [[package]]
 name = "sc-vdj"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3316,7 +3316,7 @@ dependencies = [
 
 [[package]]
 name = "sc_anndata"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "data_table",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "sc_primer"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -3346,7 +3346,7 @@ dependencies = [
 
 [[package]]
 name = "scdata"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3552,7 +3552,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "snp-index"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -3872,7 +3872,7 @@ dependencies = [
 
 [[package]]
 name = "traconmech"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ai_llm_con",
  "anyhow",
