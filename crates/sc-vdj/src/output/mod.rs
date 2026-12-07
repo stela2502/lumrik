@@ -1,3 +1,4 @@
+mod imgt_calls;
 use crate::{Recombination, VdjIndex};
 use anyhow::{Context, Result};
 use run_stats::RunStats;
@@ -14,6 +15,7 @@ pub struct ReportWriter {
     observed: Option<BufWriter<File>>,
     naive: Option<BufWriter<File>>,
     rhapsody: Option<RhapsodyWhitelist>,
+    imgt_calls: Option<imgt_calls::ImgtCalls>,
 }
 
 impl ReportWriter {
@@ -25,7 +27,7 @@ impl ReportWriter {
         writeln!(calls, "cell\trustody_cell_id\trecombination_id\tchain\tstage\tv\td\tj\tc\tproductivity_status\tsupport_umis\tsupport_features\treceptor_rediscovery_reads\tjunction_support_reads\tjunction_spanning_reads\tjunction_conflicting_reads\tjunction_refined_bases\tconstant_link_fragments\tconstant_spanning_reads\tconstant_link_call\tv_del_3\tp_v3_len\tp_v3\tn1_len\tn1\tp_d5_len\tp_d5\td_del_5\td_retained_len\td_retained\td_del_3\tp_d3_len\tp_d3\tn2_len\tn2\tp_j5_len\tp_j5\tj_del_5\tpn_alternative\tobserved_rearrangement\tnaive_recombination\tobserved_receptor_sequence")?;
 
         let mut airr = writer(dir.join("airr_rearrangements.tsv"))?;
-        writeln!(airr, "sequence_id\tsequence\tsequence_aa\tproductive\tvj_in_frame\tstop_codon\tcomplete_vdj\tlocus\tv_call\td_call\tj_call\tc_call\tjunction\tjunction_aa\tcdr3\tcdr3_aa\tnp1\tnp2\tnp1_length\tnp2_length\tcell_id\tlumrik_rustody_cell_id\tlumrik_productivity_status\tlumrik_recombination_id\tlumrik_supporting_umis\tlumrik_supporting_features\tlumrik_receptor_rediscovery_reads\tlumrik_junction_support_reads\tlumrik_junction_spanning_reads\tlumrik_junction_conflicting_reads\tlumrik_junction_refined_bases\tlumrik_constant_link_fragments\tlumrik_constant_spanning_reads\tlumrik_constant_link_call\tlumrik_v_cys_anchor\tlumrik_j_anchor\tlumrik_structural_id\tlumrik_naive_recombination\tlumrik_observed_rearrangement")?;
+        writeln!(airr, "sequence_id\tsequence\tsequence_aa\tproductive\tvj_in_frame\tstop_codon\tcomplete_vdj\tlocus\tv_call\td_call\tj_call\tc_call\tjunction\tjunction_aa\tcdr3\tcdr3_aa\tnp1\tnp2\tnp1_length\tnp2_length\tcell_id\tlumrik_rustody_cell_id\tlumrik_productivity_status\tlumrik_recombination_id\tlumrik_supporting_umis\tlumrik_supporting_features\tlumrik_receptor_rediscovery_reads\tlumrik_junction_support_reads\tlumrik_junction_spanning_reads\tlumrik_junction_conflicting_reads\tlumrik_junction_refined_bases\tlumrik_constant_link_fragments\tlumrik_constant_spanning_reads\tlumrik_constant_link_call\tlumrik_v_cys_anchor\tlumrik_j_anchor\tlumrik_structural_id\tlumrik_naive_recombination\tlumrik_observed_rearrangement\tlumrik_genomic_v_call\tlumrik_genomic_j_call\tlumrik_imgt_v_call\tlumrik_imgt_j_call")?;
 
         let mut receptors = writer(dir.join("vdj_receptors.tsv"))?;
         writeln!(receptors, "cell\theavy_recombination_id\tlight_recombination_id\theavy_chain\theavy_v\theavy_d\theavy_j\theavy_c\theavy_support_features\theavy_receptor_rediscovery_reads\theavy_constant_link_fragments\theavy_constant_spanning_reads\theavy_naive_recombination\tlight_chain\tlight_v\tlight_j\tlight_c\tlight_support_features\tlight_receptor_rediscovery_reads\tlight_constant_link_fragments\tlight_constant_spanning_reads\tlight_naive_recombination")?;
@@ -43,6 +45,7 @@ impl ReportWriter {
             observed,
             naive,
             rhapsody: None,
+            imgt_calls: None,
         })
     }
 
@@ -57,6 +60,9 @@ impl ReportWriter {
         recombinations: &[Recombination],
         index: &VdjIndex,
     ) -> Result<()> {
+        if self.imgt_calls.is_none() {
+            if let Some(imgt) = index.imgt() { self.imgt_calls = Some(imgt_calls::ImgtCalls::open(imgt)?); }
+        }
         let heavy = strongest(recombinations, true);
         let light = strongest(recombinations, false);
         writeln!(
@@ -74,7 +80,8 @@ impl ReportWriter {
                 .as_ref()
                 .map(|x| seg(index, Some(x.segment)))
                 .unwrap_or_default();
-            let stage = if r.chain.has_d() { "Vdj" } else { "Vj" };
+            let unresolved_d = r.chain.has_d() && r.d.is_none();
+            let stage = if unresolved_d { "VjDUnresolved" } else if r.chain.has_d() { "Vdj" } else { "Vj" };
             let x = &r.junction;
             let fields = vec![
                 cell.to_string(),
@@ -142,6 +149,10 @@ impl ReportWriter {
             let sequence_aa = airr_sequence_aa(&r.observed_receptor_sequence, &r.airr_junction);
             let v_cys_anchor = matches!(r.airr_junction_aa.first(), Some(&b'C'));
             let j_anchor = matches!(r.airr_junction_aa.last(), Some(&b'W') | Some(&b'F'));
+            let (imgt_v, imgt_j) = match &mut self.imgt_calls {
+                Some(calls) => calls.annotate(index, r)?,
+                None => Default::default(),
+            };
             let airr = vec![
                 format!("{}|{}", cell, r.stable_id),
                 dna(&r.observed_receptor_sequence),
@@ -151,9 +162,9 @@ impl ReportWriter {
                 airr_tf(r.stop_codon, r.productivity_status.is_unknown()),
                 "T".into(),
                 r.chain.to_string(),
-                seg(index, Some(r.v)),
+                if imgt_v.is_empty() { seg(index, Some(r.v)) } else { imgt_v.clone() },
                 seg(index, r.d),
-                seg(index, Some(r.j)),
+                if imgt_j.is_empty() { seg(index, Some(r.j)) } else { imgt_j.clone() },
                 r.constant
                     .as_ref()
                     .map(|q| seg(index, Some(q.segment)))
@@ -162,10 +173,10 @@ impl ReportWriter {
                 String::from_utf8_lossy(&r.airr_junction_aa).into_owned(),
                 dna(&r.cdr3),
                 String::from_utf8_lossy(&r.cdr3_aa).into_owned(),
-                dna(&np1),
-                dna(&np2),
-                np1.len().to_string(),
-                np2.len().to_string(),
+                if unresolved_d { String::new() } else { dna(&np1) },
+                if unresolved_d { String::new() } else { dna(&np2) },
+                if unresolved_d { String::new() } else { np1.len().to_string() },
+                if unresolved_d { String::new() } else { np2.len().to_string() },
                 cell.to_string(),
                 self.rhapsody
                     .as_ref()
@@ -192,6 +203,10 @@ impl ReportWriter {
                 crate::airr::structural_id(&r.stable_id, &r.chain.to_string()).unwrap_or_default(),
                 dna(&r.naive_recombination),
                 dna(&r.observed_rearrangement),
+                seg(index, Some(r.v)),
+                seg(index, Some(r.j)),
+                imgt_v,
+                imgt_j,
             ];
             writeln!(self.airr, "{}", airr.join("\t"))?;
 
@@ -250,6 +265,63 @@ pub fn write_run_stats_report<P: AsRef<Path>>(path: P, info: &RunStats) -> Resul
     write!(w, "{info}")?;
     w.flush()?;
     Ok(())
+}
+
+/// VDJ counters have different units; do not normalize them all by reads.
+pub fn format_vdj_run_stats(info: &RunStats, bam: &Path) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let count = |key: &str| info.get_issue_count(&format!("vdj.input.{key}"));
+    let total = count("primary");
+    let fraction = |n: usize| if total == 0 { "NA".to_string() } else {
+        format!("{:.2}%", 100.0 * n as f64 / total as f64)
+    };
+    let _ = writeln!(out, "RunStats (VDJ)\n\nCounts");
+    let _ = writeln!(out, "  scope              : {}{}",
+        if count("indexed") > 0 { "indexed receptor regions and unmapped" } else { "sequential BAM" },
+        if count("limited") > 0 { " (record limit requested)" } else { "" });
+    let _ = writeln!(out, "  BAM records visited: {}", count("records"));
+    let _ = writeln!(out, "  total reads        : {total} (primary records visited)");
+    for (label, n) in [("cellular reads", count("cellular")),
+        ("no cell id", total.saturating_sub(count("cellular"))),
+        ("unmapped", count("unmapped")), ("unique mapped", count("unique")),
+        ("multimapper", count("multi")), ("mapped NH unknown", count("unknown_nh"))] {
+        let _ = writeln!(out, "  {label:<19}: {n} ({})", fraction(n));
+    }
+    let _ = writeln!(out, "  ok reads           : NA (see accepted evidence records)");
+    let _ = writeln!(out, "  accepted evidence records: {}", info.get_issue_count("vdj.receptor_overlap_records"));
+    for label in ["no gene id", "pcr duplicates", "filtered (unknown)",
+        "  -> bad quality", "  -> too short", "  -> N's", "  -> polyA"] {
+        let _ = writeln!(out, "  {label:<19}: NA (not measured as a read filter)");
+    }
+    // Norn publishes the STAR summary beside the BAM. Its counts refer to
+    // the whole mapping job, not the VDJ subset or a --max-reads test.
+    if let Some(parent) = bam.parent() {
+        if let Ok(log) = std::fs::read_to_string(parent.join("Log.final.out")) {
+            let _ = writeln!(out, "\nSTAR mapping summary (whole job; sibling Log.final.out)");
+            for line in log.lines() {
+                if let Some((key, value)) = line.split_once('|') {
+                    let key = key.trim();
+                    if key == "Number of input reads" || key.contains("mapped reads")
+                        || key.contains("mapped to") || key.contains("unmapped:") {
+                        let _ = writeln!(out, "  {key}: {}", value.trim());
+                    }
+                }
+            }
+        }
+    }
+    let _ = writeln!(out, "\nVDJ counters (native units; no common denominator)");
+    for (key, value) in &info.reads_log {
+        if !key.starts_with("vdj.input.") {
+            let _ = writeln!(out, "  {key}: {value}");
+        }
+    }
+    // Preserve shared timing formatting without its read-based counters.
+    let legacy = info.to_string();
+    if let Some((_, timings)) = legacy.split_once("\nTimings\n") {
+        let _ = writeln!(out, "\nTimings\n{timings}");
+    }
+    out
 }
 
 fn strongest<'a>(rs: &'a [Recombination], heavy: bool) -> Option<&'a Recombination> {

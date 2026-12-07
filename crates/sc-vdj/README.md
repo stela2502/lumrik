@@ -14,6 +14,7 @@ Single-cell V(D)J reference indexing, receptor reconstruction and AIRR-compatibl
 - `vdj-index`
 - `vdj-rich-cell`
 - `vdj-summary`
+- `vdj-annotate`
 
 ## Library use
 
@@ -443,3 +444,44 @@ V(D)J reconstruction
 
 This keeps `sc-vdj` useful both as part of the complete Nelrune single-cell workflow and as a standalone receptor-analysis component for BAMs where expression-derived cell calls are unavailable or incomplete.
 
+
+## Post-reconstruction receptor evidence
+
+`vdj-annotate` works on existing AIRR TSV files, without rerunning mapping or reconstruction.
+
+```bash
+vdj-annotate --airr patient1=sample1/vdj_rearrangements.tsv \
+  --airr patient2=sample2/vdj_rearrangements.tsv \
+  --reference normalized_reference.tsv --out receptor_evidence
+```
+
+The optional reference is a user-prepared TSV with columns `locus`, `v_call`,
+`j_call`, `cdr3_aa`, `reference_id`, `antigen`, `epitope`, `hla`, `evidence`,
+`database`, `species`. Use the same CDR3 convention and exact allele names as
+input AIRR; junction sequences including anchors are not interchangeable with
+CDR3. No database-specific conversion or HLA/species compatibility inference
+is performed. Every matching reference row is retained, including conflicting
+antigen associations. Exact single-chain matches are candidates, not proof.
+
+`convergence.tsv` reports productive single-chain groups with identical locus,
+V/J calls and CDR3 protein but distinct, translation-validated CDR3 DNA.
+Cells are scoped by sample. This is candidate nucleotide convergence, not proof
+of independent recombination (especially for BCR, where SHM can create it).
+Structural IDs are exported as evidence, not used as globally comparable keys.
+`antigen_candidates.tsv` reports exact single-chain reference matches. Both
+outputs retain sample, cell and sequence IDs for downstream joins; input AIRR
+is unchanged. Missing/ambiguous calls are excluded. Paired-chain matching,
+class-switch inference and generation probability models are not implemented.
+
+### D-unresolved rearrangements
+
+IGH, TRB and TRD calls can be retained without an identifiable D segment.
+Productivity still uses the observed V/J anchor and reading-frame checks.
+The locus remains unchanged; `d_call` is empty and `vdj_calls.tsv` reports
+`VjDUnresolved`. The intervening V-to-J sequence is retained in the junction
+model and the inferred naive sequence, but its attribution to D or N additions
+is unknown. AIRR `np1`, `np2` and their lengths are therefore left empty.
+The compact recombination ID uses version 4 for this case only; existing
+version 1–3 IDs remain readable and resolved calls retain version 3 encoding.
+The lossy V-to-J structural ID remains compatible with existing grouping.
+This does not infer a D gene or recover unobserved junction sequence.

@@ -1,5 +1,6 @@
 pub mod encode4;
 pub mod fantom5;
+pub mod imgt;
 pub mod ucsc;
 
 use anyhow::{Context, Result, bail};
@@ -118,7 +119,7 @@ fn builtin(assembly: &str) -> Result<SourceManifest> {
     }
 }
 
-fn download(url: &str, path: &Path) -> Result<()> {
+pub(super) fn download(url: &str, path: &Path) -> Result<()> {
     if path.is_file() {
         return Ok(());
     }
@@ -126,15 +127,19 @@ fn download(url: &str, path: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     eprintln!("[ommverse] fetch {url}");
+    let mut partial = path.as_os_str().to_os_string();
+    partial.push(".part");
+    let partial = PathBuf::from(partial);
     let status = Command::new("wget")
-        .args(["--continue", "--output-document"])
-        .arg(path)
+        .args(["--timeout=30", "--tries=2", "--continue", "--output-document"])
+        .arg(&partial)
         .arg(url)
         .status()
         .with_context(|| format!("starting wget for {url}"))?;
     if !status.success() {
         bail!("wget failed for {url}");
     }
+    std::fs::rename(&partial, path)?;
     Ok(())
 }
 
@@ -187,6 +192,9 @@ pub fn fetch_assembly_with_annotation(
     std::fs::create_dir_all(&root)?;
 
     let mut ran_ucsc = false;
+    let mut failures = Vec::new();
+    let (imgt_resources, imgt_failures) = imgt::fetch(cache_root);
+    failures.extend(imgt_failures);
     for resource in &mut manifest.resources {
         let mut providers = resource.providers.clone();
         providers.sort_by_key(|p| p.priority);
@@ -198,14 +206,19 @@ pub fn fetch_assembly_with_annotation(
         let provider_adapter = provider.adapter.clone();
         if provider_adapter.as_deref() == Some("ucsc") {
             if !ran_ucsc {
-                ucsc::fetch_from_base_with_gencode(
+                let result = ucsc::fetch_from_base_with_gencode(
                     assembly,
                     cache_root,
                     provider_url.trim_end_matches('/'),
                     annotation.gencode_release.as_deref(),
                     annotation.explicit_gtf.is_none(),
-                )?;
+                );
                 ran_ucsc = true;
+                if let Err(err) = result {
+                    eprintln!("[ommverse] warning: {err:#}");
+                    failures.push(format!("{err:#}"));
+                    continue;
+                }
             }
             resource.resolved = Some(resolved(provider_name, provider_url, None));
             continue;
@@ -214,7 +227,11 @@ pub fn fetch_assembly_with_annotation(
             continue;
         };
         let path = root.join(rel);
-        download(&provider_url, &path)?;
+        if let Err(err) = download(&provider_url, &path) {
+            eprintln!("[ommverse] warning: {err:#}");
+            failures.push(format!("{}: {err:#}", resource.kind));
+            continue;
+        }
         resource.resolved = Some(resolved(provider_name, provider_url, Some(&path)));
     }
     if let Some(gtf) = &annotation.explicit_gtf {
@@ -254,7 +271,14 @@ pub fn fetch_assembly_with_annotation(
             resolved: None,
         });
     }
+    manifest.resources.extend(imgt_resources);
     manifest.save(root.join("sources.yaml"))?;
+    let repair_path = root.join("download-failures.txt");
+    if !failures.is_empty() {
+        std::fs::write(&repair_path, failures.join("\n"))?;
+        bail!("reference acquisition incomplete; see {}; rerun the same build to repair", repair_path.display());
+    }
+    if repair_path.is_file() { std::fs::remove_file(repair_path)?; }
     Ok(root)
 }
 

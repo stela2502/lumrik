@@ -55,7 +55,7 @@ struct PendingPackedRead {
 }
 
 impl PendingPackedRead {
-    fn from_part(
+    pub(crate) fn from_part(
         part: &SequencePart,
         segment_ids: &[SegmentId],
         reverse: bool,
@@ -267,7 +267,7 @@ impl ReceptorSequenceEvidence {
         out
     }
 
-    fn from_part(
+    pub(crate) fn from_part(
         part: &SequencePart,
         segment_ids: &[SegmentId],
         reverse: bool,
@@ -624,6 +624,17 @@ impl ReceptorSequenceEvidence {
             insert_umi(&mut self.supporting_umis, umi);
         }
         self.refresh_packed_consensus(index);
+    }
+
+    /// Rescue only an extending placement, using the existing packed compatibility rule.
+    pub(crate) fn rescue_extend(&mut self, other: &Self, index: &VdjIndex, min_overlap: usize) -> Option<(isize, usize)> {
+        let a = self.mapping_sequence();
+        let b = other.mapping_sequence();
+        let (offset, matches) = best_offset_packed(&a, &b, min_overlap)?;
+        if offset >= 0 && offset + b.len() as isize <= a.len() as isize { return None; }
+        self.merge_at(other, offset);
+        self.refresh_packed_consensus(index);
+        Some((offset, matches))
     }
 
     fn merge_at(&mut self, other: &Self, offset: isize) {
@@ -1100,6 +1111,7 @@ fn consume_chain_features(
             .flatten()
         {
             if part.bases.is_empty() {
+                crate::cell_report::event(feature.id, "assembly", "NO_empty_sequence", || chain.as_str().into());
                 continue;
             }
             if let Some(read) = PendingPackedRead::from_part(
@@ -1165,6 +1177,7 @@ fn consume_chain_features(
                     // reach carries no independent reconstruction information.
                     if !new_umi && !useful_extension {
                         stats.report("vdj.model_route.same_umi_nonextending_skips");
+                    crate::cell_report::event(feature.id, "assembly", "NO_same_umi_nonextending", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
                         continue;
                     }
 
@@ -1173,9 +1186,11 @@ fn consume_chain_features(
                     // been consumed, instead of repeatedly flushing from the per-read
                     // routing hot path.
                     stats.report("vdj.model_route.refinement_admissions");
+                    crate::cell_report::event(feature.id, "assembly", "YES_refinement_queue", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
                     summaries[target].pending_refinement.push(read);
                 } else {
                     stats.report("vdj.model_route.bootstrap_admissions");
+                    crate::cell_report::event(feature.id, "assembly", "YES_bootstrap_queue", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
                     pending.push(read);
                     if pending.len() == PACKED_BOOTSTRAP_READS {
                         flush_pending(&mut pending, summaries, stats);
@@ -1184,6 +1199,7 @@ fn consume_chain_features(
                 }
             } else {
                 stats.report("vdj.model_route.unpackable_fallbacks");
+                    crate::cell_report::event(feature.id, "assembly", "YES_ambiguous_fallback", || format!("chain={} seq={}", chain.as_str(), String::from_utf8_lossy(&part.bases)));
                 // IUPAC/ambiguous input cannot be represented losslessly in
                 // the 2-bit staging buffer. Preserve the old path for it.
                 flush_pending(&mut pending, summaries, stats);

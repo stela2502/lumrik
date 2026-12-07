@@ -809,6 +809,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "930c7171c8df9fb1782bdf9b918ed9ed2d33d1d22300abb754f9085bc48bf8e8"
 
 [[package]]
+name = "degenerate-index"
+version = "1.1.0"
+dependencies = [
+ "bincode",
+ "onehot_dna",
+ "serde",
+]
+
+[[package]]
 name = "derive-new"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1652,6 +1661,17 @@ name = "ieee754"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9007da9cacbd3e6343da136e98b0d2df013f553d35bdec8b518f07bea768e19c"
+
+[[package]]
+name = "imgt"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "bincode",
+ "fast_tag_mapper",
+ "int-to-dna",
+ "serde",
+]
 
 [[package]]
 name = "index_list"
@@ -3273,11 +3293,14 @@ version = "1.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "bincode",
  "clap",
  "csv",
+ "degenerate-index",
  "fast_tag_mapper",
  "flate2",
  "gtf_splice_index",
+ "imgt",
  "int-to-dna",
  "lumrik-status",
  "lumrik_clap",
@@ -3287,6 +3310,7 @@ dependencies = [
  "rust-htslib",
  "sc_primer",
  "scdata",
+ "serde",
  "tempfile",
 ]
 

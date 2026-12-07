@@ -1,0 +1,12 @@
+[package]
+name = "imgt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+bincode = "1"
+int-to-dna = { path = "../int_to_dna" }
+fast_tag_mapper = { path = "../fast_tag_mapper" }

@@ -38,6 +38,8 @@ pub struct RecombinationId {
 }
 impl RecombinationId {
     const VERSION: u8 = 3;
+    // Same geometry as v3, but a D-bearing locus with unresolved D.
+    const D_UNRESOLVED: u8 = 4;
     const LEGACY_V2: u8 = 2;
     pub(crate) fn placeholder(chain: Chain) -> Self {
         Self {
@@ -56,12 +58,13 @@ impl RecombinationId {
             ReceptorRole::Light
         };
         let d = if role == ReceptorRole::Heavy {
-            Some(r.d.ok_or("heavy-chain recombination lacks D")?)
+            r.d
         } else {
             None
         };
         let width = global_id_width(r.v, d, r.j);
-        let mut p = format!("{:X}{:X}{:X}", Self::VERSION, r.chain.code(), width);
+        let version = if r.chain.has_d() && d.is_none() { Self::D_UNRESOLVED } else { Self::VERSION };
+        let mut p = format!("{:X}{:X}{:X}", version, r.chain.code(), width);
         push_global(&mut p, r.v, width);
         if let Some(d) = d {
             push_global(&mut p, d, width);
@@ -71,7 +74,7 @@ impl RecombinationId {
         push_measurement(&mut p, j.v_del_3);
         push_measurement(&mut p, j.p_v3_len());
         push_measurement(&mut p, j.n1_len());
-        if role == ReceptorRole::Heavy {
+        if d.is_some() {
             push_measurement(&mut p, j.p_d5_len());
             push_measurement(&mut p, j.d_del_5.ok_or("missing d_del_5")?);
             push_measurement(&mut p, j.d_retained_len());
@@ -86,7 +89,7 @@ impl RecombinationId {
     }
     /// Decode the structural fields that are intrinsic to the compact ID.
     ///
-    /// Version 1 and version 3 IDs decode uniquely without a reference index.
+    /// Versions 1, 3 and 4 decode uniquely without a reference index.
     /// Legacy version 2 stored variable-width chain/kind-local ordinals; without
     /// the index that supplied those widths, more than one V/D/J split can be
     /// valid. In that case all valid legacy candidates are returned rather than
@@ -97,7 +100,8 @@ impl RecombinationId {
         match version {
             1 => self.decode_v1_numeric(c).map(|x| vec![x]),
             Self::LEGACY_V2 => self.decode_v2_numeric_candidates(c),
-            Self::VERSION => self.decode_v3_numeric(c).map(|x| vec![x]),
+            Self::VERSION => self.decode_v3_numeric(c, false).map(|x| vec![x]),
+            Self::D_UNRESOLVED => self.decode_v3_numeric(c, true).map(|x| vec![x]),
             _ => Err(format!(
                 "unsupported compact recombination id version {version}"
             )),
@@ -121,6 +125,7 @@ impl RecombinationId {
     fn decode_v3_numeric(
         &self,
         mut c: Cursor<'_>,
+        unresolved_d: bool,
     ) -> Result<DecodedNumericRecombinationId, String> {
         let chain = Chain::from_code(c.nibble()?).map_err(|e| e.to_string())?;
         if chain.has_d() != (self.role == ReceptorRole::Heavy) {
@@ -129,12 +134,15 @@ impl RecombinationId {
                 self.role.prefix()
             ));
         }
+        if unresolved_d && !chain.has_d() {
+            return Err("unresolved D encoding requires a D-bearing locus".into());
+        }
         let width = c.nibble()? as usize;
         if !(1..=4).contains(&width) {
             return Err(format!("invalid v3 segment-id width {width}"));
         }
         let v_id = c.hex(width)?;
-        let d_id = if chain.has_d() {
+        let d_id = if chain.has_d() && !unresolved_d {
             Some(c.hex(width)?)
         } else {
             None
@@ -196,7 +204,8 @@ impl RecombinationId {
         match version {
             1 => self.decode_v1(index, c),
             Self::LEGACY_V2 => self.decode_v2(index, c),
-            Self::VERSION => self.decode_v3(index, c),
+            Self::VERSION => self.decode_v3(index, c, false),
+            Self::D_UNRESOLVED => self.decode_v3(index, c, true),
             _ => Err(format!(
                 "unsupported compact recombination id version {version}"
             )),
@@ -206,6 +215,7 @@ impl RecombinationId {
         &self,
         index: &VdjIndex,
         mut c: Cursor<'_>,
+        unresolved_d: bool,
     ) -> Result<DecodedRecombinationId, String> {
         let chain = Chain::from_code(c.nibble()?).map_err(|e| e.to_string())?;
         if chain.has_d() != (self.role == ReceptorRole::Heavy) {
@@ -214,12 +224,15 @@ impl RecombinationId {
                 self.role.prefix()
             ));
         }
+        if unresolved_d && !chain.has_d() {
+            return Err("unresolved D encoding requires a D-bearing locus".into());
+        }
         let width = c.nibble()? as usize;
         if !(1..=4).contains(&width) {
             return Err(format!("invalid v3 segment-id width {width}"));
         }
         let v_id = c.hex(width)?;
-        let d_id = if chain.has_d() {
+        let d_id = if chain.has_d() && !unresolved_d {
             Some(c.hex(width)?)
         } else {
             None
@@ -300,10 +313,11 @@ impl RecombinationId {
     }
     /// Re-encode a legacy v1/v2 identifier as the self-describing v3 format.
     /// The index is only required to translate legacy segment ordinals/IDs.
+    /// D-unresolved v4 identifiers are validated and retained unchanged.
     pub fn to_v3(&self, index: &VdjIndex) -> Result<Self, String> {
         let mut c = Cursor::new(&self.payload);
         let version = c.nibble()?;
-        if version == Self::VERSION {
+        if version == Self::VERSION || version == Self::D_UNRESOLVED {
             self.decode(index)?;
             return Ok(self.clone());
         }
@@ -545,7 +559,7 @@ fn finish_decode(
     let v_del_3 = c.measurement()?;
     let p_v3_len = c.measurement()?;
     let n1_len = c.measurement()?;
-    let (p_d5_len, d_del_5, d_retained_len, d_del_3, p_d3_len, n2_len) = if chain.has_d() {
+    let (p_d5_len, d_del_5, d_retained_len, d_del_3, p_d3_len, n2_len) = if d.is_some() {
         (
             Some(c.measurement()?),
             Some(c.measurement()?),

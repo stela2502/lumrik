@@ -10,17 +10,20 @@ const MAGIC_V7: &[u8; 8] = b"LVDJIDX7";
 const VERSION_V5: u32 = 5;
 const VERSION_V6: u32 = 6;
 const VERSION_V7: u32 = 7;
+// DEVELOP: experimental layouts are not released ABIs.
+const MAGIC_DEVELOP: &[u8; 8] = b"LVDJDEV8";
+const VERSION_DEVELOP: u32 = VERSION_V7 + 1;
 
 // Keep the current VDJ on-disk ABI visible to the rest of Lumrik without
 // coupling it to CARGO_PKG_VERSION. VDJ indices were already versioned this
 // way; this constant makes that separation explicit.
-pub(super) const VDJ_INDEX_FORMAT_VERSION: u32 = VERSION_V7;
+pub(super) const VDJ_INDEX_FORMAT_VERSION: u32 = VERSION_DEVELOP;
 
 pub(super) fn save(index: &VdjIndex, path: &Path) -> Result<()> {
     let mut w =
         BufWriter::new(File::create(path).with_context(|| format!("creating {}", path.display()))?);
-    w.write_all(MAGIC_V7)?;
-    write_u32(&mut w, VERSION_V7)?;
+    w.write_all(MAGIC_DEVELOP)?;
+    write_u32(&mut w, VERSION_DEVELOP)?;
     write_u32(&mut w, index.segments.len() as u32)?;
     for s in &index.segments {
         write_str(&mut w, &s.name)?;
@@ -54,6 +57,10 @@ pub(super) fn save(index: &VdjIndex, path: &Path) -> Result<()> {
         }
         write_bytes(&mut w, &s.sequence)?;
     }
+    let payload = bincode::serialize(&index.recognition)?;
+    write_bytes(&mut w, &payload)?;
+    let payload = bincode::serialize(&index.imgt)?;
+    write_bytes(&mut w, &payload)?;
     w.flush()?;
     Ok(())
 }
@@ -64,6 +71,7 @@ pub(super) fn load(path: &Path) -> Result<VdjIndex> {
     let mut magic = [0u8; 8];
     r.read_exact(&mut magic)?;
     let (precise_exon_blocks, has_coding_start) = match &magic {
+        m if m == MAGIC_DEVELOP => (true, true),
         m if m == MAGIC_V7 => (true, true),
         m if m == MAGIC_V6 => (true, false),
         m if m == MAGIC_V5 => (false, false),
@@ -73,7 +81,9 @@ pub(super) fn load(path: &Path) -> Result<VdjIndex> {
         ),
     };
     let version = read_u32(&mut r)?;
-    let expected = if has_coding_start {
+    let expected = if &magic == MAGIC_DEVELOP {
+        VERSION_DEVELOP
+    } else if has_coding_start {
         VERSION_V7
     } else if precise_exon_blocks {
         VERSION_V6
@@ -141,7 +151,15 @@ pub(super) fn load(path: &Path) -> Result<VdjIndex> {
             sequence,
         });
     }
-    VdjIndex::from_segments_with_exon_precision(segments, precise_exon_blocks)
+    let mut index = VdjIndex::from_segments_with_exon_precision(segments, precise_exon_blocks)?;
+    if version == VERSION_DEVELOP {
+        eprintln!("Loading VDJ index 8-DEVELOP (experimental)");
+        index.recognition = bincode::deserialize(&read_bytes(&mut r)?)
+            .context("reading VDJ recognition index")?;
+        index.imgt = bincode::deserialize(&read_bytes(&mut r).context("missing IMGT payload; rebuild 8-DEVELOP index")?)
+            .context("reading IMGT index")?;
+    }
+    Ok(index)
 }
 
 fn write_u8<W: Write>(w: &mut W, x: u8) -> Result<()> {

@@ -13,6 +13,7 @@ pub mod index;
 pub mod output;
 pub mod recombination;
 pub mod runner;
+pub mod cell_report;
 
 pub use cellrep::{
     AlignmentGeometry, BamFeatureEvidence, BamFeatureSequenceParts, CellEvidence, CellEvidenceVdj,

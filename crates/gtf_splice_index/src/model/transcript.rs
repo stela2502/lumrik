@@ -176,6 +176,10 @@ impl Transcript {
         self.finalized = false;
     }
 
+    pub(crate) fn replace_storage_exons(&mut self, exons: Vec<RefBlock>) {
+        self.exons = exons;
+    }
+
     pub fn exons(&self) -> &[RefBlock] {
         &self.exons
     }

@@ -8,6 +8,10 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 mod format;
+mod germline;
+pub use germline::ImgtIndex;
+mod recognition;
+pub use recognition::{RecognitionIndex, RecognitionStats};
 
 /// Current on-disk ABI version for `.vdjidx` files.
 /// Increment only for incompatible VDJ index format/semantic changes.
@@ -23,7 +27,7 @@ pub enum SegmentKind {
     C,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Chain {
     Igh,
     Igk,
@@ -136,6 +140,8 @@ pub struct VdjIndex {
     by_chromosome: HashMap<String, Vec<SegmentId>>,
     local_ordinals: HashMap<(Chain, SegmentKind), Vec<SegmentId>>,
     precise_exon_blocks: bool,
+    recognition: Option<RecognitionIndex>,
+    imgt: Option<ImgtIndex>,
 }
 
 impl VdjIndex {
@@ -174,6 +180,8 @@ impl VdjIndex {
             by_chromosome: HashMap::new(),
             local_ordinals: HashMap::new(),
             precise_exon_blocks,
+            recognition: None,
+            imgt: None,
         };
         out.rebuild_lookups();
         Ok(out)
@@ -197,6 +205,17 @@ impl VdjIndex {
                 (s.start, s.end, s.kind, s.name.clone())
             });
         }
+    }
+    /// Optional independent germline reference; genomic segment IDs are unchanged.
+    pub fn imgt(&self) -> Option<&ImgtIndex> { self.imgt.as_ref() }
+
+    pub fn attach_imgt(&mut self, fasta: &Path, root: &Path, species: &str, k: usize) -> Result<()> {
+        self.imgt = Some(ImgtIndex::build(fasta, root, species, k)?);
+        Ok(())
+    }
+
+    pub fn recognition(&self) -> Option<&RecognitionIndex> {
+        self.recognition.as_ref()
     }
     pub fn len(&self) -> usize {
         self.segments.len()
@@ -325,12 +344,14 @@ impl VdjIndex {
 pub struct VdjIndexBuilder {
     max_feature_span: u32,
     gene_names: Option<HashSet<String>>,
+    recognition_benchmark: usize,
 }
 impl Default for VdjIndexBuilder {
     fn default() -> Self {
         Self {
             max_feature_span: 1_000_000,
             gene_names: None,
+            recognition_benchmark: 0,
         }
     }
 }
@@ -339,6 +360,7 @@ impl VdjIndexBuilder {
         Self {
             max_feature_span,
             gene_names: None,
+            recognition_benchmark: 0,
         }
     }
 
@@ -351,6 +373,10 @@ impl VdjIndexBuilder {
         S: Into<String>,
     {
         self.gene_names = Some(gene_names.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn with_recognition_benchmark(mut self, count: usize) -> Self {
+        self.recognition_benchmark = count;
         self
     }
     pub fn build<P: AsRef<Path>, Q: AsRef<Path>>(
@@ -463,7 +489,11 @@ impl VdjIndexBuilder {
         if segments.is_empty() {
             bail!("no IG/TR V(D)J segments recovered from {}", gtf.display())
         }
-        VdjIndex::from_segments(segments)
+        let mut index = VdjIndex::from_segments(segments)?;
+        let recognition = RecognitionIndex::build(&index.segments);
+        recognition.background(&genome, &index.segments, 10000, self.recognition_benchmark);
+        index.recognition = Some(recognition);
+        Ok(index)
     }
 }
 
@@ -731,6 +761,8 @@ mod index_contract_tests {
         assert_eq!(loaded.segments[0].name, "Ighv1-64");
         assert_eq!(loaded.segments[0].coding_start(), Some(3));
         assert!(loaded.has_precise_exon_blocks());
+        assert_eq!(filtered.recognition(), loaded.recognition());
+        assert!(loaded.recognition().is_some());
         Ok(())
     }
 

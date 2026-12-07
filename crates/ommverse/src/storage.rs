@@ -1,16 +1,17 @@
 impl Ommverse {
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
-        let mut file = File::create(path)?;
+        let mut file = std::io::BufWriter::with_capacity(1024 * 1024, File::create(path)?);
         file.write_all(MAGIC)?;
         file.write_all(&OMMVERSE_FORMAT_VERSION.to_le_bytes())?;
-        bincode::serialize_into(file, self)?;
+        bincode::serialize_into(&mut file, self)?;
+        file.flush()?;
         crate::schema::OmmverseSchema::for_ommverse(self).save_for_index(path)?;
         Ok(())
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let mut file = File::open(path.as_ref())?;
+        let mut file = std::io::BufReader::with_capacity(1024 * 1024, File::open(path.as_ref())?);
         let mut magic = [0u8; 4];
         file.read_exact(&mut magic)?;
         if &magic != MAGIC {
@@ -21,6 +22,10 @@ impl Ommverse {
         let version = u32::from_le_bytes(version);
         let mut out = match version {
             OMMVERSE_FORMAT_VERSION => bincode::deserialize_from(file)?,
+            10 => {
+                let old: OmmverseV10 = bincode::deserialize_from(file)?;
+                old.into()
+            }
             9 => {
                 let old: OmmverseV9 = bincode::deserialize_from(file)?;
                 Self {

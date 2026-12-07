@@ -1,0 +1,13 @@
+[package]
+name = "degenerate-index"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+description = "Compressed approximate DNA recognition using degenerate one-hot masks"
+
+[dependencies]
+onehot_dna = { path = "../onehot_dna" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+bincode = "1"

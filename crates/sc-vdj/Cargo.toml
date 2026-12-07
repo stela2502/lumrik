@@ -6,6 +6,10 @@ license = "AGPL-3.0-or-later"
 description = "Clean single-cell V(D)J reconstruction for Lumrik/Nelrune"
 
 [dependencies]
+imgt = { path = "../imgt" }
+degenerate-index = { path = "../degenerate-index" }
+bincode = "1"
+serde = { version = "1", features = ["derive"] }
 lumrik_clap = { path = "../lumrik_clap" }
 anyhow = "1"
 csv = "1"

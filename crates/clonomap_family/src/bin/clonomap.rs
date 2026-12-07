@@ -31,7 +31,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
     name = "clonomap",
     author,
     version,
-    about = "Mutation-aware receptor-family analysis for Lumrik"
+    about = "Mutation-aware receptor-family analysis for Lumrik",
+    after_help = "Summarize existing results: clonomap summary <folder> --help"
 )]
 struct Cli {
     /// Lumrik/nelrune-vdj output directory containing airr_rearrangements.tsv and vdj_calls.tsv
@@ -450,7 +451,15 @@ impl StageLog {
     }
 }
 
+#[path = "../summary.rs"]
+mod summary;
+
 fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("summary")) {
+        return summary::run(summary::SummaryCli::parse_from(
+            std::env::args_os().skip(1),
+        ));
+    }
     run(Cli::parse())
 }
 

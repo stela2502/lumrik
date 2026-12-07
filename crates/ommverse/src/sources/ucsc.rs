@@ -6,7 +6,7 @@ pub const BASE_URL: &str = "https://hgdownload.soe.ucsc.edu";
 
 fn output(url: &str) -> Result<String> {
     let out = Command::new("wget")
-        .args(["-qO-", url])
+        .args(["--timeout=30", "--tries=2", "-qO-", url])
         .output()
         .with_context(|| format!("starting wget for {url}"))?;
     if !out.status.success() {
@@ -17,7 +17,7 @@ fn output(url: &str) -> Result<String> {
 
 fn exists(url: &str) -> bool {
     Command::new("wget")
-        .args(["--quiet", "--spider", url])
+        .args(["--timeout=30", "--tries=2", "--quiet", "--spider", url])
         .status()
         .is_ok_and(|s| s.success())
 }
@@ -33,15 +33,7 @@ fn download(url: &str, path: &Path, required: bool) -> Result<bool> {
         return Ok(false);
     }
     eprintln!("[ommverse] fetch {url}");
-    let status = Command::new("wget")
-        .args(["--continue", "--output-document"])
-        .arg(path)
-        .arg(url)
-        .status()
-        .with_context(|| format!("starting wget for {url}"))?;
-    if !status.success() {
-        bail!("wget failed for {url}");
-    }
+    super::download(url, path)?;
     Ok(true)
 }
 
@@ -146,6 +138,7 @@ pub fn fetch_from_base_with_gencode(
     std::fs::create_dir_all(&genes_dir)?;
     std::fs::create_dir_all(&protein_dir)?;
 
+    let mut failures = Vec::new();
     let bigzips = format!("{base_url}/goldenPath/{assembly}/bigZips");
     let latest = format!("{bigzips}/latest");
     for (name, required) in [
@@ -153,6 +146,7 @@ pub fn fetch_from_base_with_gencode(
         (format!("{assembly}.chrom.sizes"), true),
         (format!("{assembly}.chromAlias.txt"), false),
     ] {
+        if genome_dir.join(&name).is_file() { continue; }
         let latest_url = format!("{latest}/{name}");
         let base_url = format!("{bigzips}/{name}");
         let url = if exists(&latest_url) {
@@ -160,7 +154,10 @@ pub fn fetch_from_base_with_gencode(
         } else {
             base_url
         };
-        download(&url, &genome_dir.join(&name), required)?;
+        if let Err(err) = download(&url, &genome_dir.join(&name), required) {
+            eprintln!("[ommverse] warning: {err:#}");
+            failures.push(format!("{err:#}"));
+        }
     }
 
     let genes = format!("{bigzips}/genes");
@@ -175,20 +172,27 @@ pub fn fetch_from_base_with_gencode(
         format!("{assembly}.ncbiRefSeq.gtf.gz"),
         "refGene.gtf.gz".to_owned(),
     ] {
-        have_gtf |= download(&format!("{genes}/{name}"), &genes_dir.join(&name), false)?;
+        match download(&format!("{genes}/{name}"), &genes_dir.join(&name), false) {
+            Ok(found) => have_gtf |= found,
+            Err(err) => { eprintln!("[ommverse] warning: {err:#}"); failures.push(format!("{err:#}")); }
+        }
     }
     // Prefer GENCODE when the assembly has a GENCODE annotation.  `latest`
     // is resolved at build time to a concrete release; unsupported organisms
     // simply keep the UCSC/RefSeq annotation downloaded above.
     let gencode = if use_gencode {
-        fetch_gencode_annotation(assembly, &genes_dir, gencode_release)?
+        match fetch_gencode_annotation(assembly, &genes_dir, gencode_release) {
+            Ok(annotation) => annotation,
+            Err(err) => { eprintln!("[ommverse] warning: {err:#}"); failures.push(format!("{err:#}")); None }
+        }
     } else {
         None
     };
     if !have_gtf && gencode.is_none() && use_gencode {
-        bail!("no supported gene annotation available for {assembly}; supply --gtf explicitly");
+        failures.push(format!("no supported gene annotation available for {assembly}; supply --gtf explicitly"));
     }
 
+    let protein_result = (|| -> Result<()> {
     let uniprot_root = format!("{base_url}/goldenPath/archive/{assembly}/uniprot");
     let index = output(&format!("{uniprot_root}/"))?;
     let mut releases: Vec<_> = hrefs(&index)
@@ -229,13 +233,19 @@ pub fn fetch_from_base_with_gencode(
         ("unipToGenome.over.chain.gz", false),
         ("unipToGenomeLift.psl.gz", false),
     ] {
-        download(
-            &format!("{uniprot}/{name}"),
-            &protein_dir.join(name),
-            required,
-        )?;
+        if let Err(err) = download(&format!("{uniprot}/{name}"), &protein_dir.join(name), required) {
+            eprintln!("[ommverse] warning: {err:#}");
+            failures.push(format!("{err:#}"));
+        }
     }
 
+    Ok(())
+    })();
+    if let Err(err) = protein_result {
+        eprintln!("[ommverse] warning: {err:#}");
+        failures.push(format!("{err:#}"));
+    }
+    if !failures.is_empty() { bail!("{}", failures.join("\n")); }
     Ok(root)
 }
 

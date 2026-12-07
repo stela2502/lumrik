@@ -6,7 +6,7 @@ use lumrik_status::{
 };
 use run_stats::RunStats;
 use sc_primer::BdCellVersion;
-use sc_vdj::output::{ReportWriter, write_run_stats_report};
+use sc_vdj::output::{ReportWriter, format_vdj_run_stats};
 use sc_vdj::{
     BamIngestProgress, CellEvidenceVdj, Chain, NelruneIdentityResolver, SegmentKind, VdjIndex,
     VdjIndexBuilder, VdjRunner, VdjRunnerConfig,
@@ -56,6 +56,9 @@ struct Cli {
     /// Later confirmation/rescan passes still scan the full BAM.
     #[arg(long = "max-reads", alias = "max-bam-records")]
     max_bam_records: Option<usize>,
+    /// Write initial read-admission and assembly trace for this numeric cell ID.
+    #[arg(long)]
+    report: Option<u64>,
     /// BD/Rhapsody whitelist version used to emit the official positional
     /// Rustody cell id in AIRR output (v1, v2.96, or v2.384).
     #[arg(long)]
@@ -972,6 +975,10 @@ pub fn run() -> Result<()> {
         },
     );
     runner.set_threads(c.threads);
+    if let Some(cell) = c.report {
+        c.out.prepare()?;
+        sc_vdj::cell_report::start(cell, &c.out.join(format!("cell_{cell}_report.tsv")))?;
+    }
 
     advance_stage(&status, 1, "1/3 initial V(D)J evidence collection");
     run_stats.start_timer("vdj.initial_evidence_collection");
@@ -1018,6 +1025,8 @@ pub fn run() -> Result<()> {
         },
     )?;
 
+
+
     // Exact expensive evidence/dashboard totals are refreshed once at the stage
     // boundary, never once per BAM batch.
     sync_evidence_status(&status, &runner.evidence, &runner.index);
@@ -1042,7 +1051,8 @@ pub fn run() -> Result<()> {
     advance_stage(&status, 2, "2/3 reconstructing cell-specific receptors");
     run_stats.start_counter();
     run_stats.start_timer("vdj.recombination_calling");
-    let mut calls = runner.identify();
+    let mut calls = runner.identify_with_report(&mut run_stats);
+    sc_vdj::cell_report::finish()?;
     for (chain, evidence_cells) in receptor_evidence {
         let prefix = format!("vdj.evidence.{}", chain.to_string().to_ascii_lowercase());
         run_stats.report_n(format!("{prefix}.cells"), evidence_cells);
@@ -1147,13 +1157,24 @@ pub fn run() -> Result<()> {
         writer.write_cell(name, rs, &runner.index)?;
         for r in rs {
             *by_chain.entry(r.chain.to_string()).or_default() += 1;
+            let prefix = format!("vdj.final.{}", r.chain.as_str().to_ascii_lowercase());
+            run_stats.report_n(format!("{prefix}.{}", r.productivity_status.as_str()), 1);
+            if r.chain.has_d() && r.d.is_none() {
+                run_stats.report_n(format!("{prefix}.d_unresolved"), 1);
+            }
+            if r.constant.is_none() {
+                run_stats.report_n(format!("{prefix}.constant_missing"), 1);
+            }
         }
     }
     writer.finish()?;
     run_stats.stop_timer("vdj.output_write");
     run_stats.stop_file_io_time();
 
-    run_stats.total = n;
+    run_stats.total = run_stats.get_issue_count("vdj.input.primary");
+    run_stats.cellular_reads = run_stats.get_issue_count("vdj.input.cellular");
+    run_stats.no_sample = run_stats.total.saturating_sub(run_stats.cellular_reads);
+    run_stats.multimapper = run_stats.get_issue_count("vdj.input.multi");
     run_stats.report_n("vdj.threads", c.threads.max(1));
     run_stats.report_n("vdj.receptor_overlap_records", n);
     let ingest_status = status
@@ -1188,7 +1209,7 @@ pub fn run() -> Result<()> {
     if let Some(cells) = preliminary_cells.as_ref() {
         run_stats.report_n("vdj.preliminary_cells", cells.len());
     }
-    run_stats.report_n("vdj.cells_with_evidence", calls.len());
+    run_stats.report_n("vdj.cells_with_evidence", runner.evidence.cell_count());
     run_stats.report_n("vdj.recombinations", nr);
     run_stats.report_n("vdj.receptor_rediscovery_constant_calls", rescan.rescued);
     run_stats.report_n("vdj.junction_support_reads", rescan.junction_support_reads);
@@ -1205,7 +1226,8 @@ pub fn run() -> Result<()> {
     for (chain, count) in &by_chain {
         run_stats.report_n(format!("vdj.calls.{}", chain.to_ascii_lowercase()), *count);
     }
-    write_run_stats_report(c.out.join("vdj-mapping-info.txt"), &run_stats)?;
+    let report = format_vdj_run_stats(&run_stats, &c.bam);
+    std::fs::write(c.out.join("vdj-mapping-info.txt"), &report)?;
 
     finish_status(&status, "finished — receptors reconstructed");
 
@@ -1221,14 +1243,14 @@ pub fn run() -> Result<()> {
     // snapshot; this file is deliberately human-readable.
     let mut run_log =
         File::create(c.out.join("nelrune-vdj.log")).context("creating nelrune-vdj.log")?;
-    writeln!(run_log, "{run_stats}")?;
+    writeln!(run_log, "{report}")?;
     writeln!(run_log, "final stage: {}", final_status.stage)?;
     writeln!(run_log, "evidence cells: {}", runner.evidence.cell_count())?;
     writeln!(run_log, "recombinations: {nr}")?;
     writeln!(run_log, "constant calls rescued: {}", rescan.rescued)?;
     run_log.flush()?;
 
-    eprintln!("{run_stats}");
+    eprintln!("{report}");
     eprintln!(
         "nelrune-vdj: {n} receptor-overlapping BAM records; {} evidence cell(s); {nr} recombination(s); {} constant call(s) added by CDR3/constant remapping; outputs in {}",
         runner.evidence.cell_count(),

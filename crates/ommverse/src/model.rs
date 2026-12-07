@@ -748,10 +748,68 @@ impl Plottable for ChromatinElement {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct OmmverseV10 {
+    pub assembly: String,
+    pub source_root: PathBuf,
+    pub genome_twobit: PathBuf,
+    pub splice: SpliceIndex,
+    pub proteins: Vec<Protein>,
+    /// Protein annotations normalized into spliced genomic coordinates.
+    pub protein_features: ProteinFeatureIndex,
+    pub report: BuildReport,
+    /// InterPro vocabulary and parent/child hierarchy retained once per index.
+    pub interpro_entries: HashMap<String, InterProEntry>,
+    /// Reference regulatory/chromatin observations imported for this assembly.
+    pub chromatin: Vec<ChromatinElement>,
+    /// Union of loci with ENCODE DNA-associated-protein binding evidence.
+    pub protein_binding: ProteinBindingUnion,
+    /// Candidate CTCF-bounded architectural units derived from ENCODE4 rPeaks.
+    pub ctcf: CtcfArchitecture,
+    /// Compact recurrence map from experimentally observed chromatin loops.
+    pub experimental_loops: ExperimentalLoopArchitecture,
+    /// Resolved biological sources and retrieval recipes used for this build.
+    pub sources: Option<sources::SourceManifest>,
+    #[serde(skip)]
+    protein_by_accession: HashMap<String, usize>,
+    #[serde(skip)]
+    proteins_by_gene: HashMap<String, Vec<usize>>,
+    /// Internal TranscriptId -> ProteinId adjacency, rebuilt on load.
+    #[serde(skip)]
+    proteins_by_transcript: HashMap<TranscriptId, Vec<usize>>,
+    /// Case-insensitive gene symbols, aliases and stable accessions -> internal GeneId.
+    #[serde(skip)]
+    gene_by_name: HashMap<String, GeneId>,
+}
+impl From<OmmverseV10> for Ommverse {
+    fn from(old: OmmverseV10) -> Self {
+        Self {
+            assembly: old.assembly,
+            source_root: old.source_root,
+            genome_twobit: old.genome_twobit,
+            splice: old.splice,
+            proteins: old.proteins,
+            protein_features: old.protein_features,
+            report: old.report,
+            interpro_entries: old.interpro_entries,
+            chromatin: old.chromatin,
+            protein_binding: old.protein_binding,
+            ctcf: old.ctcf,
+            experimental_loops: old.experimental_loops,
+            sources: old.sources,
+            protein_by_accession: old.protein_by_accession,
+            proteins_by_gene: old.proteins_by_gene,
+            proteins_by_transcript: old.proteins_by_transcript,
+            gene_by_name: old.gene_by_name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ommverse {
     pub assembly: String,
     pub source_root: PathBuf,
     pub genome_twobit: PathBuf,
+    #[serde(with = "gtf_splice_index::index::compact_storage")]
     pub splice: SpliceIndex,
     pub proteins: Vec<Protein>,
     /// Protein annotations normalized into spliced genomic coordinates.

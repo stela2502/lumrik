@@ -99,3 +99,24 @@ cargo build -r -p clonomap
 
 ClonoMap is part of Lumrik and uses the workspace AGPL-3.0-or-later license,
 with Lumrik's commercial licensing option available separately.
+
+### Summarize existing results
+
+```sh
+clonomap summary /path/to/norn/results
+clonomap summary /path/to/sample/clonomap/clonomap_out
+clonomap summary /path/to/norn/results --format tsv > summary.tsv
+```
+
+The read-only command discovers result roots containing `cells.tsv` and
+`families.tsv`, then reports BCR, TCR_ab and TCR_gd separately when present.
+It does not load reference indices or rerun analysis. Counts are scoped to
+source and cell barcode within each repertoire; do not sum across receptor
+systems as the same barcode can occur in multiple systems. Functional counts
+refer to selected calls. Selected paired clonotypes group functional selected
+chains by locus, V, J and nucleotide CDR3, restricted to `paired` membership;
+these can differ from the receptor-granular abundance plot for multi-call cells.
+Family counts come from the family report and are not paired clonotype counts.
+BCR mutation means use available reported primary-chain mutation counts;
+missing measurements are excluded. Mixed-isotype families are not proof of
+class switching. Missing receptor directories are omitted, not counted as zero.

@@ -16,7 +16,7 @@ use flate2::read::GzDecoder;
 use scdata::FeatureIndex;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPX2";
@@ -26,7 +26,7 @@ const MAGIC: &[u8; 4] = b"SPX2";
 /// This is deliberately independent of the Lumrik/crate release version.
 /// Increment it only when the serialized representation or its semantics
 /// change incompatibly.
-pub const SPLICE_INDEX_FORMAT_VERSION: u32 = 2;
+pub const SPLICE_INDEX_FORMAT_VERSION: u32 = 3;
 
 /// Configure which attribute keys are used to extract:
 /// - gene stable identifier (used to intern -> GeneId)
@@ -1387,7 +1387,7 @@ impl SpliceIndex {
     /// Serialize this index with a small header (magic + crate version) and a bincode payload.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
-        let mut f = File::create(path)?;
+        let mut f = BufWriter::with_capacity(1024 * 1024, File::create(path)?);
 
         // magic
         f.write_all(MAGIC)?;
@@ -1398,8 +1398,8 @@ impl SpliceIndex {
         f.write_all(&SPLICE_INDEX_FORMAT_VERSION.to_le_bytes())?;
 
         // payload
-        let payload = bincode::serialize(self)?;
-        f.write_all(&payload)?;
+        bincode::serialize_into(&mut f, &compact_storage::CompactRef(self))?;
+        f.flush()?;
 
         Ok(())
     }
@@ -1407,7 +1407,7 @@ impl SpliceIndex {
     /// Load an index written by `save()`. Rejects wrong file types and version mismatches.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let mut f = File::open(path)?;
+        let mut f = BufReader::with_capacity(1024 * 1024, File::open(path)?);
 
         // check magic
         let mut magic = [0u8; 4];
@@ -1421,7 +1421,7 @@ impl SpliceIndex {
         f.read_exact(&mut version_buf)?;
         let file_version = u32::from_le_bytes(version_buf);
 
-        if file_version != SPLICE_INDEX_FORMAT_VERSION {
+        if file_version != 2 && file_version != SPLICE_INDEX_FORMAT_VERSION {
             bail!(
                 "Splice index format mismatch: file={}, supported={}; rebuild the index",
                 file_version,
@@ -1430,9 +1430,11 @@ impl SpliceIndex {
         }
 
         // read payload
-        let mut payload = Vec::new();
-        f.read_to_end(&mut payload)?;
-        let mut idx: Self = bincode::deserialize(&payload)?;
+        let mut idx: Self = if file_version == 2 {
+            bincode::deserialize_from(&mut f)?
+        } else {
+            compact_storage::read_bincode(&mut f)?
+        };
         idx.rebuild_exon_masks();
 
         Ok(idx)
@@ -2371,3 +2373,6 @@ mod tests {
         assert_eq!(chr14_id, plain14_id);
     }
 }
+
+#[path = "compact_storage.rs"]
+pub mod compact_storage;

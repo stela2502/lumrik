@@ -27,7 +27,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"OMM1";
-pub const OMMVERSE_FORMAT_VERSION: u32 = 10;
+pub const OMMVERSE_FORMAT_VERSION: u32 = 11;
 
 pub mod msigdb;
 pub mod query;

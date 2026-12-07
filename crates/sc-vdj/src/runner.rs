@@ -4,7 +4,7 @@ use crate::cellrep::{
 };
 use crate::index::{SegmentKind, VdjIndex};
 use crate::recombination::{
-    process_chain_work, rescue_missing_constants_from_bam,
+    process_chain_work_report, rescue_missing_constants_from_bam,
     rescue_missing_constants_from_bam_with_report,
     rescue_missing_constants_from_bam_with_report_and_progress, ChainWork, Recombination,
     RecombinationEvidenceRescanProgress, RecombinationEvidenceRescanReport,
@@ -582,7 +582,12 @@ impl VdjRunner {
             Vec::with_capacity(UNMAPPED_CANDIDATE_BATCH_SIZE),
         );
         let candidate_count = batch.len();
-        let rescue_one = |candidate| seeds.rescue_candidate(candidate, &self.index);
+        let rescue_one = |candidate: UnmappedReadCandidate| {
+            let id = candidate.id;
+            let result = seeds.rescue_candidate(candidate, &self.index);
+            crate::cell_report::event(id, "unmapped_rescue", if result.is_some() { "YES" } else { "NO" }, || "strict IGH J-seed admission".into());
+            result
+        };
         let rescued: Vec<(u64, BamFeatureEvidence)> = if let Some(pool) = pool {
             pool.install(|| batch.into_par_iter().filter_map(rescue_one).collect())
         } else {
@@ -695,6 +700,13 @@ impl VdjRunner {
         let header = reader.header();
         let mut n = 0usize;
         let mut bam_records = 0usize;
+        let mut primary = 0usize;
+        let mut cellular = 0usize;
+        let mut unmapped = 0usize;
+        let mut unique = 0usize;
+        let mut multi = 0usize;
+        let mut unknown_nh = 0usize;
+        let indexed = matches!(&reader, BamInput::Indexed { .. });
         let mut allowed_cell_records = 0usize;
         let mut unmapped_rescue = UnmappedIghRescueStats::default();
         let mut entry = 0u32;
@@ -750,6 +762,29 @@ impl VdjRunner {
             }
 
             bam_records = bam_records.saturating_add(1);
+            // Count primary records, not secondary alignments of the same read.
+            if !rec.is_secondary() && !rec.is_supplementary() {
+                primary += 1;
+                cellular += usize::from(cell.is_some());
+                if rec.is_unmapped() {
+                    unmapped += 1;
+                } else {
+                    let nh = match rec.aux(b"NH") {
+                        Ok(Aux::I8(v)) => i64::from(v),
+                        Ok(Aux::U8(v)) => i64::from(v),
+                        Ok(Aux::I16(v)) => i64::from(v),
+                        Ok(Aux::U16(v)) => i64::from(v),
+                        Ok(Aux::I32(v)) => i64::from(v),
+                        Ok(Aux::U32(v)) => i64::from(v),
+                        _ => 0,
+                    };
+                    match nh {
+                        1 => unique += 1,
+                        2.. => multi += 1,
+                        _ => unknown_nh += 1,
+                    }
+                }
+            }
             let Some(cell) = cell else {
                 continue;
             };
@@ -812,6 +847,7 @@ impl VdjRunner {
             // unmapped record now; classify it only after the mapped evidence
             // pass, in parallel, against the receptor index. This also bypasses
             // the preliminary exonic-cell gate for genuinely rescued cells.
+            let report_detail = || format!("qname={} umi={:?} tid={} pos0={} cigar={} flags={} seq={}", String::from_utf8_lossy(rec.qname()), bam_umi(&rec).map(|u| String::from_utf8_lossy(&u).into_owned()), rec.tid(), rec.pos(), rec.cigar(), rec.flags(), String::from_utf8_lossy(&rec.seq().as_bytes()));
             if rec.is_unmapped() {
                 let id = *current_evidence_id.get_or_insert_with(|| {
                     let id = EvidenceId {
@@ -821,6 +857,7 @@ impl VdjRunner {
                     entry = entry.wrapping_add(1);
                     id
                 });
+                crate::cell_report::record(cell_id, Some(id), "DEFERRED", report_detail);
                 unmapped_candidates.push(UnmappedReadCandidate {
                     cell_id,
                     id,
@@ -836,12 +873,14 @@ impl VdjRunner {
             }
 
             if allowed_cells.is_some_and(|allowed| !allowed.contains(&cell_id)) {
+                crate::cell_report::record(cell_id, None, "NO_exonic_gate", report_detail);
                 continue;
             }
             allowed_cell_records = allowed_cell_records.saturating_add(1);
 
             let tid = rec.tid();
             if tid < 0 {
+                crate::cell_report::record(cell_id, None, "NO_invalid_tid", report_detail);
                 continue;
             }
 
@@ -853,6 +892,8 @@ impl VdjRunner {
                 entry = entry.wrapping_add(1);
                 id
             });
+
+            crate::cell_report::record(cell_id, Some(id), "QUEUED", report_detail);
 
             // The serial BAM path deliberately records only facts already present
             // in the BAM. Receptor/index interpretation happens after the batch
@@ -927,6 +968,15 @@ impl VdjRunner {
         timing.evidence_processing += processing_started.elapsed();
 
         self.flush_id = self.flush_id.wrapping_add(1);
+        for (key, value) in [
+            ("records", bam_records), ("primary", primary),
+            ("cellular", cellular), ("unmapped", unmapped),
+            ("unique", unique), ("multi", multi), ("unknown_nh", unknown_nh),
+            ("indexed", usize::from(indexed)),
+            ("limited", usize::from(max_bam_records.is_some())),
+        ] {
+            run_stats.report_n(format!("vdj.input.{key}"), value);
+        }
         Ok((n, timing))
     }
     /// Re-scan the retained BAM with cell-specific reconstructed receptor baits.
@@ -1024,23 +1074,31 @@ impl VdjRunner {
     }
 
     pub fn identify(&self) -> Vec<(u64, Vec<Recombination>)> {
+        self.identify_with_report(&mut RunStats::new(None, 0.0, 0))
+    }
+
+    pub fn identify_with_report(&self, stats: &mut RunStats) -> Vec<(u64, Vec<Recombination>)> {
         // Every cell with receptor evidence is allowed into reconstruction;
         // support depth is reported rather than used as a population-level gate.
         let cells: Vec<_> = self.evidence.cells().collect();
         let process_cell = |(cell_id, cell): (u64, &CellEvidence)| {
+            let mut counters = Vec::new();
             let recombinations = cell
                 .chains(&self.index)
                 .into_iter()
                 .flat_map(|chain| {
-                    process_chain_work(ChainWork {
+                    let mut counts = std::collections::BTreeMap::new();
+                    let calls = process_chain_work_report(ChainWork {
                         cell,
                         index: &self.index,
                         chain,
                         min_overlap: self.config.min_sequence_overlap,
-                    })
+                    }, &mut counts);
+                    counters.push((chain, counts));
+                    calls
                 })
                 .collect::<Vec<_>>();
-            (cell_id, recombinations)
+            (cell_id, recombinations, counters)
         };
 
         let mut out = if self.threads > 1 {
@@ -1052,8 +1110,30 @@ impl VdjRunner {
         } else {
             cells.into_iter().map(process_cell).collect::<Vec<_>>()
         };
+        if std::env::var_os("LUMRIK_VDJ_DEBUG_FAILED").is_some() {
+            let chain = crate::index::Chain::Igh;
+            let failed: HashSet<u64> = out.iter()
+                .filter(|(_, calls, counters)| !calls.iter().any(|r| r.chain == chain)
+                    && counters.iter().any(|(c, _)| *c == chain))
+                .map(|(id, _, _)| *id).collect();
+            if let Some((id, cell)) = self.evidence.cells()
+                .filter(|(id, _)| failed.contains(id))
+                .max_by_key(|(id, cell)| (cell.reconstruction_records(chain), std::cmp::Reverse(*id)))
+            {
+                crate::recombination::dump_failed_cell(id, cell, &self.index, chain);
+            } else {
+                eprintln!("VDJ_DEBUG: no failed IGH cell found");
+            }
+        }
         out.sort_by_key(|x| x.0);
-        out
+        out.into_iter().map(|(id, calls, counters)| {
+            for (chain, counts) in counters {
+                for (key, n) in counts {
+                    stats.report_n(format!("vdj.reconstruction.{}.{key}", chain.as_str().to_ascii_lowercase()), n);
+                }
+            }
+            (id, calls)
+        }).collect()
     }
 }
 

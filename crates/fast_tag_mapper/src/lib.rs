@@ -19,3 +19,6 @@ pub use feature_entry::FeatureEntry;
 pub use feature_index::FastTagFeatureIndex;
 pub use locus_mapper::FastLocusMapper;
 pub use map_status::MapStatus;
+
+pub mod multi_hit;
+pub use multi_hit::{CandidateHit, CandidateSetId, MultiHitBuilder, MultiHitMapper, ReferenceId};

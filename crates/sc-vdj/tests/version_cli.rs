@@ -51,3 +51,8 @@ fn version_vdj_summary_5() {
     check_version("vdj-summary", env!("CARGO_BIN_EXE_vdj-summary"));
 }
 
+
+#[test]
+fn version_vdj_annotate() {
+    check_version("vdj-annotate", env!("CARGO_BIN_EXE_vdj-annotate"));
+}

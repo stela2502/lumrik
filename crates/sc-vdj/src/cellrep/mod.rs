@@ -155,6 +155,7 @@ impl RawCellEvidence {
                 .iter()
                 .any(|&(known_start, known_end)| known_start <= start && end <= known_end)
             {
+                crate::cell_report::event(read.id, "umi_region", "NO", || format!("contained span {start}..{end} tid={} seq={}", read.tid, String::from_utf8_lossy(&read.bases)));
                 return false;
             }
 
@@ -203,6 +204,7 @@ pub struct CellEvidenceStats {
 #[derive(Debug, Clone, Default)]
 pub struct CellEvidence {
     summaries: HashMap<Chain, Vec<ReceptorSequenceEvidence>>,
+    unknown: HashMap<Chain, Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>,
     fragment_link_support: HashMap<FragmentLinkSignature, u32>,
     stats: CellEvidenceStats,
 }
@@ -296,6 +298,12 @@ impl CellEvidenceVdj {
 
         // Phase 2: build a completely independent model tree from only reads that
         // add molecule territory. No historical depth/saturation analysis is used.
+        let mut loci = HashMap::<(Chain, &str), (u32, u32)>::new();
+        for seg in &index.segments {
+            let span = loci.entry((seg.chain, seg.chromosome.as_str())).or_insert((seg.start, seg.end));
+            span.0 = span.0.min(seg.start);
+            span.1 = span.1.max(seg.end);
+        }
         let model_build_started = Instant::now();
         let empty_context = CellHash::<()>::new();
         let (batch_models, mut batch_stats) = reduced_batch.par_map_owned_with_stats(
@@ -303,17 +311,12 @@ impl CellEvidenceVdj {
             |raw_bucket, _unused_bucket, local_stats| {
                 let mut model_bucket = HashMap::with_capacity(raw_bucket.len());
                 for (cell_id, raw_cell) in raw_bucket {
-                    let features: Vec<BamFeatureEvidence> = raw_cell
-                        .records
-                        .into_iter()
-                        .filter_map(|raw| interpret_raw_feature(raw, contig_names, index))
-                        .collect();
-                    if features.is_empty() {
-                        continue;
-                    }
-
-                    let feature_refs: Vec<_> = features.iter().collect();
                     let mut cell = CellEvidence::default();
+                    let features: Vec<BamFeatureEvidence> = raw_cell.records.into_iter()
+                        .filter_map(|raw| interpret_raw_feature(raw, contig_names, index, &loci, &mut cell))
+                        .collect();
+                    if features.is_empty() && cell.unknown.is_empty() { continue; }
+                    let feature_refs: Vec<_> = features.iter().collect();
                     cell.consume_compact_metadata(&feature_refs, index);
 
                     for chain in Chain::ALL {
@@ -568,6 +571,10 @@ impl CellEvidence {
         self.summaries.get(&chain).map(Vec::as_slice).unwrap_or(&[])
     }
 
+    pub(crate) fn unknown_for_chain(&self, chain: Chain) -> &[(EvidenceId, SequencePart, Option<Vec<u8>>)] {
+        self.unknown.get(&chain).map(Vec::as_slice).unwrap_or(&[])
+    }
+
     pub fn summary_count(&self) -> usize {
         self.summaries.values().map(Vec::len).sum()
     }
@@ -653,6 +660,9 @@ impl CellEvidence {
         min_overlap: usize,
         stats: &mut RunStats,
     ) {
+        for (chain, reads) in delta.unknown.drain() {
+            self.unknown.entry(chain).or_default().extend(reads);
+        }
         for (chain, batch_summaries) in delta.summaries.drain() {
             let summaries = self.summaries.entry(chain).or_default();
             merge_completed_models(summaries, batch_summaries, index, min_overlap, stats, true);
@@ -816,6 +826,8 @@ fn interpret_raw_feature(
     raw: RawBamFeatureEvidence,
     contig_names: &[String],
     index: &VdjIndex,
+    loci: &HashMap<(Chain, &str), (u32, u32)>,
+    cell: &mut CellEvidence,
 ) -> Option<BamFeatureEvidence> {
     let chr = contig_names.get(raw.tid as usize)?;
     let blocks = aligned_blocks_from_cigar(raw.pos, &raw.cigar);
@@ -828,9 +840,17 @@ fn interpret_raw_feature(
         .map(|segment| segment.chain)
         .collect();
     if rearrangement_chains.is_empty() && intronic_constant_segments.is_empty() {
+        for chain in Chain::ALL {
+            if loci.get(&(chain, chr.as_str())).is_some_and(|&(a,b)| blocks.iter().any(|&(x,y)| x < b && a < y)) {
+                cell.unknown.entry(chain).or_default().push((raw.id, SequencePart::new(raw.bases.clone(), raw.qualities.clone()), raw.umi.clone()));
+                crate::cell_report::event(raw.id, "unknown_pool", "RETAINED", || format!("chain={chain}"));
+            }
+        }
+        crate::cell_report::event(raw.id, "segment_gate", "NO", || format!("no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
         return None;
     }
 
+    crate::cell_report::event(raw.id, "segment_gate", if rearrangement_chains.is_empty() { "METADATA_ONLY" } else { "YES" }, || format!("chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
     let geometry = AlignmentGeometry {
         tid: raw.tid,
         start: blocks.first().map_or(raw.pos, |x| x.0),
