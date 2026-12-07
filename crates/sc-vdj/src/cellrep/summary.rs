@@ -849,6 +849,30 @@ pub(crate) fn consolidate_final_models(
     min_overlap: usize,
     stats: &mut RunStats,
 ) {
+    if summaries.is_empty() { return; }
+    if summaries.len() < 10 {
+        stats.report("vdj.selection.small_loci");
+        stats.report_n("vdj.selection.collectors", summaries.len());
+        summaries.sort_by_key(|s| std::cmp::Reverse(s.support_features));
+        // Bounded by the small locus size; retain every surviving collector.
+        for allow_nw in [false, true] {
+            let mut i = 0;
+            while i < summaries.len() {
+                let before = summaries.len();
+                collapse_from(summaries, i, index, min_overlap, stats, allow_nw);
+                if summaries.len() < before {
+                    stats.report_n("vdj.selection.small_loci_merges", before - summaries.len());
+                    i = 0;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        summaries.sort_by_key(|s| std::cmp::Reverse(s.support_features));
+        stats.report_n("vdj.selection.selected", summaries.len());
+        return;
+    }
+    stats.report("vdj.selection.large_loci");
     use crate::index::SegmentKind;
     let best = |s: &ReceptorSequenceEvidence, kind| s.segment_ids()
         .filter(|&id| index.segment(id).is_some_and(|seg| seg.kind == kind))
@@ -1055,9 +1079,10 @@ fn collapse_from(
     allow_nw: bool,
 ) {
     loop {
+        if summaries[target].complete_supported(index) { break; }
         let mut merged = false;
         for other in 0..summaries.len() {
-            if other == target {
+            if other == target || summaries[other].complete_supported(index) {
                 continue;
             }
             if summaries[target].has_hard_segment_conflict(&summaries[other], index) {
