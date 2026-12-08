@@ -714,7 +714,7 @@ impl VdjRunner {
         // support depth is reported rather than used as a population-level gate.
         let cells: Vec<_> = self.evidence.cells().collect();
         let started = Instant::now();
-        eprintln!("[nelrune vdj] recombination calling: starting {} cells; direct identification, legacy sequence rescue, final call selection/constant rescue", cells.len());
+        eprintln!("[nelrune vdj] recombination calling: starting {} cells; fast identification and conditional recovery", cells.len());
         let process_cell = |(cell_id, cell): (u64, &CellEvidence)| {
             let mut counters = Vec::new();
             let recombinations = cell
@@ -744,41 +744,29 @@ impl VdjRunner {
         } else {
             cells.into_iter().map(process_cell).collect::<Vec<_>>()
         };
-        // Cell/locus phases run concurrently; sum their elapsed durations rather
-        // than pretending they are sequential global wall-clock stages.
-        for (key, label) in [
-            ("diagnostic_direct_ns", "direct model identification"),
-            ("diagnostic_rescue_ns", "legacy sequence rescue"),
-            ("diagnostic_finalize_ns", "call selection and constant rescue"),
-        ] {
-            let mut total = 0u128;
-            let mut longest = 0usize;
-            let mut slowest = None;
-            for (id, _, counters) in &mut out {
-                for (chain, counts) in counters {
-                    let ns = counts.remove(key).unwrap_or_default();
-                    total += ns as u128;
-                    if ns > longest {
-                        longest = ns;
-                        slowest = Some((*id, *chain));
-                    }
-                }
-            }
-            eprintln!("[nelrune vdj] recombination calling: {label} complete; summed worker seconds={:.3}; slowest cell/locus={slowest:?} ({:.3}s); parallel reconstruction wall={:.3}s", total as f64 / 1e9, longest as f64 / 1e9, started.elapsed().as_secs_f64());
-        }
-        if std::env::var_os("LUMRIK_VDJ_DEBUG_FAILED").is_some() {
-            let chain = crate::index::Chain::Igh;
-            let failed: HashSet<u64> = out.iter()
-                .filter(|(_, calls, counters)| !calls.iter().any(|r| r.chain == chain)
-                    && counters.iter().any(|(c, _)| *c == chain))
-                .map(|(id, _, _)| *id).collect();
-            if let Some((id, cell)) = self.evidence.cells()
-                .filter(|(id, _)| failed.contains(id))
-                .max_by_key(|(id, cell)| (cell.reconstruction_records(chain), std::cmp::Reverse(*id)))
-            {
-                crate::recombination::dump_failed_cell(id, cell, &self.index, chain);
+        eprintln!("[nelrune vdj] reconstruction complete: {:.3}s wall time", started.elapsed().as_secs_f64());
+        if let Some(value) = std::env::var_os("LUMRIK_VDJ_DEBUG_FAILED") {
+            let value = value.to_string_lossy();
+            let chain = if value == "1" || value.is_empty() {
+                Some(crate::index::Chain::Igh)
             } else {
-                eprintln!("VDJ_DEBUG: no failed IGH cell found");
+                crate::index::Chain::ALL.into_iter().find(|c| c.as_str().eq_ignore_ascii_case(&value))
+            };
+            if let Some(chain) = chain {
+                let failed: HashSet<u64> = out.iter()
+                    .filter(|(_, calls, counters)| !calls.iter().any(|r| r.chain == chain)
+                        && counters.iter().any(|(c, _)| *c == chain))
+                    .map(|(id, _, _)| *id).collect();
+                if let Some((id, cell)) = self.evidence.cells()
+                    .filter(|(id, _)| failed.contains(id))
+                    .max_by_key(|(id, cell)| (cell.reconstruction_records(chain), std::cmp::Reverse(*id)))
+                {
+                    crate::recombination::dump_failed_cell(id, cell, &self.index, chain);
+                } else {
+                    eprintln!("VDJ_DEBUG: no failed {} cell found", chain.as_str());
+                }
+            } else {
+                eprintln!("VDJ_DEBUG: invalid locus {value}; expected IGH/IGK/IGL/TRA/TRB/TRG/TRD or 1");
             }
         }
         out.sort_by_key(|x| x.0);
