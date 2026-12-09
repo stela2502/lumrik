@@ -25,4 +25,3 @@ fn check_version(binary: &str, path: &str) {
 fn version_ommverse_0() {
     check_version("ommverse", env!("CARGO_BIN_EXE_ommverse"));
 }
-

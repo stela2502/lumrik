@@ -15,19 +15,26 @@ pub enum ExonMask {
 }
 
 impl Default for ExonMask {
-    fn default() -> Self { Self::Small(0) }
+    fn default() -> Self {
+        Self::Small(0)
+    }
 }
 
 impl ExonMask {
     pub fn empty(units: usize) -> Self {
-        if units <= 64 { Self::Small(0) } else { Self::Large(vec![0; units.div_ceil(64)]) }
+        if units <= 64 {
+            Self::Small(0)
+        } else {
+            Self::Large(vec![0; units.div_ceil(64)])
+        }
     }
 
     pub fn set(&mut self, bit: usize) {
         match self {
             Self::Small(value) => {
-                if bit < 64 { *value |= 1u64 << bit; }
-                else {
+                if bit < 64 {
+                    *value |= 1u64 << bit;
+                } else {
                     let mut words = vec![0; bit / 64 + 1];
                     words[0] = *value;
                     words[bit / 64] |= 1u64 << (bit % 64);
@@ -43,13 +50,22 @@ impl ExonMask {
 
     fn word(&self, i: usize) -> u64 {
         match self {
-            Self::Small(value) => if i == 0 { *value } else { 0 },
+            Self::Small(value) => {
+                if i == 0 {
+                    *value
+                } else {
+                    0
+                }
+            }
             Self::Large(words) => words.get(i).copied().unwrap_or(0),
         }
     }
 
     fn words(&self) -> usize {
-        match self { Self::Small(_) => 1, Self::Large(words) => words.len() }
+        match self {
+            Self::Small(_) => 1,
+            Self::Large(words) => words.len(),
+        }
     }
 
     pub fn merge(&mut self, other: &Self) {
@@ -71,7 +87,9 @@ impl ExonMask {
 }
 
 impl UmiEvidence for ExonMask {
-    fn merge(&mut self, other: &Self) { ExonMask::merge(self, other); }
+    fn merge(&mut self, other: &Self) {
+        ExonMask::merge(self, other);
+    }
 }
 
 /// Genomic coverage of one UMI, in 0-based half-open coordinates.
@@ -91,7 +109,9 @@ impl UmiCoverageRange {
     /// Coverage alone does not establish junctions; record read-level evidence separately.
     pub fn observe_blocks(&mut self, blocks: &[(u32, u32)]) {
         for &(start, end) in blocks {
-            if start >= end { continue; }
+            if start >= end {
+                continue;
+            }
             self.start = Some(self.start.map_or(start, |old| old.min(start)));
             self.end = Some(self.end.map_or(end, |old| old.max(end)));
         }
@@ -112,14 +132,17 @@ impl UmiCoverageRange {
             self.end = Some(self.end.map_or(end, |old| old.max(end)));
         }
         for &junction in &other.junctions {
-            if !self.junctions.contains(&junction) { self.junctions.push(junction); }
+            if !self.junctions.contains(&junction) {
+                self.junctions.push(junction);
+            }
         }
     }
 
     /// A reference exon is positively bypassed only by an observed junction.
     pub fn bypasses(&self, exon_start: u32, exon_end: u32) -> bool {
-        self.junctions.iter().any(|&(donor, acceptor)|
-            donor <= exon_start && exon_end <= acceptor && donor < acceptor)
+        self.junctions.iter().any(|&(donor, acceptor)| {
+            donor <= exon_start && exon_end <= acceptor && donor < acceptor
+        })
     }
 }
 
@@ -178,13 +201,27 @@ impl UmiEvidence for SnpUmiEvidence {
 
 impl SnpUmiEvidence {
     pub fn add_ref(&mut self, snp_id: u64) {
-        self.merge(&Self { snps: vec![SnpSupport { snp_id, ref_reads: 1, alt_reads: 0 }] });
+        self.merge(&Self {
+            snps: vec![SnpSupport {
+                snp_id,
+                ref_reads: 1,
+                alt_reads: 0,
+            }],
+        });
     }
     pub fn add_alt(&mut self, snp_id: u64) {
-        self.merge(&Self { snps: vec![SnpSupport { snp_id, ref_reads: 0, alt_reads: 1 }] });
+        self.merge(&Self {
+            snps: vec![SnpSupport {
+                snp_id,
+                ref_reads: 0,
+                alt_reads: 1,
+            }],
+        });
     }
     pub fn conflicts(&self) -> impl Iterator<Item = &SnpSupport> {
-        self.snps.iter().filter(|s| s.ref_reads > 0 && s.alt_reads > 0)
+        self.snps
+            .iter()
+            .filter(|s| s.ref_reads > 0 && s.alt_reads > 0)
     }
 }
 
@@ -242,7 +279,9 @@ mod tests {
     #[test]
     fn saturates_and_detects_conflicts() {
         let mut evidence = SnpUmiEvidence::default();
-        for _ in 0..300 { evidence.add_ref(17); }
+        for _ in 0..300 {
+            evidence.add_ref(17);
+        }
         evidence.add_alt(17);
         assert_eq!(evidence.snps[0].ref_reads, 255);
         assert_eq!(evidence.snps[0].alt_reads, 1);

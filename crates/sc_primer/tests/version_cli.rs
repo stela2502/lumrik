@@ -33,7 +33,10 @@ fn version_identify_primers_1() {
 
 #[test]
 fn version_primer_diagnostics_2() {
-    check_version("primer-diagnostics", env!("CARGO_BIN_EXE_primer-diagnostics"));
+    check_version(
+        "primer-diagnostics",
+        env!("CARGO_BIN_EXE_primer-diagnostics"),
+    );
 }
 
 #[test]
@@ -43,6 +46,8 @@ fn version_primer_stress_3() {
 
 #[test]
 fn version_sc_cell_id_convert_4() {
-    check_version("sc-cell-id-convert", env!("CARGO_BIN_EXE_sc-cell-id-convert"));
+    check_version(
+        "sc-cell-id-convert",
+        env!("CARGO_BIN_EXE_sc-cell-id-convert"),
+    );
 }
-

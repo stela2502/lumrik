@@ -201,12 +201,19 @@ impl Transcript {
     /// The result is a length change, not a protein consequence prediction.
     pub fn coding_bases_removed_by_junction(&self, donor: u32, acceptor: u32) -> Option<u32> {
         let (cds_start, cds_end) = self.cds_span()?;
-        if donor >= acceptor { return None; }
-        Some(self.exons.iter().map(|exon| {
-            let start = exon.start.max(donor).max(cds_start);
-            let end = exon.end.min(acceptor).min(cds_end);
-            end.saturating_sub(start)
-        }).sum())
+        if donor >= acceptor {
+            return None;
+        }
+        Some(
+            self.exons
+                .iter()
+                .map(|exon| {
+                    let start = exon.start.max(donor).max(cds_start);
+                    let end = exon.end.min(acceptor).min(cds_end);
+                    end.saturating_sub(start)
+                })
+                .sum(),
+        )
     }
 
     /// Length of the spliced transcript in bases.
@@ -438,7 +445,13 @@ impl Transcript {
         let tx_junctions = self.junctions();
         let matched_junctions = read_junctions
             .iter()
-            .filter(|j| Self::compatible_junction_chain(&[**j], &tx_junctions, opts.splice_boundary_tolerance_bp))
+            .filter(|j| {
+                Self::compatible_junction_chain(
+                    &[**j],
+                    &tx_junctions,
+                    opts.splice_boundary_tolerance_bp,
+                )
+            })
             .count();
         let unmatched_junctions = read_junctions.len().saturating_sub(matched_junctions);
 
@@ -502,7 +515,9 @@ impl Transcript {
 
     // Match gaps in genomic order, never reuse an annotated junction.
     fn compatible_junction_chain(
-        observed: &[(u32, u32)], annotated: &[(u32, u32)], tolerance: u32,
+        observed: &[(u32, u32)],
+        annotated: &[(u32, u32)],
+        tolerance: u32,
     ) -> bool {
         let mut remaining = annotated.iter();
         observed.iter().all(|&(left, right)| {
@@ -597,7 +612,8 @@ impl Transcript {
             RefBlock::junctions_from_blocks(read_blocks, opts.allowed_intronic_gap_size);
         let tx_junctions = self.junctions();
         let tolerance = opts.splice_boundary_tolerance_bp;
-        let chain_compatible = Self::compatible_junction_chain(&read_junctions, &tx_junctions, tolerance);
+        let chain_compatible =
+            Self::compatible_junction_chain(&read_junctions, &tx_junctions, tolerance);
         // Clip only intronic extensions adjacent to a uniquely matched gap.
         // Never extend a block or erase a short exon; keep raw coordinates intact.
         let mut adjusted = Vec::new();
@@ -605,20 +621,28 @@ impl Transcript {
             adjusted = read_blocks.to_vec();
             for i in 0..read_blocks.len().saturating_sub(1) {
                 let gap = (read_blocks[i].end, read_blocks[i + 1].start);
-                if !read_junctions.contains(&gap) { continue; }
-                let mut candidates = tx_junctions.iter().filter(|&&(a,b)|
-                    gap.0.abs_diff(a) <= tolerance && gap.1.abs_diff(b) <= tolerance);
-                if let Some(&(a,b)) = candidates.next() {
+                if !read_junctions.contains(&gap) {
+                    continue;
+                }
+                let mut candidates = tx_junctions.iter().filter(|&&(a, b)| {
+                    gap.0.abs_diff(a) <= tolerance && gap.1.abs_diff(b) <= tolerance
+                });
+                if let Some(&(a, b)) = candidates.next() {
                     if candidates.next().is_none() {
                         adjusted[i].end = adjusted[i].end.min(a);
-                        adjusted[i+1].start = adjusted[i+1].start.max(b);
+                        adjusted[i + 1].start = adjusted[i + 1].start.max(b);
                     }
                 }
             }
         }
-        let fit_blocks = if adjusted.is_empty() { read_blocks } else { &adjusted };
-        if fit_blocks.iter().any(|b| b.start >= b.end) ||
-            !self.blocks_fit_exons_allowing_end_overhang(fit_blocks, 10) {
+        let fit_blocks = if adjusted.is_empty() {
+            read_blocks
+        } else {
+            &adjusted
+        };
+        if fit_blocks.iter().any(|b| b.start >= b.end)
+            || !self.blocks_fit_exons_allowing_end_overhang(fit_blocks, 10)
+        {
             // Failing exon compatibility is NOT sufficient evidence for an
             // intronic molecule. Only route to Intronic when aligned sequence
             // positively overlaps an annotated intron of this transcript.

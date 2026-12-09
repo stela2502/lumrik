@@ -1143,7 +1143,11 @@ fn refinement_region(call: &Recombination, index: &VdjIndex) -> Option<(usize, u
     let j = index.segment(call.j)?;
     let va = local_alignment(&call.observed_rearrangement, &v.sequence);
     let ja = local_alignment(&call.observed_rearrangement, &j.sequence);
-    if va.score <= 0 || ja.score <= 0 || va.query_start >= ja.query_start || va.query_end >= ja.query_end {
+    if va.score <= 0
+        || ja.score <= 0
+        || va.query_start >= ja.query_start
+        || va.query_end >= ja.query_end
+    {
         return None;
     }
     let start = va.query_end.min(ja.query_start).saturating_sub(12);

@@ -25,4 +25,3 @@ fn check_version(binary: &str, path: &str) {
 fn version_mapper_wrapper_0() {
     check_version("mapper-wrapper", env!("CARGO_BIN_EXE_mapper-wrapper"));
 }
-

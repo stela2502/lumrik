@@ -1,6 +1,5 @@
 use crate::cellrep::{
-    CellEvidence, CellEvidenceVdj,
-    EvidenceId, RawBamFeatureEvidence, RawCellEvidence, SequencePart,
+    CellEvidence, CellEvidenceVdj, EvidenceId, RawBamFeatureEvidence, RawCellEvidence, SequencePart,
 };
 use crate::index::{SegmentKind, VdjIndex};
 use crate::recombination::{
@@ -394,7 +393,8 @@ impl VdjRunner {
         let contig_names: Vec<String> = (0..header.target_count())
             .map(|tid| String::from_utf8_lossy(header.tid2name(tid)).into_owned())
             .collect();
-        let mut unmapped_candidates = CellHash::<Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>::new();
+        let mut unmapped_candidates =
+            CellHash::<Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>::new();
         let mut deferred_unmapped = 0usize;
 
         // Mapper BAMs emit the records belonging to one physical query together.
@@ -493,7 +493,18 @@ impl VdjRunner {
             }
 
             // Defer unmapped fragments until all mapped models are available.
-            let report_detail = || format!("qname={} umi={:?} tid={} pos0={} cigar={} flags={} seq={}", String::from_utf8_lossy(rec.qname()), bam_umi(&rec).map(|u| String::from_utf8_lossy(&u).into_owned()), rec.tid(), rec.pos(), rec.cigar(), rec.flags(), String::from_utf8_lossy(&rec.seq().as_bytes()));
+            let report_detail = || {
+                format!(
+                    "qname={} umi={:?} tid={} pos0={} cigar={} flags={} seq={}",
+                    String::from_utf8_lossy(rec.qname()),
+                    bam_umi(&rec).map(|u| String::from_utf8_lossy(&u).into_owned()),
+                    rec.tid(),
+                    rec.pos(),
+                    rec.cigar(),
+                    rec.flags(),
+                    String::from_utf8_lossy(&rec.seq().as_bytes())
+                )
+            };
             if rec.is_unmapped() {
                 let id = *current_evidence_id.get_or_insert_with(|| {
                     let id = EvidenceId {
@@ -505,7 +516,9 @@ impl VdjRunner {
                 });
                 crate::cell_report::record(cell_id, Some(id), "DEFERRED", report_detail);
                 unmapped_candidates.entry_cell(cell_id).or_default().push((
-                    id, SequencePart::new(rec.seq().as_bytes(), rec.qual().to_vec()), bam_umi(&rec),
+                    id,
+                    SequencePart::new(rec.seq().as_bytes(), rec.qual().to_vec()),
+                    bam_umi(&rec),
                 ));
                 deferred_unmapped += 1;
                 self.cell_names.entry(cell_id).or_insert(cell);
@@ -589,21 +602,33 @@ impl VdjRunner {
 
         if deferred_unmapped > 0 {
             let processing_started = Instant::now();
-            let stats = self.evidence.refine_unmapped(unmapped_candidates, &self.index, self.config.min_sequence_overlap);
+            let stats = self.evidence.refine_unmapped(
+                unmapped_candidates,
+                &self.index,
+                self.config.min_sequence_overlap,
+            );
             unmapped_rescue.candidates = deferred_unmapped;
             unmapped_rescue.admitted = stats.get_issue_count("vdj.unmapped.matched");
             unmapped_rescue.rescued_cells = stats.get_issue_count("vdj.unmapped.cells");
             n = n.saturating_add(unmapped_rescue.admitted);
             run_stats.merge(&stats);
             timing.evidence_processing += processing_started.elapsed();
-            progress(unmapped_rescue.progress(bam_records, allowed_cell_records, n, timing.bam_read), &self.evidence, &self.index);
+            progress(
+                unmapped_rescue.progress(bam_records, allowed_cell_records, n, timing.bam_read),
+                &self.evidence,
+                &self.index,
+            );
         }
 
         self.flush_id = self.flush_id.wrapping_add(1);
         for (key, value) in [
-            ("records", bam_records), ("primary", primary),
-            ("cellular", cellular), ("unmapped", unmapped),
-            ("unique", unique), ("multi", multi), ("unknown_nh", unknown_nh),
+            ("records", bam_records),
+            ("primary", primary),
+            ("cellular", cellular),
+            ("unmapped", unmapped),
+            ("unique", unique),
+            ("multi", multi),
+            ("unknown_nh", unknown_nh),
             ("indexed", usize::from(indexed)),
             ("limited", usize::from(max_bam_records.is_some())),
         ] {
@@ -722,12 +747,15 @@ impl VdjRunner {
                 .into_iter()
                 .flat_map(|chain| {
                     let mut counts = std::collections::BTreeMap::new();
-                    let calls = process_chain_work_report(ChainWork {
-                        cell,
-                        index: &self.index,
-                        chain,
-                        min_overlap: self.config.min_sequence_overlap,
-                    }, &mut counts);
+                    let calls = process_chain_work_report(
+                        ChainWork {
+                            cell,
+                            index: &self.index,
+                            chain,
+                            min_overlap: self.config.min_sequence_overlap,
+                        },
+                        &mut counts,
+                    );
                     counters.push((chain, counts));
                     calls
                 })
@@ -744,40 +772,63 @@ impl VdjRunner {
         } else {
             cells.into_iter().map(process_cell).collect::<Vec<_>>()
         };
-        eprintln!("[nelrune vdj] reconstruction complete: {:.3}s wall time", started.elapsed().as_secs_f64());
+        eprintln!(
+            "[nelrune vdj] reconstruction complete: {:.3}s wall time",
+            started.elapsed().as_secs_f64()
+        );
         if let Some(value) = std::env::var_os("LUMRIK_VDJ_DEBUG_FAILED") {
             let value = value.to_string_lossy();
             let chain = if value == "1" || value.is_empty() {
                 Some(crate::index::Chain::Igh)
             } else {
-                crate::index::Chain::ALL.into_iter().find(|c| c.as_str().eq_ignore_ascii_case(&value))
+                crate::index::Chain::ALL
+                    .into_iter()
+                    .find(|c| c.as_str().eq_ignore_ascii_case(&value))
             };
             if let Some(chain) = chain {
-                let failed: HashSet<u64> = out.iter()
-                    .filter(|(_, calls, counters)| !calls.iter().any(|r| r.chain == chain)
-                        && counters.iter().any(|(c, _)| *c == chain))
-                    .map(|(id, _, _)| *id).collect();
-                if let Some((id, cell)) = self.evidence.cells()
+                let failed: HashSet<u64> = out
+                    .iter()
+                    .filter(|(_, calls, counters)| {
+                        !calls.iter().any(|r| r.chain == chain)
+                            && counters.iter().any(|(c, _)| *c == chain)
+                    })
+                    .map(|(id, _, _)| *id)
+                    .collect();
+                if let Some((id, cell)) = self
+                    .evidence
+                    .cells()
                     .filter(|(id, _)| failed.contains(id))
-                    .max_by_key(|(id, cell)| (cell.reconstruction_records(chain), std::cmp::Reverse(*id)))
+                    .max_by_key(|(id, cell)| {
+                        (cell.reconstruction_records(chain), std::cmp::Reverse(*id))
+                    })
                 {
                     crate::recombination::dump_failed_cell(id, cell, &self.index, chain);
                 } else {
                     eprintln!("VDJ_DEBUG: no failed {} cell found", chain.as_str());
                 }
             } else {
-                eprintln!("VDJ_DEBUG: invalid locus {value}; expected IGH/IGK/IGL/TRA/TRB/TRG/TRD or 1");
+                eprintln!(
+                    "VDJ_DEBUG: invalid locus {value}; expected IGH/IGK/IGL/TRA/TRB/TRG/TRD or 1"
+                );
             }
         }
         out.sort_by_key(|x| x.0);
-        out.into_iter().map(|(id, calls, counters)| {
-            for (chain, counts) in counters {
-                for (key, n) in counts {
-                    stats.report_n(format!("vdj.reconstruction.{}.{key}", chain.as_str().to_ascii_lowercase()), n);
+        out.into_iter()
+            .map(|(id, calls, counters)| {
+                for (chain, counts) in counters {
+                    for (key, n) in counts {
+                        stats.report_n(
+                            format!(
+                                "vdj.reconstruction.{}.{key}",
+                                chain.as_str().to_ascii_lowercase()
+                            ),
+                            n,
+                        );
+                    }
                 }
-            }
-            (id, calls)
-        }).collect()
+                (id, calls)
+            })
+            .collect()
     }
 }
 

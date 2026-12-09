@@ -76,7 +76,10 @@ fn ask(prompt: &str) -> Result<Vec<String>> {
     print!("{prompt}: ");
     io::stdout().flush()?;
     let mut answer = String::new();
-    anyhow::ensure!(io::stdin().read_line(&mut answer)? != 0, "input closed while selecting labels");
+    anyhow::ensure!(
+        io::stdin().read_line(&mut answer)? != 0,
+        "input closed while selecting labels"
+    );
     Ok(labels(&answer))
 }
 // Unknown responses are not decisions: ask again, without losing prior work.
@@ -85,7 +88,10 @@ fn confirm(prompt: &str, default_yes: bool) -> Result<bool> {
         print!("{prompt} ");
         io::stdout().flush()?;
         let mut answer = String::new();
-        anyhow::ensure!(io::stdin().read_line(&mut answer)? != 0, "input closed during confirmation");
+        anyhow::ensure!(
+            io::stdin().read_line(&mut answer)? != 0,
+            "input closed during confirmation"
+        );
         match parse_confirmation(&answer, default_yes) {
             Some(accepted) => return Ok(accepted),
             None => eprintln!("Please answer Y or N."),
@@ -207,44 +213,74 @@ pub fn resolve(
                 "scientist".to_owned(),
             )
         } else {
-            eprintln!("[traconmech] WARNING: no experimental groups supplied; proceeding with empty groups");
+            eprintln!(
+                "[traconmech] WARNING: no experimental groups supplied; proceeding with empty groups"
+            );
             (Vec::new(), Vec::new(), "batch-unspecified".to_owned())
         };
         let ref_set: BTreeSet<_> = references.iter().collect();
         let case_set: BTreeSet<_> = comparisons.iter().collect();
-        let overlap: Vec<&str> = ref_set.intersection(&case_set).map(|s| s.as_str()).collect();
+        let overlap: Vec<&str> = ref_set
+            .intersection(&case_set)
+            .map(|s| s.as_str())
+            .collect();
         if !overlap.is_empty() {
-            eprintln!("[traconmech] ERROR: reference and comparison labels overlap: {}", overlap.join(", "));
+            eprintln!(
+                "[traconmech] ERROR: reference and comparison labels overlap: {}",
+                overlap.join(", ")
+            );
             if interactive {
                 correction = true;
                 continue;
             }
             bail!("reference and comparison labels must be disjoint");
         }
-        let unknown: Vec<&str> = ref_set.union(&case_set)
+        let unknown: Vec<&str> = ref_set
+            .union(&case_set)
             .filter(|name| !observed.contains_key(**name))
-            .map(|s| s.as_str()).collect();
+            .map(|s| s.as_str())
+            .collect();
         if !unknown.is_empty() {
-            eprintln!("[traconmech] WARNING: supplied labels absent from dataset (ignored): {}", unknown.join(", "));
+            eprintln!(
+                "[traconmech] WARNING: supplied labels absent from dataset (ignored): {}",
+                unknown.join(", ")
+            );
         }
-        let unassigned: Vec<&str> = observed.keys()
+        let unassigned: Vec<&str> = observed
+            .keys()
             .filter(|name| !ref_set.contains(name) && !case_set.contains(name))
-            .map(String::as_str).collect();
+            .map(String::as_str)
+            .collect();
         if !unassigned.is_empty() {
-            eprintln!("[traconmech] WARNING: dataset labels not assigned to either group: {}", unassigned.join(", "));
+            eprintln!(
+                "[traconmech] WARNING: dataset labels not assigned to either group: {}",
+                unassigned.join(", ")
+            );
         }
-        let effective_references: Vec<String> = references.into_iter()
-            .filter(|name| observed.contains_key(name)).collect();
-        let effective_comparisons: Vec<String> = comparisons.into_iter()
-            .filter(|name| observed.contains_key(name)).collect();
+        let effective_references: Vec<String> = references
+            .into_iter()
+            .filter(|name| observed.contains_key(name))
+            .collect();
+        let effective_comparisons: Vec<String> = comparisons
+            .into_iter()
+            .filter(|name| observed.contains_key(name))
+            .collect();
         if effective_references.is_empty() || effective_comparisons.is_empty() {
             if interactive {
-                eprintln!("[traconmech] No usable {} group; please select both groups.",
-                    if effective_references.is_empty() { "reference" } else { "comparison" });
+                eprintln!(
+                    "[traconmech] No usable {} group; please select both groups.",
+                    if effective_references.is_empty() {
+                        "reference"
+                    } else {
+                        "comparison"
+                    }
+                );
                 correction = true;
                 continue;
             }
-            eprintln!("[traconmech] WARNING: one or both effective groups are empty; continuing in batch mode");
+            eprintln!(
+                "[traconmech] WARNING: one or both effective groups are empty; continuing in batch mode"
+            );
         }
         // Preserve the full supplied design in YAML; analyze only observed labels.
         break (effective_references, effective_comparisons, source);
@@ -262,9 +298,12 @@ pub fn resolve(
         population_references: Vec::new(),
     };
     if let Some(previous) = &old {
-        anyhow::ensure!(previous.reference_conditions == experiment.reference_conditions
-            && previous.comparison_conditions == experiment.comparison_conditions,
-            "experiment design differs from saved {}; choose a new --out directory or review the saved design", file.display());
+        anyhow::ensure!(
+            previous.reference_conditions == experiment.reference_conditions
+                && previous.comparison_conditions == experiment.comparison_conditions,
+            "experiment design differs from saved {}; choose a new --out directory or review the saved design",
+            file.display()
+        );
     } else {
         fs::create_dir_all(out)?;
         fs::write(&file, serde_yaml::to_string(&experiment)?)?;
@@ -283,29 +322,45 @@ pub fn write_reference_audit(
     condition: &str,
     design: &Design,
 ) -> Result<()> {
-    let populations = data.annotations.column(population)
+    let populations = data
+        .annotations
+        .column(population)
         .with_context(|| format!("missing population column {population}"))?;
-    let conditions = data.annotations.column(condition)
+    let conditions = data
+        .annotations
+        .column(condition)
         .with_context(|| format!("missing condition column {condition}"))?;
-    anyhow::ensure!(populations.len() == conditions.len(),
-        "population and condition annotation lengths differ");
+    anyhow::ensure!(
+        populations.len() == conditions.len(),
+        "population and condition annotation lengths differ"
+    );
     let cases: BTreeSet<&str> = design.cases.iter().map(String::as_str).collect();
     let controls: BTreeSet<&str> = design.controls.iter().map(String::as_str).collect();
     let mut counts = BTreeMap::<String, (usize, usize)>::new();
     for (pop, cond) in populations.iter().zip(conditions.iter()) {
         let entry = counts.entry(pop.clone()).or_default();
-        if cases.contains(cond.as_str()) { entry.0 += 1; }
-        if controls.contains(cond.as_str()) { entry.1 += 1; }
+        if cases.contains(cond.as_str()) {
+            entry.0 += 1;
+        }
+        if controls.contains(cond.as_str()) {
+            entry.1 += 1;
+        }
     }
     fs::create_dir_all(out)?;
     let path = out.join("wt_reference_clusters.tsv");
-    let mut audit = String::from("cluster\tcase_n\twithin_cluster_wt_n\twt_reference_cluster\twt_reference_n\tmethod\tpearson_log1p_mean\n");
+    let mut audit = String::from(
+        "cluster\tcase_n\twithin_cluster_wt_n\twt_reference_cluster\twt_reference_n\tmethod\tpearson_log1p_mean\n",
+    );
     for (pop, (case_n, wt_n)) in counts {
-        if case_n == 0 { continue; }
+        if case_n == 0 {
+            continue;
+        }
         if wt_n == 0 {
             audit.push_str(&format!("{pop}\t{case_n}\t0\tNA\t0\tmissing_wt\tNA\n"));
         } else {
-            audit.push_str(&format!("{pop}\t{case_n}\t{wt_n}\t{pop}\t{wt_n}\tsame_cluster\t1\n"));
+            audit.push_str(&format!(
+                "{pop}\t{case_n}\t{wt_n}\t{pop}\t{wt_n}\tsame_cluster\t1\n"
+            ));
         }
     }
     fs::write(&path, audit).with_context(|| format!("writing {}", path.display()))?;
@@ -368,7 +423,10 @@ mod one_sided_tests {
         }
         assert_eq!(parse_confirmation("", true), Some(true));
         assert_eq!(parse_confirmation("", false), Some(false));
-        assert_eq!(parse_confirmation("You do not need to even ask!", true), None);
+        assert_eq!(
+            parse_confirmation("You do not need to even ask!", true),
+            None
+        );
     }
 
     #[test]

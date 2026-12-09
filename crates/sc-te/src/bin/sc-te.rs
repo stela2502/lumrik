@@ -4,10 +4,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lumrik_clap::{ReadableFile, OutputFile};
 use flate2::Compression;
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
+use lumrik_clap::{OutputFile, ReadableFile};
 use sc_te::convert_ucsc_rmsk_to_gtf;
 
 #[derive(Debug, Parser)]

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
-use lumrik_clap::{Parser, ReadableFile, OutputFile};
 use fast_tag_mapper::{AlignmentStrand, FastTagMapper, FeatureEntry};
 use flate2::read::MultiGzDecoder;
+use lumrik_clap::{OutputFile, Parser, ReadableFile};
 use rust_htslib::bam::{self, Read};
 use sc_primer::{PrimerCli, PrimerDetector, PrimerMatch};
 use std::collections::{BTreeMap, HashMap};

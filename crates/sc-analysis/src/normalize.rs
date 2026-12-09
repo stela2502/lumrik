@@ -100,7 +100,9 @@ pub(crate) fn resample_surviving(
             rounded.sort_unstable_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
             let mut need = delta as usize;
             for item in &mut rounded {
-                if need == 0 { break; }
+                if need == 0 {
+                    break;
+                }
                 if !item.3 {
                     item.1 += 1;
                     need -= 1;

@@ -61,12 +61,17 @@ pub fn run() -> Result<()> {
     if let Some(config) = &args.config {
         return ont_fixture::execute(config, &args.out, args.verify);
     }
-    if args.verify { bail!("--verify requires --config"); }
+    if args.verify {
+        bail!("--verify requires --config");
+    }
     materialize(args)
 }
 
 fn materialize(args: Args) -> Result<()> {
-    let index = args.ommverse_index.as_ref().context("--ommverse-index is required without --config")?;
+    let index = args
+        .ommverse_index
+        .as_ref()
+        .context("--ommverse-index is required without --config")?;
     let omm = Ommverse::load(index)
         .with_context(|| format!("loading Ommverse index {}", index.display()))?;
     let mut genome = TwoBitReader::open(&omm.genome_twobit)
@@ -226,7 +231,9 @@ fn materialize(args: Args) -> Result<()> {
         }
     }
 
-    let vdj_bam = args.vdj_bam.context("--vdj-bam is required without --config")?;
+    let vdj_bam = args
+        .vdj_bam
+        .context("--vdj-bam is required without --config")?;
     let mut bam = bam::Reader::from_path(&vdj_bam)
         .with_context(|| format!("opening one-cell VDJ fixture {}", vdj_bam.display()))?;
     let mut vdj_umis = BTreeSet::new();

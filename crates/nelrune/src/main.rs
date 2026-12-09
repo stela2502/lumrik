@@ -6,9 +6,9 @@ mod vdj;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufWriter, Write};
-use std::process::{Command, Stdio};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches};
@@ -86,7 +86,9 @@ fn run(args: Cli) -> Result<()> {
         .map_err(anyhow::Error::msg)
         .context("configuring sc_primer chemistry")?;
     if args.barcode_crosscheck {
-        primer = primer.with_barcode_crosscheck().map_err(anyhow::Error::msg)?;
+        primer = primer
+            .with_barcode_crosscheck()
+            .map_err(anyhow::Error::msg)?;
         eprintln!("[barcode] crosscheck enabled (diagnostics only; no rescue)");
     }
 
@@ -113,7 +115,10 @@ fn run(args: Cli) -> Result<()> {
             let expected = mapping_signature(&args, bam_input)?;
             let compatibility = mapping_signature_compatibility(&metadata, &expected);
             if !compatibility.core_matches {
-                eprintln!("[nelrune] mapping completion marker mismatch: {}", finished.display());
+                eprintln!(
+                    "[nelrune] mapping completion marker mismatch: {}",
+                    finished.display()
+                );
                 let stored: std::collections::BTreeMap<_, _> = metadata
                     .lines()
                     .filter_map(|line| line.split_once('='))
@@ -123,34 +128,66 @@ fn run(args: Cli) -> Result<()> {
                     .filter_map(|line| line.split_once('='))
                     .collect();
                 if metadata.lines().next() != expected.lines().next() {
-                    eprintln!("  signature version: stored={:?}, expected={:?}",
-                        metadata.lines().next(), expected.lines().next());
+                    eprintln!(
+                        "  signature version: stored={:?}, expected={:?}",
+                        metadata.lines().next(),
+                        expected.lines().next()
+                    );
                 }
-                for key in stored.keys().chain(current.keys()).copied().collect::<std::collections::BTreeSet<_>>() {
+                for key in stored
+                    .keys()
+                    .chain(current.keys())
+                    .copied()
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
                     if stored.get(key) != current.get(key) {
                         eprintln!("  {key}:");
-                        eprintln!("    stored:   {}", stored.get(key).copied().unwrap_or("<missing>"));
-                        eprintln!("    expected: {}", current.get(key).copied().unwrap_or("<missing>"));
+                        eprintln!(
+                            "    stored:   {}",
+                            stored.get(key).copied().unwrap_or("<missing>")
+                        );
+                        eprintln!(
+                            "    expected: {}",
+                            current.get(key).copied().unwrap_or("<missing>")
+                        );
                     }
                 }
-                bail!("mapping completion marker {} does not match current input/parameters; remove the marker to remap", finished.display());
+                bail!(
+                    "mapping completion marker {} does not match current input/parameters; remove the marker to remap",
+                    finished.display()
+                );
             }
             if compatibility.mapping_limit_is_restrictive {
-                eprintln!("[nelrune] WARNING: cached BAM was mapped with a more restrictive --max-reads limit.");
-                eprintln!("[nelrune]          stored: {:?}; requested: {:?}", compatibility.stored_limit, compatibility.requested_limit);
-                eprintln!("[nelrune]          Reusing existing BAM; results may omit reads not mapped previously.");
-                eprintln!("[nelrune]          To regenerate complete mapping, remove {} and {} and rerun Nelrune.", finished.display(), mapper_bam.display());
+                eprintln!(
+                    "[nelrune] WARNING: cached BAM was mapped with a more restrictive --max-reads limit."
+                );
+                eprintln!(
+                    "[nelrune]          stored: {:?}; requested: {:?}",
+                    compatibility.stored_limit, compatibility.requested_limit
+                );
+                eprintln!(
+                    "[nelrune]          Reusing existing BAM; results may omit reads not mapped previously."
+                );
+                eprintln!(
+                    "[nelrune]          To regenerate complete mapping, remove {} and {} and rerun Nelrune.",
+                    finished.display(),
+                    mapper_bam.display()
+                );
             }
             check_bam(&mapper_bam)?;
             progress.stage("reusing completed minimap2 BAM");
             // Feature-tag counts from normalization are not persisted here.
             // Reusing a BAM must not silently discard them.
             if !args.additional_features.is_empty() {
-                bail!("BAM reuse with --additional-features is not supported yet (normalization feature counts are not persisted)");
+                bail!(
+                    "BAM reuse with --additional-features is not supported yet (normalization feature counts are not persisted)"
+                );
             }
             (FeatureTagCounts::default(), 0)
         } else {
-            if finished.exists() { fs::remove_file(&finished)?; }
+            if finished.exists() {
+                fs::remove_file(&finished)?;
+            }
             // Normalization is independent of the mapper reference. Keep its
             // FASTQ and completion marker across remapping runs.
             let fastq = args.outpath.join("normalized.minimap2.fastq");
@@ -163,24 +200,33 @@ fn run(args: Cli) -> Result<()> {
                     .unwrap_or(false);
             let (count, features) = if reusable {
                 if !args.additional_features.is_empty() {
-                    bail!("cached ONT FASTQ cannot restore additional-feature counts; normalization must be rerun");
+                    bail!(
+                        "cached ONT FASTQ cannot restore additional-feature counts; normalization must be rerun"
+                    );
                 }
                 progress.stage("reusing normalized ONT FASTQ");
                 eprintln!("[nelrune] reusing normalized FASTQ {}", fastq.display());
                 (1, FeatureTagCounts::default())
             } else {
                 if norm_marker.exists() {
-                    fs::remove_file(&norm_marker)
-                        .with_context(|| format!("removing stale normalization marker {}", norm_marker.display()))?;
+                    fs::remove_file(&norm_marker).with_context(|| {
+                        format!(
+                            "removing stale normalization marker {}",
+                            norm_marker.display()
+                        )
+                    })?;
                 }
                 progress.stage("normalizing ONT into persistent FASTQ");
                 let result = normalize_ont_fastq(&args, &primer, bam_input, &mut progress)?;
-                if result.0 == 0 { bail!("normalization emitted no mapper-ready reads"); }
+                if result.0 == 0 {
+                    bail!("normalization emitted no mapper-ready reads");
+                }
                 let tmp = norm_marker.with_extension("finished.partial");
                 fs::write(&tmp, &norm_signature)
                     .with_context(|| format!("writing normalization marker {}", tmp.display()))?;
-                fs::rename(&tmp, &norm_marker)
-                    .with_context(|| format!("publishing normalization marker {}", norm_marker.display()))?;
+                fs::rename(&tmp, &norm_marker).with_context(|| {
+                    format!("publishing normalization marker {}", norm_marker.display())
+                })?;
                 result
             };
             progress.stage("minimap2 | samtools: writing mapped BAM");
@@ -194,15 +240,27 @@ fn run(args: Cli) -> Result<()> {
         }
     } else {
         progress.stage("starting mapper");
-        let mut mapper = args.mapper.from_cli().context("starting streaming mapper")?;
+        let mut mapper = args
+            .mapper
+            .from_cli()
+            .context("starting streaming mapper")?;
         let mut sink = MapperBamSink::new(mapper_bam.clone());
         progress.stage("waiting for mapper / first batch");
         let (submitted, features) = if let Some(bam_input) = &args.bam {
-            run_ont_input(&args, &primer, bam_input, &mut mapper, &mut sink, &mut progress)?
+            run_ont_input(
+                &args,
+                &primer,
+                bam_input,
+                &mut mapper,
+                &mut sink,
+                &mut progress,
+            )?
         } else {
             run_illumina_input(&args, &primer, &mut mapper, &mut sink, &mut progress)?
         };
-        if submitted == 0 { bail!("normalization emitted no mapper-ready reads"); }
+        if submitted == 0 {
+            bail!("normalization emitted no mapper-ready reads");
+        }
         progress.stage("finishing mapper");
         sink.ensure_open_blocking(&mut mapper)?;
         sink.drain_ready(&mut mapper)?;
@@ -213,11 +271,19 @@ fn run(args: Cli) -> Result<()> {
     };
     progress.clear_input_file();
     progress.stop_timer("nelrune/startup");
-    if submitted > 0 { eprintln!("[nelrune] submitted {submitted} normalization batches"); }
+    if submitted > 0 {
+        eprintln!("[nelrune] submitted {submitted} normalization batches");
+    }
 
     quantify_mapped_bam(
-        &mapper_bam, &args.bam_collector, &args.outpath, args.min_umi_count,
-        Some(primer.grammar().clone()), cell_barcode_len, feature_counts, &mut progress,
+        &mapper_bam,
+        &args.bam_collector,
+        &args.outpath,
+        args.min_umi_count,
+        Some(primer.grammar().clone()),
+        cell_barcode_len,
+        feature_counts,
+        &mut progress,
     )?;
 
     Ok(())
@@ -228,12 +294,20 @@ fn run(args: Cli) -> Result<()> {
 fn normalization_signature(args: &Cli, input: &Path) -> Result<String> {
     let meta = fs::metadata(input)
         .with_context(|| format!("reading ONT input metadata {}", input.display()))?;
-    let mtime = meta.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let mtime = meta
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
     Ok(format!(
         "nelrune-ont-normalization-v1\ninput={}\nsize={}\nmtime={}\nprimer={:?}\nmax_reads={:?}\nmin_transcript_len={}\nadditional_features={:?}\nadditional_feature_min_hits={:?}\n",
-        input.canonicalize()?.display(), meta.len(), mtime,
-        args.primer, args.bam_collector.max_reads, args.min_transcript_len,
-        args.additional_features, args.additional_feature_min_hits,
+        input.canonicalize()?.display(),
+        meta.len(),
+        mtime,
+        args.primer,
+        args.bam_collector.max_reads,
+        args.min_transcript_len,
+        args.additional_features,
+        args.additional_feature_min_hits,
     ))
 }
 
@@ -254,28 +328,30 @@ pub(crate) fn quantify_mapped_bam(
     progress.stage("quantifying mapper BAM");
     progress.start_timer("nelrune/quantification");
 
-    let mut collector = BamCollector::from_cli(config.clone())
-        .context("configuring BAM collector")?;
-    if let Some(grammar) = grammar { collector = collector.with_grammar(grammar); }
+    let mut collector =
+        BamCollector::from_cli(config.clone()).context("configuring BAM collector")?;
+    if let Some(grammar) = grammar {
+        collector = collector.with_grammar(grammar);
+    }
     let mut result = collector
-        .run_paths_with_progress(std::slice::from_ref(&mapper_bam.to_path_buf()), |data, report| {
-            progress.update_quantification_live(data, report);
-        })
+        .run_paths_with_progress(
+            std::slice::from_ref(&mapper_bam.to_path_buf()),
+            |data, report| {
+                progress.update_quantification_live(data, report);
+            },
+        )
         .context("collecting BAM quantification")?;
     progress.update_quantification_live(&result.data, &result.report);
-    result.coverage.write_tsv(&outpath.join("gene_exonic_coverage_by_length.tsv"))?;
+    result
+        .coverage
+        .write_tsv(&outpath.join("gene_exonic_coverage_by_length.tsv"))?;
     result.new_transcripts.write_reports(&outpath)?;
     let mut data = result.data;
     let mut report = result.report;
     progress.stop_timer("nelrune/quantification");
 
     let index = SpliceIndex::load(&config.index)
-        .with_context(|| {
-            format!(
-                "reading splice index {} for export",
-                config.index.display()
-            )
-        })?
+        .with_context(|| format!("reading splice index {} for export", config.index.display()))?
         .with_match_mode(config.quant_mode.splice_match_mode());
 
     progress.stage("writing quantification");
@@ -303,7 +379,10 @@ pub(crate) fn quantify_mapped_bam(
         let retained = calling.retained.clone();
         (retained, Some(calling))
     };
-    progress.stage(format!("cell cutoff complete: {} cells retained; preparing matrix indexes", retained_cells.len()));
+    progress.stage(format!(
+        "cell cutoff complete: {} cells retained; preparing matrix indexes",
+        retained_cells.len()
+    ));
     let features = index.feature_index();
     let mut indexes: HashMap<String, &dyn scdata::FeatureIndex> = HashMap::new();
     indexes.insert(QuantData::EXPRS.to_string(), &features);
@@ -333,11 +412,7 @@ pub(crate) fn quantify_mapped_bam(
         .context("writing raw additional feature tables")?;
     progress.stage("writing filtered additional-feature tables");
     feature_counts
-        .finalize_and_write(
-            &retained_cells,
-            cell_barcode_len,
-            &outpath.join("filtered"),
-        )
+        .finalize_and_write(&retained_cells, cell_barcode_len, &outpath.join("filtered"))
         .context("writing filtered additional feature tables")?;
     progress.stage("quantification output files written");
     progress.stop_timer("nelrune/writing");
@@ -372,8 +447,7 @@ pub(crate) fn quantify_mapped_bam(
             ),
         );
     } else {
-        let cutoff = min_umi_count
-            .expect("fixed cell calling requires --min-umi-count");
+        let cutoff = min_umi_count.expect("fixed cell calling requires --min-umi-count");
         progress.report_block(
             "Cell calling",
             &format!(
@@ -415,14 +489,24 @@ fn mapping_signature(args: &Cli, input: &Path) -> Result<String> {
     let input_meta = fs::metadata(input)?;
     let index_meta = fs::metadata(&args.mapper.mapper_index)?;
     let modified = |m: &fs::Metadata| -> Result<u128> {
-        Ok(m.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_nanos())
+        Ok(m.modified()?
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos())
     };
     Ok(format!(
         "nelrune-minimap2-v2\ninput={}\ninput_size={}\ninput_mtime={}\nindex={}\nindex_size={}\nindex_mtime={}\nprimer={:?}\nmapper_options={:?}\nmapper_threads={}\nmax_reads={:?}\nmin_transcript_len={}\nbarcode_crosscheck={}\n",
-        input.canonicalize()?.display(), input_meta.len(), modified(&input_meta)?,
-        args.mapper.mapper_index.canonicalize()?.display(), index_meta.len(), modified(&index_meta)?,
-        args.primer, args.mapper.launch()?.options, args.mapper.mapper_threads,
-        args.bam_collector.max_reads, args.min_transcript_len, args.barcode_crosscheck,
+        input.canonicalize()?.display(),
+        input_meta.len(),
+        modified(&input_meta)?,
+        args.mapper.mapper_index.canonicalize()?.display(),
+        index_meta.len(),
+        modified(&index_meta)?,
+        args.primer,
+        args.mapper.launch()?.options,
+        args.mapper.mapper_threads,
+        args.bam_collector.max_reads,
+        args.min_transcript_len,
+        args.barcode_crosscheck,
     ))
 }
 
@@ -444,28 +528,52 @@ fn mapping_signature_compatibility(stored: &str, expected: &str) -> MappingCompa
         let mut found_limit = false;
         for line in lines {
             if let Some(value) = line.strip_prefix("max_reads=") {
-                if found_limit { return None; }
+                if found_limit {
+                    return None;
+                }
                 found_limit = true;
                 limit = if value == "None" {
                     None
                 } else {
-                    Some(value.strip_prefix("Some(")?.strip_suffix(')')?.parse().ok()?)
+                    Some(
+                        value
+                            .strip_prefix("Some(")?
+                            .strip_suffix(')')?
+                            .parse()
+                            .ok()?,
+                    )
                 };
             } else if !line.starts_with("barcode_crosscheck=") {
                 core.push('\n');
                 core.push_str(line);
             }
         }
-        if !found_limit { return None; }
+        if !found_limit {
+            return None;
+        }
         Some((core, limit))
     }
     let (stored_core, stored_limit) = match split(stored) {
         Some(v) => v,
-        None => return MappingCompatibility { core_matches: false, stored_limit: None, requested_limit: None, mapping_limit_is_restrictive: false },
+        None => {
+            return MappingCompatibility {
+                core_matches: false,
+                stored_limit: None,
+                requested_limit: None,
+                mapping_limit_is_restrictive: false,
+            };
+        }
     };
     let (requested_core, requested_limit) = match split(expected) {
         Some(v) => v,
-        None => return MappingCompatibility { core_matches: false, stored_limit, requested_limit: None, mapping_limit_is_restrictive: false },
+        None => {
+            return MappingCompatibility {
+                core_matches: false,
+                stored_limit,
+                requested_limit: None,
+                mapping_limit_is_restrictive: false,
+            };
+        }
     };
     let restrictive = match (stored_limit, requested_limit) {
         (None, _) => false,
@@ -485,12 +593,17 @@ mod mapping_marker_tests {
     use super::mapping_signature_compatibility;
 
     fn signature(limit: &str, crosscheck: bool) -> String {
-        format!("nelrune-minimap2-v2\ninput=example.bam\nmax_reads={limit}\nindex=example.mmi\nbarcode_crosscheck={crosscheck}\n")
+        format!(
+            "nelrune-minimap2-v2\ninput=example.bam\nmax_reads={limit}\nindex=example.mmi\nbarcode_crosscheck={crosscheck}\n"
+        )
     }
 
     #[test]
     fn diagnostics_do_not_invalidate_mapping() {
-        let result = mapping_signature_compatibility(&signature("None", true), &signature("Some(2000000)", false));
+        let result = mapping_signature_compatibility(
+            &signature("None", true),
+            &signature("Some(2000000)", false),
+        );
         assert!(result.core_matches);
         assert!(!result.mapping_limit_is_restrictive);
     }
@@ -498,7 +611,10 @@ mod mapping_marker_tests {
     #[test]
     fn restrictive_cached_mapping_warns_without_invalidating() {
         for requested in ["None", "Some(2000000)"] {
-            let result = mapping_signature_compatibility(&signature("Some(1000000)", true), &signature(requested, false));
+            let result = mapping_signature_compatibility(
+                &signature("Some(1000000)", true),
+                &signature(requested, false),
+            );
             assert!(result.core_matches);
             assert!(result.mapping_limit_is_restrictive);
         }
@@ -515,9 +631,15 @@ mod mapping_marker_tests {
 }
 
 fn check_bam(path: &Path) -> Result<()> {
-    let status = Command::new("samtools").arg("quickcheck").arg("-v").arg(path)
-        .status().context("running samtools quickcheck")?;
-    if !status.success() { bail!("samtools quickcheck failed for {}", path.display()); }
+    let status = Command::new("samtools")
+        .arg("quickcheck")
+        .arg("-v")
+        .arg(path)
+        .status()
+        .context("running samtools quickcheck")?;
+    if !status.success() {
+        bail!("samtools quickcheck failed for {}", path.display());
+    }
     Ok(())
 }
 
@@ -531,22 +653,31 @@ fn normalize_ont_fastq(
     let file = fs::File::create(&path)?;
     let mut output = BufWriter::new(file);
     let config = OntNormalizerConfig {
-        bam: bam_input.to_path_buf(), dump_failed_reads: args.dump_failed_reads,
+        bam: bam_input.to_path_buf(),
+        dump_failed_reads: args.dump_failed_reads,
         out: args.outpath.join("normalized.fastq"),
         read_tags: args.outpath.join("read_tags.tsv"),
         min_transcript_len: args.min_transcript_len,
         ont_diagnostics: args.ont_diagnostics,
         max_reads: args.bam_collector.max_reads,
-        primer: primer.clone().with_ont_fixed_search().map_err(anyhow::Error::msg)?, additional_features: args.additional_features.clone(),
+        primer: primer
+            .clone()
+            .with_ont_fixed_search()
+            .map_err(anyhow::Error::msg)?,
+        additional_features: args.additional_features.clone(),
         additional_feature_min_hits: args.additional_feature_min_hits,
-        threads: args.threads, gzip_level: 1, gzip: false,
+        threads: args.threads,
+        gzip_level: 1,
+        gzip: false,
     };
     let mut normalizer = OntNormalizer::new(config)?;
     let mut batches = 0usize;
     progress.input_file(bam_input.to_string_lossy());
     normalizer.nelrune_run(
         |reads| {
-            for (_r1, r2) in reads { write!(output, "{r2}")?; }
+            for (_r1, r2) in reads {
+                write!(output, "{r2}")?;
+            }
             batches += 1;
             Ok(true)
         },
@@ -554,14 +685,19 @@ fn normalize_ont_fastq(
     )?;
     output.flush()?;
     drop(output);
-    progress.report_block(&format!("ONT normalization: {}", bam_input.display()), normalizer.stats());
+    progress.report_block(
+        &format!("ONT normalization: {}", bam_input.display()),
+        normalizer.stats(),
+    );
     Ok((batches, normalizer.take_feature_tag_counts()))
 }
 
 fn map_minimap2_bam(args: &Cli, output: &Path) -> Result<()> {
     let fastq = args.outpath.join("normalized.minimap2.fastq");
     let partial = PathBuf::from(format!("{}.partial", output.display()));
-    if partial.exists() { fs::remove_file(&partial)?; }
+    if partial.exists() {
+        fs::remove_file(&partial)?;
+    }
     let launch = args.mapper.launch()?;
     let options = launch.options.clone();
     // Match the existing sc-mapper minimap2 defaults without piping FASTQ
@@ -569,8 +705,13 @@ fn map_minimap2_bam(args: &Cli, output: &Path) -> Result<()> {
     let mut cleaned = Vec::new();
     let mut iter = options.into_iter();
     while let Some(opt) = iter.next() {
-        if opt == "-t" { let _ = iter.next(); continue; }
-        if opt == "-a" || opt == "-c" { continue; }
+        if opt == "-t" {
+            let _ = iter.next();
+            continue;
+        }
+        if opt == "-a" || opt == "-c" {
+            continue;
+        }
         cleaned.push(opt);
     }
     let mut options = cleaned;
@@ -581,19 +722,35 @@ fn map_minimap2_bam(args: &Cli, output: &Path) -> Result<()> {
     options.push(launch.index.to_string_lossy().into_owned());
     options.push(fastq.to_string_lossy().into_owned());
     let mut minimap = Command::new(&launch.mapper_bin)
-        .args(&options).stdout(Stdio::piped()).spawn()
+        .args(&options)
+        .stdout(Stdio::piped())
+        .spawn()
         .with_context(|| format!("starting {}", launch.mapper_bin.display()))?;
-    let sam = minimap.stdout.take().context("minimap2 stdout unavailable")?;
+    let sam = minimap
+        .stdout
+        .take()
+        .context("minimap2 stdout unavailable")?;
     let mut samtools = match Command::new("samtools")
-        .args(["view", "-b", "-o"]).arg(&partial).arg("-")
-        .stdin(Stdio::from(sam)).spawn() {
+        .args(["view", "-b", "-o"])
+        .arg(&partial)
+        .arg("-")
+        .stdin(Stdio::from(sam))
+        .spawn()
+    {
         Ok(child) => child,
-        Err(err) => { let _ = minimap.kill(); let _ = minimap.wait(); return Err(err).context("starting samtools view"); }
+        Err(err) => {
+            let _ = minimap.kill();
+            let _ = minimap.wait();
+            return Err(err).context("starting samtools view");
+        }
     };
     let map_status = minimap.wait().context("waiting for minimap2")?;
     let sam_status = samtools.wait().context("waiting for samtools")?;
     if !map_status.success() || !sam_status.success() {
-        bail!("minimap2/samtools failed: minimap2={map_status}, samtools={sam_status}; partial BAM retained at {}", partial.display());
+        bail!(
+            "minimap2/samtools failed: minimap2={map_status}, samtools={sam_status}; partial BAM retained at {}",
+            partial.display()
+        );
     }
     check_bam(&partial)?;
     fs::rename(&partial, output).context("publishing completed mapping BAM")?;
@@ -701,7 +858,10 @@ fn run_ont_input(
         read_tags: args.outpath.join("read_tags.tsv"),
         min_transcript_len: args.min_transcript_len,
         max_reads: args.bam_collector.max_reads,
-        primer: primer.clone().with_ont_fixed_search().map_err(anyhow::Error::msg)?,
+        primer: primer
+            .clone()
+            .with_ont_fixed_search()
+            .map_err(anyhow::Error::msg)?,
         additional_features: args.additional_features.clone(),
         additional_feature_min_hits: args.additional_feature_min_hits,
         threads: args.threads,

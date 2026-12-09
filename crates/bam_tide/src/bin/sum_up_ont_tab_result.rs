@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use lumrik_clap::{Parser, ReadableFile};
 use flate2::read::MultiGzDecoder;
+use lumrik_clap::{Parser, ReadableFile};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,

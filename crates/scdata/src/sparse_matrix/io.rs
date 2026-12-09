@@ -246,7 +246,6 @@ impl<T: UmiEvidence> Scdata<T> {
             outdir.display()
         ))
     }
-
 }
 
 impl Scdata<()> {

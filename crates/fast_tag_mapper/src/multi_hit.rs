@@ -31,7 +31,10 @@ pub struct MultiHitMapper {
 impl MultiHitBuilder {
     pub fn new(k: usize) -> anyhow::Result<Self> {
         anyhow::ensure!((1..=32).contains(&k), "seed length must be 1..=32");
-        Ok(Self { k, seeds: BTreeMap::new() })
+        Ok(Self {
+            k,
+            seeds: BTreeMap::new(),
+        })
     }
 
     pub fn add_reference(&mut self, id: ReferenceId, sequence: &[u8]) {
@@ -53,14 +56,24 @@ impl MultiHitBuilder {
             });
             index.insert(seed, set_id);
         }
-        MultiHitMapper { k: self.k, seeds: index, candidate_sets }
+        MultiHitMapper {
+            k: self.k,
+            seeds: index,
+            candidate_sets,
+        }
     }
 }
 
 impl MultiHitMapper {
-    pub fn seed_len(&self) -> usize { self.k }
-    pub fn seed_count(&self) -> usize { self.seeds.len() }
-    pub fn candidate_set_count(&self) -> usize { self.candidate_sets.len() }
+    pub fn seed_len(&self) -> usize {
+        self.k
+    }
+    pub fn seed_count(&self) -> usize {
+        self.seeds.len()
+    }
+    pub fn candidate_set_count(&self) -> usize {
+        self.candidate_sets.len()
+    }
 
     pub fn candidate_set(&self, id: CandidateSetId) -> Option<&[ReferenceId]> {
         self.candidate_sets.get(id as usize).map(Vec::as_slice)
@@ -95,10 +108,18 @@ impl MultiHitMapper {
                 *votes.entry(id).or_default() += count;
             }
         }
-        let mut hits: Vec<_> = votes.into_iter().map(|(reference_id, seed_hits)|
-            CandidateHit { reference_id, seed_hits }).collect();
-        hits.sort_unstable_by(|a, b| b.seed_hits.cmp(&a.seed_hits)
-            .then_with(|| a.reference_id.cmp(&b.reference_id)));
+        let mut hits: Vec<_> = votes
+            .into_iter()
+            .map(|(reference_id, seed_hits)| CandidateHit {
+                reference_id,
+                seed_hits,
+            })
+            .collect();
+        hits.sort_unstable_by(|a, b| {
+            b.seed_hits
+                .cmp(&a.seed_hits)
+                .then_with(|| a.reference_id.cmp(&b.reference_id))
+        });
         hits
     }
 }
@@ -110,8 +131,16 @@ fn seeds(sequence: &[u8], k: usize) -> impl Iterator<Item = u64> + '_ {
     let (mut forward, mut reverse, mut valid) = (0u64, 0u64, 0usize);
     sequence.iter().filter_map(move |base| {
         let code = match base.to_ascii_uppercase() {
-            b'A' => 0u64, b'C' => 1, b'G' => 2, b'T' => 3,
-            _ => { forward = 0; reverse = 0; valid = 0; return None; }
+            b'A' => 0u64,
+            b'C' => 1,
+            b'G' => 2,
+            b'T' => 3,
+            _ => {
+                forward = 0;
+                reverse = 0;
+                valid = 0;
+                return None;
+            }
         };
         forward = ((forward << 2) | code) & mask;
         reverse = (reverse >> 2) | ((3 - code) << shift);
@@ -130,10 +159,19 @@ mod tests {
         b.add_reference(10, b"AAAACCCCGGGG");
         b.add_reference(20, b"AAAACCCCTATA");
         let m = b.build();
-        assert_eq!(m.candidates(b"AAAACCCC"), vec![
-            CandidateHit { reference_id: 10, seed_hits: 5 },
-            CandidateHit { reference_id: 20, seed_hits: 5 },
-        ]);
+        assert_eq!(
+            m.candidates(b"AAAACCCC"),
+            vec![
+                CandidateHit {
+                    reference_id: 10,
+                    seed_hits: 5
+                },
+                CandidateHit {
+                    reference_id: 20,
+                    seed_hits: 5
+                },
+            ]
+        );
         assert_eq!(m.candidates(b"AAAACCCCTATA")[0].reference_id, 20);
         assert_eq!(m.candidates(b"GGGGTTTT"), m.candidates(b"AAAACCCC"));
         assert!(m.candidates(b"NNNAAA").is_empty());

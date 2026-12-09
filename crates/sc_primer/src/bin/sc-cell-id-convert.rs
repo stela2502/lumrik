@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
-use lumrik_clap::{Parser, ValueEnum, ReadableFile, OutputFile};
 use flate2::read::MultiGzDecoder;
+use lumrik_clap::{OutputFile, Parser, ReadableFile, ValueEnum};
 use sc_primer::{BdCellVersion, RhapsodyWhitelist};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -62,7 +62,11 @@ impl From<&Args> for ConvertOptions {
     }
 }
 
-fn convert<R: BufRead, W: Write>(mut reader: R, mut writer: W, options: &ConvertOptions) -> Result<()> {
+fn convert<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    options: &ConvertOptions,
+) -> Result<()> {
     let whitelist = RhapsodyWhitelist::builtin(options.chemistry.version());
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
@@ -150,7 +154,9 @@ fn main() -> Result<()> {
     if args.input.as_path() == args.output.as_path() {
         bail!("input and output paths must differ");
     }
-    args.output.prepare().with_context(|| format!("preparing --output {}", args.output.display()))?;
+    args.output
+        .prepare()
+        .with_context(|| format!("preparing --output {}", args.output.display()))?;
     let input =
         File::open(&args.input).with_context(|| format!("opening {}", args.input.display()))?;
     let reader: Box<dyn Read> = if args.input.extension().is_some_and(|e| e == "gz") {

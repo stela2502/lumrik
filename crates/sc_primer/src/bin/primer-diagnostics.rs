@@ -1,8 +1,10 @@
-use lumrik_clap::{Parser, ReadableFile};
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use sc_primer::{BdCellVersion, Chemistry, Grammar, Orientation, PrimerDetector, RhapsodyWhitelist};
+use lumrik_clap::{Parser, ReadableFile};
+use sc_primer::{
+    BdCellVersion, Chemistry, Grammar, Orientation, PrimerDetector, RhapsodyWhitelist,
+};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
@@ -92,13 +94,16 @@ impl FastqRecord {
     }
 
     fn write_failure(&self, out: &mut dyn Write, reason: &str) -> std::io::Result<()> {
-        let label: String = reason.chars().map(|ch| {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
-                ch
-            } else {
-                '_'
-            }
-        }).collect();
+        let label: String = reason
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         self.write_annotated(out, format_args!("#failure:{label}"))
     }
 
@@ -107,7 +112,8 @@ impl FastqRecord {
         out: &mut dyn Write,
         suffix: std::fmt::Arguments<'_>,
     ) -> std::io::Result<()> {
-        let id_end = self.header
+        let id_end = self
+            .header
             .iter()
             .position(u8::is_ascii_whitespace)
             .unwrap_or(self.header.len());
@@ -288,7 +294,8 @@ fn run_bd(
 
         if let Some(writer) = rejected.as_deref_mut() {
             let reason = whitelist.explain_call_failure(&seq, 0, cli.shift_start, cli.shift_end);
-            record.write_failure(writer, &reason)
+            record
+                .write_failure(writer, &reason)
                 .map_err(|e| format!("failed to write rejected FASTQ record {total}: {e}"))?;
         }
 
@@ -644,13 +651,15 @@ fn run_generic(
                     .explain_failure(&seq, qual)
                     .unwrap_or_else(|e| format!("diagnostic error: {e}"));
                 if let Some(writer) = rejected.as_deref_mut() {
-                    let header_reason = if cli.grammar.is_some() || reason == "no complete primer match" {
-                        detector.explain_grammar_failure(&seq, qual)?
-                    } else {
-                        reason.clone()
-                    };
-                    record.write_failure(writer, &header_reason)
-                        .map_err(|e| format!("failed to write rejected FASTQ record {total}: {e}"))?;
+                    let header_reason =
+                        if cli.grammar.is_some() || reason == "no complete primer match" {
+                            detector.explain_grammar_failure(&seq, qual)?
+                        } else {
+                            reason.clone()
+                        };
+                    record.write_failure(writer, &header_reason).map_err(|e| {
+                        format!("failed to write rejected FASTQ record {total}: {e}")
+                    })?;
                 }
                 *failures.entry(reason).or_default() += 1;
             }
@@ -705,7 +714,8 @@ fn run_generic(
 }
 
 fn is_gzip_path(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gz"))
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"))
 }
 
 enum FastqOutput {
@@ -749,13 +759,21 @@ fn main() -> Result<(), String> {
         ));
     }
 
-    let custom_grammar = cli.grammar.as_deref()
+    let custom_grammar = cli
+        .grammar
+        .as_deref()
         .map(|structure| Grammar::parse("custom", structure))
         .transpose()?;
-    let version = if custom_grammar.is_some() { None } else { bd_version(cli.chemistry) };
+    let version = if custom_grammar.is_some() {
+        None
+    } else {
+        bd_version(cli.chemistry)
+    };
     let detector = match (custom_grammar, version) {
         (Some(grammar), _) => Some(PrimerDetector::from_grammar(grammar)?),
-        (None, Some(BdCellVersion::V2_96 | BdCellVersion::V2_384 | BdCellVersion::V2_384Vdj)) => None,
+        (None, Some(BdCellVersion::V2_96 | BdCellVersion::V2_384 | BdCellVersion::V2_384Vdj)) => {
+            None
+        }
         (None, _) => Some(PrimerDetector::from_chemistry(cli.chemistry)?),
     };
     if cli.out_fastq.is_some() {
@@ -766,8 +784,16 @@ fn main() -> Result<(), String> {
             }
         }
     }
-    let mut out = cli.out_fastq.as_deref().map(FastqOutput::create).transpose()?;
-    let mut rejected = cli.failed_fastq.as_deref().map(FastqOutput::create).transpose()?;
+    let mut out = cli
+        .out_fastq
+        .as_deref()
+        .map(FastqOutput::create)
+        .transpose()?;
+    let mut rejected = cli
+        .failed_fastq
+        .as_deref()
+        .map(FastqOutput::create)
+        .transpose()?;
 
     let accepted_writer = out.as_mut().map(FastqOutput::writer);
     let rejected_writer = rejected.as_mut().map(FastqOutput::writer);
@@ -783,7 +809,8 @@ fn main() -> Result<(), String> {
     }
     for (writer, path) in [(out, &cli.out_fastq), (rejected, &cli.failed_fastq)] {
         if let (Some(writer), Some(path)) = (writer, path) {
-            writer.finish()
+            writer
+                .finish()
                 .map_err(|e| format!("failed to finish FASTQ '{}': {e}", path.display()))?;
         }
     }

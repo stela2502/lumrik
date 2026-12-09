@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Integrated genome-to-protein biological reference model for Lumrik"
 
 [dependencies]
+bed_reader = { path = "../bed_reader" }
 lumrik_clap = { path = "../lumrik_clap" }
 anyhow = "1"
 bigtools = "0.5.6"
@@ -23,3 +24,5 @@ serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 
 rust-htslib.workspace = true
+
+tokio = "1"

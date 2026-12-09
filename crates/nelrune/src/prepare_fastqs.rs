@@ -1,6 +1,6 @@
 use std::fs;
-use std::path::PathBuf;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use bam_tide::AdditionalFeatureSource;
@@ -90,7 +90,9 @@ pub fn run() -> Result<()> {
 
     let mut normalizer = IlluminaNormalizer::new(config)?;
     progress.stage("preparing FASTQ shards");
-    let inputs: Vec<(PathBuf, PathBuf)> = args.r1.into_iter()
+    let inputs: Vec<(PathBuf, PathBuf)> = args
+        .r1
+        .into_iter()
         .zip(args.r2)
         .map(|(r1, r2)| (r1.into_path_buf(), r2.into_path_buf()))
         .collect();

@@ -42,21 +42,40 @@ impl SequencePart {
         let mut lo = 0;
         let mut hi = self.bases.len();
         let low = |i: usize| self.qualities.get(i).is_some_and(|&q| q < 20);
-        while lo < hi && low(lo) { lo += 1; }
-        while lo < hi && low(hi - 1) { hi -= 1; }
+        while lo < hi && low(lo) {
+            lo += 1;
+        }
+        while lo < hi && low(hi - 1) {
+            hi -= 1;
+        }
         if lo < hi {
             let first = self.bases[lo].to_ascii_uppercase();
-            let run = self.bases[lo..hi].iter().take_while(|b| b.to_ascii_uppercase() == first).count();
-            if run >= 8 { lo += run - 3; }
+            let run = self.bases[lo..hi]
+                .iter()
+                .take_while(|b| b.to_ascii_uppercase() == first)
+                .count();
+            if run >= 8 {
+                lo += run - 3;
+            }
         }
         if lo < hi {
             let last = self.bases[hi - 1].to_ascii_uppercase();
-            let run = self.bases[lo..hi].iter().rev().take_while(|b| b.to_ascii_uppercase() == last).count();
-            if run >= 8 { hi -= run - 3; }
+            let run = self.bases[lo..hi]
+                .iter()
+                .rev()
+                .take_while(|b| b.to_ascii_uppercase() == last)
+                .count();
+            if run >= 8 {
+                hi -= run - 3;
+            }
         }
-        if lo == 0 && hi == self.bases.len() { return None; }
-        Some(Self { bases: self.bases[lo..hi].to_vec(),
-            qualities: self.qualities.get(lo..hi).unwrap_or(&[]).to_vec() })
+        if lo == 0 && hi == self.bases.len() {
+            return None;
+        }
+        Some(Self {
+            bases: self.bases[lo..hi].to_vec(),
+            qualities: self.qualities.get(lo..hi).unwrap_or(&[]).to_vec(),
+        })
     }
 
     pub fn uniform(bases: &[u8], q: u8) -> Self {
@@ -179,7 +198,13 @@ impl RawCellEvidence {
                 .iter()
                 .any(|&(known_start, known_end)| known_start <= start && end <= known_end)
             {
-                crate::cell_report::event(read.id, "umi_region", "NO", || format!("contained span {start}..{end} tid={} seq={}", read.tid, String::from_utf8_lossy(&read.bases)));
+                crate::cell_report::event(read.id, "umi_region", "NO", || {
+                    format!(
+                        "contained span {start}..{end} tid={} seq={}",
+                        read.tid,
+                        String::from_utf8_lossy(&read.bases)
+                    )
+                });
                 return false;
             }
 
@@ -330,10 +355,14 @@ impl CellEvidenceVdj {
                 let mut model_bucket = HashMap::with_capacity(raw_bucket.len());
                 for (cell_id, raw_cell) in raw_bucket {
                     let mut cell = CellEvidence::default();
-                    let features: Vec<BamFeatureEvidence> = raw_cell.records.into_iter()
+                    let features: Vec<BamFeatureEvidence> = raw_cell
+                        .records
+                        .into_iter()
                         .filter_map(|raw| interpret_raw_feature(raw, contig_names, index))
                         .collect();
-                    if features.is_empty() { continue; }
+                    if features.is_empty() {
+                        continue;
+                    }
                     let feature_refs: Vec<_> = features.iter().collect();
                     cell.consume_compact_metadata(&feature_refs, index);
 
@@ -518,67 +547,121 @@ impl CellEvidenceVdj {
     }
 
     /// Refine only existing models, in descending UMI support order, across all chains.
-    pub(crate) fn refine_unmapped(&mut self, reads: CellHash<Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>, index: &VdjIndex, min_overlap: usize) -> RunStats {
+    pub(crate) fn refine_unmapped(
+        &mut self,
+        reads: CellHash<Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>,
+        index: &VdjIndex,
+        min_overlap: usize,
+    ) -> RunStats {
         use int_to_dna::IntToDna;
-        self.cells.par_merge_owned_with_mapping(reads, |cells, reads, stats| {
-            for (cell_id, reads) in reads {
-                let Some(cell) = cells.get_mut(&cell_id) else {
-                    stats.report_n("vdj.unmapped.no_model", reads.len());
-                    continue;
-                };
-                let mut order = Vec::new();
-                for chain in Chain::ALL {
-                    if let Some(models) = cell.summaries.get(&chain) {
-                        for (i, model) in models.iter().take(2).enumerate() {
-                            if !model.complete_supported(index) {
-                                order.push((chain, i, model.supporting_umis.len(), model.support_features));
+        self.cells
+            .par_merge_owned_with_mapping(reads, |cells, reads, stats| {
+                for (cell_id, reads) in reads {
+                    let Some(cell) = cells.get_mut(&cell_id) else {
+                        stats.report_n("vdj.unmapped.no_model", reads.len());
+                        continue;
+                    };
+                    let mut order = Vec::new();
+                    for chain in Chain::ALL {
+                        if let Some(models) = cell.summaries.get(&chain) {
+                            for (i, model) in models.iter().take(2).enumerate() {
+                                if !model.complete_supported(index) {
+                                    order.push((
+                                        chain,
+                                        i,
+                                        model.supporting_umis.len(),
+                                        model.support_features,
+                                    ));
+                                }
                             }
                         }
                     }
-                }
-                order.sort_by_key(|&(_, _, umis, support)| (std::cmp::Reverse(umis), std::cmp::Reverse(support)));
-                let mut matched_cell = false;
-                if order.is_empty() { stats.report_n("vdj.unmapped.no_active_candidate", reads.len()); cell.unmapped = reads; continue; }
-                for (id, part, umi) in reads {
-                    let part = part.trim_unreliable_ends().unwrap_or(part);
-                    if part.bases.len() < min_overlap.max(24) { stats.report("vdj.unmapped.rejected"); continue; }
-                    if order.is_empty() { stats.report("vdj.unmapped.no_model"); continue; }
-                    if part.bases.iter().any(|b| !matches!(*b, b'A' | b'C' | b'G' | b'T' | b'a' | b'c' | b'g' | b't')) {
-                        stats.report("vdj.unmapped.ambiguous"); continue;
+                    order.sort_by_key(|&(_, _, umis, support)| {
+                        (std::cmp::Reverse(umis), std::cmp::Reverse(support))
+                    });
+                    let mut matched_cell = false;
+                    if order.is_empty() {
+                        stats.report_n("vdj.unmapped.no_active_candidate", reads.len());
+                        cell.unmapped = reads;
+                        continue;
                     }
-                    let Ok(forward) = IntToDna::try_new(&part.bases) else { continue; };
-                    let reverse_bases = crate::index::reverse_complement(&part.bases);
-                    let Ok(reverse) = IntToDna::try_new(&reverse_bases) else { continue; };
-                    let forward_seeds = forward.overlap_seeds();
-                    let reverse_seeds = reverse.overlap_seeds();
-                    let mut placement = None;
-                    for &(chain, i, _, _) in &order {
-                        let model = &cell.summaries[&chain][i];
-                        if let Some(off) = model.unmapped_offset(&forward, &forward_seeds, min_overlap) {
-                            placement = Some((chain, i, off, false)); break;
+                    for (id, part, umi) in reads {
+                        let part = part.trim_unreliable_ends().unwrap_or(part);
+                        if part.bases.len() < min_overlap.max(24) {
+                            stats.report("vdj.unmapped.rejected");
+                            continue;
                         }
-                        if let Some(off) = model.unmapped_offset(&reverse, &reverse_seeds, min_overlap) {
-                            placement = Some((chain, i, off, true)); break;
+                        if order.is_empty() {
+                            stats.report("vdj.unmapped.no_model");
+                            continue;
+                        }
+                        if part.bases.iter().any(|b| {
+                            !matches!(*b, b'A' | b'C' | b'G' | b'T' | b'a' | b'c' | b'g' | b't')
+                        }) {
+                            stats.report("vdj.unmapped.ambiguous");
+                            continue;
+                        }
+                        let Ok(forward) = IntToDna::try_new(&part.bases) else {
+                            continue;
+                        };
+                        let reverse_bases = crate::index::reverse_complement(&part.bases);
+                        let Ok(reverse) = IntToDna::try_new(&reverse_bases) else {
+                            continue;
+                        };
+                        let forward_seeds = forward.overlap_seeds();
+                        let reverse_seeds = reverse.overlap_seeds();
+                        let mut placement = None;
+                        for &(chain, i, _, _) in &order {
+                            let model = &cell.summaries[&chain][i];
+                            if let Some(off) =
+                                model.unmapped_offset(&forward, &forward_seeds, min_overlap)
+                            {
+                                placement = Some((chain, i, off, false));
+                                break;
+                            }
+                            if let Some(off) =
+                                model.unmapped_offset(&reverse, &reverse_seeds, min_overlap)
+                            {
+                                placement = Some((chain, i, off, true));
+                                break;
+                            }
+                        }
+                        if let Some((chain, i, off, rev)) = placement {
+                            let mut qualities = part.qualities;
+                            if rev {
+                                qualities.reverse();
+                            }
+                            let model = &mut cell.summaries.get_mut(&chain).unwrap()[i];
+                            let extended = model.admit_unmapped(
+                                if rev { reverse } else { forward },
+                                qualities,
+                                umi,
+                                off,
+                                index,
+                            );
+                            if extended && model.complete_supported(index) {
+                                order.retain(|&(c, k, _, _)| c != chain || k != i);
+                            }
+                            stats.report("vdj.unmapped.matched");
+                            stats.report(if extended {
+                                "vdj.unmapped.extended"
+                            } else {
+                                "vdj.unmapped.contained"
+                            });
+                            matched_cell = true;
+                            crate::cell_report::event(id, "unmapped_refinement", "YES", || {
+                                chain.as_str().into()
+                            });
+                        } else {
+                            stats.report("vdj.unmapped.rejected");
+                            cell.unmapped.push((id, part, umi));
                         }
                     }
-                    if let Some((chain, i, off, rev)) = placement {
-                        let mut qualities = part.qualities;
-                        if rev { qualities.reverse(); }
-                        let model = &mut cell.summaries.get_mut(&chain).unwrap()[i];
-                        let extended = model.admit_unmapped(if rev { reverse } else { forward }, qualities, umi, off, index);
-                        if extended && model.complete_supported(index) { order.retain(|&(c, k, _, _)| c != chain || k != i); }
-                        stats.report("vdj.unmapped.matched");
-                        stats.report(if extended { "vdj.unmapped.extended" } else { "vdj.unmapped.contained" });
-                        matched_cell = true;
-                        crate::cell_report::event(id, "unmapped_refinement", "YES", || chain.as_str().into());
-                    } else {
-                        stats.report("vdj.unmapped.rejected");
-                        cell.unmapped.push((id, part, umi));
+                    if matched_cell {
+                        stats.report("vdj.unmapped.cells");
                     }
                 }
-                if matched_cell { stats.report("vdj.unmapped.cells"); }
-            }
-        })
+            })
     }
 
     /// Consolidate assembled models after all BAM evidence has been consumed.
@@ -596,12 +679,7 @@ impl CellEvidenceVdj {
                 let mut local_stats = RunStats::new(None, 0.0, 0);
                 for cell in bucket.values_mut() {
                     for summaries in cell.summaries.values_mut() {
-                        consolidate_final_models(
-                            summaries,
-                            index,
-                            min_overlap,
-                            &mut local_stats,
-                        );
+                        consolidate_final_models(summaries, index, min_overlap, &mut local_stats);
                     }
                 }
                 local_stats
@@ -613,7 +691,13 @@ impl CellEvidenceVdj {
                     stats
                 },
             );
-        self.live_model_count = self.cells.buckets().iter().flat_map(|b| b.values()).map(CellEvidence::summary_count).sum();
+        self.live_model_count = self
+            .cells
+            .buckets()
+            .iter()
+            .flat_map(|b| b.values())
+            .map(CellEvidence::summary_count)
+            .sum();
         run_stats.merge(&stats);
     }
 
@@ -652,24 +736,45 @@ impl CellEvidence {
     }
 
     /// Revisit unplaced reads after a model grows; each read contributes at most once per model.
-    pub(crate) fn recruit_remaining_unmapped(&self, model: &mut ReceptorSequenceEvidence,
-        index: &VdjIndex, min_overlap: usize) -> (usize, usize) {
+    pub(crate) fn recruit_remaining_unmapped(
+        &self,
+        model: &mut ReceptorSequenceEvidence,
+        index: &VdjIndex,
+        min_overlap: usize,
+    ) -> (usize, usize) {
         use int_to_dna::IntToDna;
         let mut used = vec![false; self.unmapped.len()];
         let (mut matched, mut extended) = (0, 0);
         loop {
             let mut grew = false;
             for (i, (_, part, umi)) in self.unmapped.iter().enumerate() {
-                if used[i] { continue; }
+                if used[i] {
+                    continue;
+                }
                 let trimmed = part.trim_unreliable_ends();
                 let part = trimmed.as_ref().unwrap_or(part);
-                if part.bases.len() < min_overlap.max(24) { used[i] = true; continue; }
+                if part.bases.len() < min_overlap.max(24) {
+                    used[i] = true;
+                    continue;
+                }
                 for rev in [false, true] {
-                    let bases = if rev { crate::index::reverse_complement(&part.bases) } else { part.bases.clone() };
-                    let Ok(packed) = IntToDna::try_new(&bases) else { continue; };
-                    let Some(off) = model.unmapped_offset(&packed, &packed.overlap_seeds(), min_overlap) else { continue; };
+                    let bases = if rev {
+                        crate::index::reverse_complement(&part.bases)
+                    } else {
+                        part.bases.clone()
+                    };
+                    let Ok(packed) = IntToDna::try_new(&bases) else {
+                        continue;
+                    };
+                    let Some(off) =
+                        model.unmapped_offset(&packed, &packed.overlap_seeds(), min_overlap)
+                    else {
+                        continue;
+                    };
                     let mut qualities = part.qualities.clone();
-                    if rev { qualities.reverse(); }
+                    if rev {
+                        qualities.reverse();
+                    }
                     let growth = model.admit_unmapped(packed, qualities, umi.clone(), off, index);
                     used[i] = true;
                     matched += 1;
@@ -678,7 +783,9 @@ impl CellEvidence {
                     break;
                 }
             }
-            if !grew { break; }
+            if !grew {
+                break;
+            }
         }
         (matched, extended)
     }
@@ -943,11 +1050,40 @@ fn interpret_raw_feature(
         .map(|segment| segment.chain)
         .collect();
     if segment_ids.is_empty() && intronic_constant_segments.is_empty() {
-        crate::cell_report::event(raw.id, "segment_gate", "NO", || format!("no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
+        crate::cell_report::event(raw.id, "segment_gate", "NO", || {
+            format!(
+                "no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}",
+                raw.pos,
+                segment_ids
+                    .iter()
+                    .filter_map(|id| index.segment(*id).map(|s| &s.name))
+                    .collect::<Vec<_>>(),
+                String::from_utf8_lossy(&raw.bases)
+            )
+        });
         return None;
     }
 
-    crate::cell_report::event(raw.id, "segment_gate", if rearrangement_chains.is_empty() { "METADATA_ONLY" } else { "YES" }, || format!("chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
+    crate::cell_report::event(
+        raw.id,
+        "segment_gate",
+        if rearrangement_chains.is_empty() {
+            "METADATA_ONLY"
+        } else {
+            "YES"
+        },
+        || {
+            format!(
+                "chr={chr} pos0={} segments={:?} seq={}",
+                raw.pos,
+                segment_ids
+                    .iter()
+                    .filter_map(|id| index.segment(*id).map(|s| &s.name))
+                    .collect::<Vec<_>>(),
+                String::from_utf8_lossy(&raw.bases)
+            )
+        },
+    );
     let geometry = AlignmentGeometry {
         tid: raw.tid,
         start: blocks.first().map_or(raw.pos, |x| x.0),
@@ -1136,6 +1272,8 @@ mod terminal_quality_tests {
         let trimmed = part.trim_unreliable_ends().unwrap();
         assert_eq!(trimmed.bases, b"ACGTGCTAGCTCCC");
         assert_eq!(trimmed.bases.len(), trimmed.qualities.len());
-        assert!(SequencePart::uniform(b"ACGTGCTAGCT", 255).trim_unreliable_ends().is_none());
+        assert!(SequencePart::uniform(b"ACGTGCTAGCT", 255)
+            .trim_unreliable_ends()
+            .is_none());
     }
 }

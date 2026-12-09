@@ -1,8 +1,8 @@
 //! SVG trajectories of mean original log1p expression for frozen module genes.
 //! Clusters are categorical unless the user supplied an explicit biological order.
 use anyhow::Result;
-use statrs::distribution::{ContinuousCDF, StudentsT};
 use sc_analysis::SingleCellData;
+use statrs::distribution::{ContinuousCDF, StudentsT};
 use std::collections::BTreeMap;
 use std::fs;
 use std::fs::File;
@@ -17,10 +17,14 @@ fn escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 fn cell_stats(v: &[f64]) -> (f64, f64, f64, f64, f64) {
-    if v.is_empty() { return (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN); }
+    if v.is_empty() {
+        return (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+    }
     let n = v.len() as f64;
     let mean = v.iter().sum::<f64>() / n;
-    if v.len() < 2 { return (mean, f64::NAN, f64::NAN, f64::NAN, f64::NAN); }
+    if v.len() < 2 {
+        return (mean, f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+    }
     let sd = (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     let se = sd / n.sqrt();
     (mean, sd, se, mean - 1.96 * se, mean + 1.96 * se)
@@ -28,17 +32,25 @@ fn cell_stats(v: &[f64]) -> (f64, f64, f64, f64, f64) {
 /// Two-sided Welch test on independent cell-level module means.
 /// Returns MUT-WT, t statistic, degrees of freedom, and unadjusted p.
 fn welch_test(wt: &[f64], mutant: &[f64]) -> Option<(f64, f64, f64, f64)> {
-    if wt.len() < 2 || mutant.len() < 2 { return None; }
+    if wt.len() < 2 || mutant.len() < 2 {
+        return None;
+    }
     let (mw, sw, _, _, _) = cell_stats(wt);
     let (mm, sm, _, _, _) = cell_stats(mutant);
     let a = sw * sw / wt.len() as f64;
     let b = sm * sm / mutant.len() as f64;
     let variance = a + b;
-    if !variance.is_finite() || variance <= 0.0 { return None; }
+    if !variance.is_finite() || variance <= 0.0 {
+        return None;
+    }
     let denominator = a * a / (wt.len() - 1) as f64 + b * b / (mutant.len() - 1) as f64;
-    if denominator <= 0.0 { return None; }
+    if denominator <= 0.0 {
+        return None;
+    }
     let df = variance * variance / denominator;
-    if !df.is_finite() || df <= 0.0 { return None; }
+    if !df.is_finite() || df <= 0.0 {
+        return None;
+    }
     let t = (mm - mw) / variance.sqrt();
     let distribution = StudentsT::new(0.0, 1.0, df).ok()?;
     let p = (2.0 * distribution.sf(t.abs())).clamp(0.0, 1.0);
@@ -47,13 +59,25 @@ fn welch_test(wt: &[f64], mutant: &[f64]) -> Option<(f64, f64, f64, f64)> {
 fn p_label(p: Option<f64>) -> String {
     match p {
         Some(p) => {
-            let stars = if p < 0.001 { "** " } else if p < 0.01 { "* " } else { "" };
+            let stars = if p < 0.001 {
+                "** "
+            } else if p < 0.01 {
+                "* "
+            } else {
+                ""
+            };
             format!("{stars}p={p:.2e}")
         }
         None => "p=NA".to_owned(),
     }
 }
-fn fmt(v: f64) -> String { if v.is_finite() { v.to_string() } else { "NA".to_owned() } }
+fn fmt(v: f64) -> String {
+    if v.is_finite() {
+        v.to_string()
+    } else {
+        "NA".to_owned()
+    }
+}
 fn polyline(points: &[(f64, f64)]) -> String {
     points
         .iter()
@@ -125,19 +149,28 @@ pub fn write_module_plots_named(
     )?);
     // One row per module and category: both plotted groups and the comparison
     // are kept together, avoiding duplicated test results in a long-form table.
-    writeln!(tsv, "module\tcluster\tgenes\tcontrol_label\tcase_label\tcontrol_mean_log1p\tcontrol_sd\tcontrol_se\tcontrol_ci95_low\tcontrol_ci95_high\tcontrol_count\tcase_mean_log1p\tcase_sd\tcase_se\tcase_ci95_low\tcase_ci95_high\tcase_count\tactual_control_count\tactual_case_count\tdelta_case_minus_control\twelch_t\twelch_df\tp_raw\tp_bonferroni\tbonferroni_factor")?;
+    writeln!(
+        tsv,
+        "module\tcluster\tgenes\tcontrol_label\tcase_label\tcontrol_mean_log1p\tcontrol_sd\tcontrol_se\tcontrol_ci95_low\tcontrol_ci95_high\tcontrol_count\tcase_mean_log1p\tcase_sd\tcase_se\tcase_ci95_low\tcase_ci95_high\tcase_count\tactual_control_count\tactual_case_count\tdelta_case_minus_control\twelch_t\twelch_df\tp_raw\tp_bonferroni\tbonferroni_factor"
+    )?;
     let quantified = data.module_score(modules)?;
     // One correction family covers every module x phase in this output run.
     // Include untestable combinations in the factor (conservative and stable).
     let n_modules = by_module.len();
     let bonferroni_factor = n_modules * ordered.len();
     for (module, genes) in by_module {
-        let module_index = quantified.ids.iter().position(|&id| id == module).expect("module id");
+        let module_index = quantified
+            .ids
+            .iter()
+            .position(|&id| id == module)
+            .expect("module id");
         let mut values = vec![vec![Vec::<f64>::new(); 2]; ordered.len()];
         for (i, cluster) in ordered.iter().enumerate() {
             let (cases, controls) = &groups[cluster];
             for (j, cells) in [controls, cases].iter().enumerate() {
-                for &cell in *cells { values[i][j].push(quantified.module_means[cell][module_index]); }
+                for &cell in *cells {
+                    values[i][j].push(quantified.module_means[cell][module_index]);
+                }
             }
         }
         let mut means = vec![[f64::NAN; 2]; ordered.len()];
@@ -152,18 +185,38 @@ pub fn write_module_plots_named(
                 means[i][j] = mean;
                 lows[i][j] = low;
                 highs[i][j] = high;
-                stats.push([fmt(mean), fmt(sd), fmt(se), fmt(low), fmt(high), v.len().to_string()]);
+                stats.push([
+                    fmt(mean),
+                    fmt(sd),
+                    fmt(se),
+                    fmt(low),
+                    fmt(high),
+                    v.len().to_string(),
+                ]);
             }
             let test = tests[i];
             let adjusted = test.map(|(_, _, _, p)| (p * bonferroni_factor as f64).min(1.0));
-            let (actual_cases, actual_controls) = actual_groups.get(cluster)
+            let (actual_cases, actual_controls) = actual_groups
+                .get(cluster)
                 .map(|(cases, controls)| (cases.len(), controls.len()))
                 .unwrap_or((0, 0));
-            let mut fields = vec![module.to_string(), cluster.clone(), genes.len().to_string(), control_label.to_owned(), case_label.to_owned()];
+            let mut fields = vec![
+                module.to_string(),
+                cluster.clone(),
+                genes.len().to_string(),
+                control_label.to_owned(),
+                case_label.to_owned(),
+            ];
             fields.extend(stats[0].iter().cloned());
             fields.extend(stats[1].iter().cloned());
             fields.extend([actual_controls.to_string(), actual_cases.to_string()]);
-            for value in [test.map(|t| t.0), test.map(|t| t.1), test.map(|t| t.2), test.map(|t| t.3), adjusted] {
+            for value in [
+                test.map(|t| t.0),
+                test.map(|t| t.1),
+                test.map(|t| t.2),
+                test.map(|t| t.3),
+                adjusted,
+            ] {
                 fields.push(value.map_or("NA".to_owned(), fmt));
             }
             fields.push(bonferroni_factor.to_string());
@@ -197,7 +250,14 @@ pub fn write_module_plots_named(
         let height = (315.0 + label_space + 150.0).max(507.0);
         let (left, right, top, bottom) = (85.0, width - 40.0, 75.0, 315.0);
         let x = |i: usize| left + (right - left) * (i as f64 + 0.5) / ordered.len() as f64;
-        let ymax = highs.iter().chain(means.iter()).flat_map(|v| v.iter().copied()).filter(|v| v.is_finite()).fold(0.0, f64::max) * 1.05 + 0.01;
+        let ymax = highs
+            .iter()
+            .chain(means.iter())
+            .flat_map(|v| v.iter().copied())
+            .filter(|v| v.is_finite())
+            .fold(0.0, f64::max)
+            * 1.05
+            + 0.01;
         let ymin = 0.0;
         let y = |v: f64| bottom - (v - ymin) / (ymax - ymin).max(1e-10) * (bottom - top);
         let mut svg = BufWriter::new(File::create(
@@ -211,14 +271,19 @@ pub fn write_module_plots_named(
             svg,
             "<text x=\"{left}\" y=\"30\" font-family=\"sans-serif\" font-size=\"19\" font-weight=\"bold\">Module {module} · {} genes ({} informative)</text>",
             genes.len(),
-            genes.iter().filter(|g| data.feature_index(g).is_some()).count()
+            genes
+                .iter()
+                .filter(|g| data.feature_index(g).is_some())
+                .count()
         )?;
         writeln!(
             svg,
             "<text x=\"{left}\" y=\"51\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#555\">Mean original log1p expression of module genes (including zeros)</text>"
         )?;
         let tick_step = (ymax - ymin) / 4.0;
-        let precision = (0..=8).find(|&digits| tick_step * 10f64.powi(digits) >= 2.0).unwrap_or(8) as usize;
+        let precision = (0..=8)
+            .find(|&digits| tick_step * 10f64.powi(digits) >= 2.0)
+            .unwrap_or(8) as usize;
         for tick in 0..5 {
             let val = ymin + (ymax - ymin) * tick as f64 / 4.0;
             writeln!(
@@ -289,9 +354,13 @@ pub fn write_module_plots_named(
                 }
             }
             let adjusted = tests[i].map(|(_, _, _, p)| (p * bonferroni_factor as f64).min(1.0));
-            writeln!(svg,
+            writeln!(
+                svg,
                 "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#333\">{}</text>",
-                x(i), p_y, p_label(adjusted))?;
+                x(i),
+                p_y,
+                p_label(adjusted)
+            )?;
             if let Some(cell_type) = cell_types.get(cluster) {
                 // SVG title retains the full label even when the visible label
                 // needs truncation to avoid colliding with adjacent clusters.
@@ -325,21 +394,50 @@ pub fn write_module_plots_named(
                         let xx = x(i);
                         let yl = y(lows[i][j].max(0.0));
                         let yh = y(highs[i][j]);
-                        writeln!(svg, "<path d=\"M{xx:.1},{yl:.1} V{yh:.1} M{:.1},{yl:.1} H{:.1} M{:.1},{yh:.1} H{:.1}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.5\"/>", xx-5.0, xx+5.0, xx-5.0, xx+5.0)?;
+                        writeln!(
+                            svg,
+                            "<path d=\"M{xx:.1},{yl:.1} V{yh:.1} M{:.1},{yl:.1} H{:.1} M{:.1},{yh:.1} H{:.1}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.5\"/>",
+                            xx - 5.0,
+                            xx + 5.0,
+                            xx - 5.0,
+                            xx + 5.0
+                        )?;
                     }
-                    writeln!(svg, "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"4\" fill=\"{color}\"/>", x(i), y(row[j]))?;
+                    writeln!(
+                        svg,
+                        "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"4\" fill=\"{color}\"/>",
+                        x(i),
+                        y(row[j])
+                    )?;
                 } else {
                     if segment.len() > 1 {
-                        writeln!(svg, "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2.5\"/>", polyline(&segment))?;
+                        writeln!(
+                            svg,
+                            "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2.5\"/>",
+                            polyline(&segment)
+                        )?;
                     }
                     segment.clear();
                 }
             }
             if segment.len() > 1 {
-                writeln!(svg, "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2.5\"/>", polyline(&segment))?;
+                writeln!(
+                    svg,
+                    "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2.5\"/>",
+                    polyline(&segment)
+                )?;
             }
             let lx = left + j as f64 * 190.0;
-            writeln!(svg, "<line x1=\"{lx}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{color}\" stroke-width=\"3\"/><text x=\"{}\" y=\"{}\" font-family=\"sans-serif\" font-size=\"13\">{}</text>", height - 33.0, lx + 26.0, height - 33.0, lx + 34.0, height - 29.0, escape(label))?;
+            writeln!(
+                svg,
+                "<line x1=\"{lx}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{color}\" stroke-width=\"3\"/><text x=\"{}\" y=\"{}\" font-family=\"sans-serif\" font-size=\"13\">{}</text>",
+                height - 33.0,
+                lx + 26.0,
+                height - 33.0,
+                lx + 34.0,
+                height - 29.0,
+                escape(label)
+            )?;
         }
         writeln!(
             svg,

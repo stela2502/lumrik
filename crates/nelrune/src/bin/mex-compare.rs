@@ -4,8 +4,8 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use lumrik_clap::{Parser, ValueEnum, ReadableDir, OutputDir};
 use int_to_dna::IntToDna;
+use lumrik_clap::{OutputDir, Parser, ReadableDir, ValueEnum};
 use sc_primer::{BdCellVersion, RhapsodyWhitelist};
 use scdata::{MexFeatureIndex, load_mtx_feature_matrix, read_mtx_barcodes};
 use sprs::CsMat;
@@ -58,7 +58,9 @@ struct MatrixInput {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    cli.out.prepare().with_context(|| format!("creating {}", cli.out.display()))?;
+    cli.out
+        .prepare()
+        .with_context(|| format!("creating {}", cli.out.display()))?;
 
     let nelrune = load_nelrune(&cli.nelrune, cli.threads)?;
     let other = load_other(&cli.other, cli.other_producer, &cli.bd_version, cli.threads)?;

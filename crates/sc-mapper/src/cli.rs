@@ -93,8 +93,10 @@ impl StreamingMapperCli {
                 // Splice-aware genomic alignment is the ONT default. An explicit
                 // -x preset (including -ax splice) always takes precedence.
                 let has_preset = options.iter().any(|arg| {
-                    arg == "-x" || arg.starts_with("-x") && arg.len() > 2
-                        || arg == "-ax" || arg.starts_with("-ax") && arg.len() > 3
+                    arg == "-x"
+                        || arg.starts_with("-x") && arg.len() > 2
+                        || arg == "-ax"
+                        || arg.starts_with("-ax") && arg.len() > 3
                 });
                 if !has_preset {
                     options.splice(0..0, ["-x".to_string(), "splice".to_string()]);
@@ -229,13 +231,21 @@ mod minimap2_preset_tests {
 
     #[test]
     fn explicit_preset_overrides_default() {
-        assert_eq!(cli(Some("-x map-ont")).launch().unwrap().options, ["-x", "map-ont"]);
-        assert_eq!(cli(Some("-ax splice:hq")).launch().unwrap().options, ["-ax", "splice:hq"]);
+        assert_eq!(
+            cli(Some("-x map-ont")).launch().unwrap().options,
+            ["-x", "map-ont"]
+        );
+        assert_eq!(
+            cli(Some("-ax splice:hq")).launch().unwrap().options,
+            ["-ax", "splice:hq"]
+        );
     }
 
     #[test]
     fn other_options_keep_splice_default() {
-        assert_eq!(cli(Some("--secondary=yes")).launch().unwrap().options,
-            ["-x", "splice", "--secondary=yes"]);
+        assert_eq!(
+            cli(Some("--secondary=yes")).launch().unwrap().options,
+            ["-x", "splice", "--secondary=yes"]
+        );
     }
 }

@@ -945,34 +945,75 @@ fn final_receptor_summary(
             }
             rows[i][5] += usize::from(r.constant.is_none());
         }
-        for i in 0..7 { rows[i][0] += usize::from(present[i]); }
+        for i in 0..7 {
+            rows[i][0] += usize::from(present[i]);
+        }
         productive_cells += usize::from(productive.iter().any(|&p| p));
         pairs[0] += usize::from(productive[0] && productive[1]);
         pairs[1] += usize::from(productive[0] && productive[2]);
         pairs[2] += usize::from(productive[3] && productive[4]);
     }
-    let count = |chain: Chain, key: &str| stats.get_issue_count(&format!(
-        "vdj.reconstruction.{}.{key}", chain.as_str().to_ascii_lowercase()));
-    let _ = writeln!(out, "\n== Reconstruction strategy (before final selection) ==");
-    let _ = writeln!(out, "Locus    Cells tried   Fast OK   Assembly OK   Reference OK   NW attempts   Ref attempts");
+    let count = |chain: Chain, key: &str| {
+        stats.get_issue_count(&format!(
+            "vdj.reconstruction.{}.{key}",
+            chain.as_str().to_ascii_lowercase()
+        ))
+    };
+    let _ = writeln!(
+        out,
+        "\n== Reconstruction strategy (before final selection) =="
+    );
+    let _ = writeln!(
+        out,
+        "Locus    Cells tried   Fast OK   Assembly OK   Reference OK   NW attempts   Ref attempts"
+    );
     for chain in Chain::ALL {
-        let _ = writeln!(out, "{:<5} {:>12} {:>9} {:>13} {:>14} {:>13} {:>14}", chain.as_str(),
-            count(chain, "cells_attempted"), count(chain, "summaries_reconstructed"),
-            count(chain, "fallback_assembly_calls"), count(chain, "fallback_reference_calls"),
-            count(chain, "fallback_nw_attempts"), count(chain, "fallback_reference_attempts"));
+        let _ = writeln!(
+            out,
+            "{:<5} {:>12} {:>9} {:>13} {:>14} {:>13} {:>14}",
+            chain.as_str(),
+            count(chain, "cells_attempted"),
+            count(chain, "summaries_reconstructed"),
+            count(chain, "fallback_assembly_calls"),
+            count(chain, "fallback_reference_calls"),
+            count(chain, "fallback_nw_attempts"),
+            count(chain, "fallback_reference_attempts")
+        );
     }
-    let _ = writeln!(out, "\n== Constant collector completion (before existing linkage rescue) ==");
-    let _ = writeln!(out, "Locus    Missing   Recovered   Remaining   Ambiguous   Donors");
+    let _ = writeln!(
+        out,
+        "\n== Constant collector completion (before existing linkage rescue) =="
+    );
+    let _ = writeln!(
+        out,
+        "Locus    Missing   Recovered   Remaining   Ambiguous   Donors"
+    );
     for chain in Chain::ALL {
         let missing = count(chain, "constant_completion_missing");
         let recovered = count(chain, "constant_completion_recovered");
-        let _ = writeln!(out, "{:<5} {:>10} {:>11} {:>11} {:>11} {:>8}", chain.as_str(), missing,
-            recovered, missing.saturating_sub(recovered), count(chain, "constant_completion_ambiguous"),
-            count(chain, "constant_completion_donors"));
+        let _ = writeln!(
+            out,
+            "{:<5} {:>10} {:>11} {:>11} {:>11} {:>8}",
+            chain.as_str(),
+            missing,
+            recovered,
+            missing.saturating_sub(recovered),
+            count(chain, "constant_completion_ambiguous"),
+            count(chain, "constant_completion_donors")
+        );
     }
-    let seconds: f64 = Chain::ALL.into_iter().map(|chain| count(chain, "constant_completion_ns") as f64 / 1e9).sum();
-    let _ = writeln!(out, "Completion worker seconds (included in reconstruction): {seconds:.3}");
-    let _ = writeln!(out, "\n== Processing performance ==\nStage                              Wall seconds");
+    let seconds: f64 = Chain::ALL
+        .into_iter()
+        .map(|chain| count(chain, "constant_completion_ns") as f64 / 1e9)
+        .sum();
+    let _ = writeln!(
+        out,
+        "Completion worker seconds (included in reconstruction): {seconds:.3}"
+    );
+    let _ = writeln!(
+        out,
+        "\n== Processing performance ==\nStage                              Wall seconds"
+    );
     for (label, key) in [
         ("Index loading/building", "vdj.index_load_or_build"),
         ("Evidence collection", "vdj.initial_evidence_collection"),
@@ -982,31 +1023,85 @@ fn final_receptor_summary(
         ("Receptor rediscovery", "vdj.receptor_rediscovery"),
         ("Output writing", "vdj.output_write"),
     ] {
-        let _ = writeln!(out, "{label:<34} {:>12.3}", stats.timer_duration(key).as_secs_f64());
+        let _ = writeln!(
+            out,
+            "{label:<34} {:>12.3}",
+            stats.timer_duration(key).as_secs_f64()
+        );
     }
-    let _ = writeln!(out, "{:<34} {:>12.3}", "Overall (through output)", elapsed.as_secs_f64());
-    let _ = writeln!(out, "\nReconstruction work (summed worker elapsed seconds; not CPU or wall time):");
-    for (label, key) in [("Fast identification", "diagnostic_direct_ns"),
+    let _ = writeln!(
+        out,
+        "{:<34} {:>12.3}",
+        "Overall (through output)",
+        elapsed.as_secs_f64()
+    );
+    let _ = writeln!(
+        out,
+        "\nReconstruction work (summed worker elapsed seconds; not CPU or wall time):"
+    );
+    for (label, key) in [
+        ("Fast identification", "diagnostic_direct_ns"),
         ("Assembly recovery", "diagnostic_assembly_ns"),
         ("Reference recovery", "diagnostic_reference_ns"),
-        ("Final selection / constant rescue", "diagnostic_finalize_ns")] {
-        let seconds: f64 = Chain::ALL.into_iter().map(|chain| count(chain, key) as f64 / 1e9).sum();
+        (
+            "Final selection / constant rescue",
+            "diagnostic_finalize_ns",
+        ),
+    ] {
+        let seconds: f64 = Chain::ALL
+            .into_iter()
+            .map(|chain| count(chain, key) as f64 / 1e9)
+            .sum();
         let _ = writeln!(out, "{label:<34} {seconds:>12.3}");
     }
     let _ = writeln!(out, "\n== Final receptor reconstruction summary ==");
-    let _ = writeln!(out, "Locus    Cells   Calls   Productive   Unproductive   Unknown   Missing C");
+    let _ = writeln!(
+        out,
+        "Locus    Cells   Calls   Productive   Unproductive   Unknown   Missing C"
+    );
     let mut total = [0usize; 6];
     for chain in Chain::ALL {
         let r = rows[chain_slot(chain)];
-        for i in 0..6 { total[i] += r[i]; }
-        let _ = writeln!(out, "{:<5} {:>8} {:>7} {:>12} {:>14} {:>9} {:>11}", chain.as_str(), r[0], r[1], r[2], r[3], r[4], r[5]);
+        for i in 0..6 {
+            total[i] += r[i];
+        }
+        let _ = writeln!(
+            out,
+            "{:<5} {:>8} {:>7} {:>12} {:>14} {:>9} {:>11}",
+            chain.as_str(),
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4],
+            r[5]
+        );
     }
-    let _ = writeln!(out, "Total {:>8} {:>7} {:>12} {:>14} {:>9} {:>11}", "-", total[1], total[2], total[3], total[4], total[5]);
-    let _ = writeln!(out, "Unique cells with receptors: {unique_cells} / {} evidence cells", stats.get_issue_count("vdj.cells_with_evidence"));
-    let _ = writeln!(out, "Unique cells with productive receptors: {productive_cells}");
-    let _ = writeln!(out, "Productive paired cells: IGH+IGK {} | IGH+IGL {} | TRA+TRB {} (categories may overlap)", pairs[0], pairs[1], pairs[2]);
+    let _ = writeln!(
+        out,
+        "Total {:>8} {:>7} {:>12} {:>14} {:>9} {:>11}",
+        "-", total[1], total[2], total[3], total[4], total[5]
+    );
+    let _ = writeln!(
+        out,
+        "Unique cells with receptors: {unique_cells} / {} evidence cells",
+        stats.get_issue_count("vdj.cells_with_evidence")
+    );
+    let _ = writeln!(
+        out,
+        "Unique cells with productive receptors: {productive_cells}"
+    );
+    let _ = writeln!(
+        out,
+        "Productive paired cells: IGH+IGK {} | IGH+IGL {} | TRA+TRB {} (categories may overlap)",
+        pairs[0], pairs[1], pairs[2]
+    );
     if total[1] > 0 {
-        let _ = writeln!(out, "Productive fraction: {:.2}%", 100.0 * total[2] as f64 / total[1] as f64);
+        let _ = writeln!(
+            out,
+            "Productive fraction: {:.2}%",
+            100.0 * total[2] as f64 / total[1] as f64
+        );
     }
     out
 }
@@ -1106,9 +1201,15 @@ pub fn run() -> Result<()> {
                 state.last_batch_records_per_second = records_per_second;
                 state.last_batch_new_models = delta_models;
                 if delta_records > 0 {
-                    eprintln!("[nelrune vdj] BAM records: {}; {:.0} records/s", state.bam_records, records_per_second);
+                    eprintln!(
+                        "[nelrune vdj] BAM records: {}; {:.0} records/s",
+                        state.bam_records, records_per_second
+                    );
                 } else {
-                    eprintln!("[nelrune vdj] post-read evidence preparation: {:.3}s", elapsed);
+                    eprintln!(
+                        "[nelrune vdj] post-read evidence preparation: {:.3}s",
+                        elapsed
+                    );
                 }
                 ticker_last_models = state.compact_summaries;
             }
@@ -1117,8 +1218,6 @@ pub fn run() -> Result<()> {
             ticker_last_records = progress.bam_records;
         },
     )?;
-
-
 
     // Exact expensive evidence/dashboard totals are refreshed once at the stage
     // boundary, never once per BAM batch.
@@ -1380,7 +1479,14 @@ mod reporting_contract_tests {
             ("TRA / TRB / TRG / TRD evidence cells", "14 / 15 / 16 / 17"),
             ("Productive", "14 (50.0%)"),
         ] {
-            assert!(snapshot.sections.iter().flat_map(|s| &s.metrics).any(|m| m.label == label && m.value == value), "missing metric {label}: {value}");
+            assert!(
+                snapshot
+                    .sections
+                    .iter()
+                    .flat_map(|s| &s.metrics)
+                    .any(|m| m.label == label && m.value == value),
+                "missing metric {label}: {value}"
+            );
         }
         finish_status(&status, "complete");
         let final_snapshot = status.read().unwrap().server_snapshot();

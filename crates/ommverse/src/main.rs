@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use lumrik_clap::{Parser, Subcommand, ReadableFile, OutputPrefix};
+use lumrik_clap::{CommandFactory, FromArgMatches, OutputPrefix, Parser, ReadableFile, Subcommand};
 use lumrik_status::{
     ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, public_hostname,
     spawn_status_server,
@@ -25,7 +25,69 @@ struct Cli {
     command: Command,
 }
 #[derive(Subcommand)]
+enum GrammarCommand {
+    /// Discover registered features, relations and metrics.
+    Describe {
+        /// Category: feature, relation or metric.
+        category: Option<String>,
+        /// Registered operation name.
+        name: Option<String>,
+    },
+    /// Export an editable YAML query preset; use --list to discover presets.
+    Export {
+        /// Preset name (defaults to gene-annotation).
+        preset: Option<String>,
+        /// List available presets instead of exporting.
+        #[arg(long, conflicts_with_all = ["preset", "output", "documented"])]
+        list: bool,
+        /// Write to a new file instead of stdout.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Include descriptions generated from the operation registry.
+        #[arg(long)]
+        documented: bool,
+    },
+    /// Validate and prepare reference resources before opening experimental input.
+    Check {
+        #[arg(long)]
+        grammar: PathBuf,
+        #[arg(long)]
+        ommverse: PathBuf,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+#[derive(Subcommand)]
 enum Command {
+    /// Annotate BED regions, discover relationships and compare genomic feature sets.
+    #[command(visible_alias = "region-query", after_long_help = "GETTING STARTED:\n  ommverse grammar describe\n  ommverse grammar export --list\n  ommverse grammar export gene-annotation --documented -o query.yaml\n  ommverse grammar check --grammar query.yaml --ommverse human.ommverse\n  ommverse annotate --bed peaks.bed --ommverse human.ommverse --grammar query.yaml --output results.tsv")]
+    Annotate {
+        /// Input BED or BED.gz; zero-based, half-open, tab-separated coordinates.
+        #[arg(long)]
+        bed: PathBuf,
+        /// Reference index for the same genome assembly as the BED.
+        #[arg(long)]
+        ommverse: PathBuf,
+        /// YAML query definition; defaults to the bundled grammar. See grammar export and grammar describe.
+        #[arg(long)]
+        grammar: Option<PathBuf>,
+        /// Relationship TSV; statistics.tsv and resolved.yaml are written alongside it.
+        #[arg(long)]
+        output: PathBuf,
+        /// Use cached reference resources only; do not download.
+        #[arg(long)]
+        offline: bool,
+        /// Authorize resource preparation without interactive confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Discover and validate the Ommverse Query Grammar.
+    Grammar {
+        #[command(subcommand)]
+        command: GrammarCommand,
+    },
     /// Render Ommverse reference-model visualizations. Additional plot families can be added here.
     Plot {
         #[command(subcommand)]
@@ -985,8 +1047,117 @@ enum PlotCommand {
     },
 }
 
-fn main() -> Result<()> {
-    match Cli::parse().command {
+fn main() -> std::process::ExitCode {
+    let mut cli = Cli::command();
+    if let Some(command) = cli.find_subcommand_mut("annotate") {
+        let capabilities = ommverse::annotation::describe(None, None).unwrap_or_default();
+        *command = command.clone().long_about(Box::leak(format!("Annotate BED regions using OQG.\n\n{capabilities}").into_boxed_str()) as &'static str);
+    }
+    let matches = cli.get_matches();
+    let mut path = String::from("ommverse");
+    let mut current = &matches;
+    while let Some((name, sub)) = current.subcommand() {
+        path.push(' ');
+        path.push_str(name);
+        current = sub;
+    }
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    match run(cli.command) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{path} failed: {error:#}");
+            eprintln!("Next step: review the failing input or resource above, then run '{path} --help' for valid arguments and examples.");
+            if path.contains("annotate") || path.contains("grammar") {
+                eprintln!("For YAML operations: ommverse grammar describe; for templates: ommverse grammar export --list.");
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn load_grammar(path: &Path) -> Result<ommverse::annotation::Grammar> {
+    let file = std::fs::File::open(path).with_context(|| format!("Cannot open grammar '{}'; create one with ommverse grammar export", path.display()))?;
+    serde_yaml::from_reader(file).with_context(|| format!("Invalid YAML grammar '{}'; compare with ommverse grammar export --documented", path.display()))
+}
+
+fn run(command: Command) -> Result<()> {
+    match command {
+        Command::Grammar { command } => match command {
+            GrammarCommand::Describe { category, name } => println!("{}", ommverse::annotation::describe(category.as_deref(), name.as_deref())?),
+            GrammarCommand::Export { preset, list, output, documented } => {
+                if list { print!("{}", ommverse::annotation::list_presets()); }
+                else {
+                    let text = ommverse::annotation::export_preset(preset.as_deref().unwrap_or(ommverse::annotation::DEFAULT_PRESET), documented)?;
+                    if let Some(path) = output {
+                        use std::io::Write;
+                        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+                            .with_context(|| format!("Cannot create '{}'; choose a new writable output path", path.display()))?;
+                        file.write_all(text.as_bytes()).with_context(|| format!("Writing '{}'", path.display()))?;
+                    } else { print!("{text}"); }
+                }
+            },
+            GrammarCommand::Check {
+                grammar,
+                ommverse,
+                offline,
+                yes,
+            } => {
+                let g = load_grammar(&grammar)?;
+                let reference = Ommverse::load(&ommverse).with_context(|| format!("Cannot load reference {}; check the path or use ommverse build --help", ommverse.display()))?;
+                ommverse::annotation::Plan::prepare(
+                    &reference,
+                    g,
+                    grammar.parent().unwrap_or(Path::new(".")),
+                    offline,
+                    yes,
+                ).context("Grammar preflight failed; check the selected features, source and reference resources")?;
+                eprintln!("[ommverse] Preflight passed");
+            }
+        },
+        Command::Annotate {
+            bed,
+            ommverse,
+            grammar,
+            output,
+            offline,
+            yes,
+        } => {
+            let g = match &grammar {
+                Some(path) => load_grammar(path)?,
+                None => serde_yaml::from_str(ommverse::annotation::DEFAULT)?,
+            };
+            let reference = Ommverse::load(&ommverse).with_context(|| format!("Cannot load reference {}; check the path or use ommverse build --help", ommverse.display()))?;
+            let plan = ommverse::annotation::Plan::prepare(
+                &reference,
+                g,
+                grammar
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new(".")),
+                offline,
+                yes,
+            ).context("Grammar preflight failed; use ommverse grammar describe to inspect supported operations")?;
+            eprintln!("[ommverse] Preflight passed; loading BED");
+            let regions = ommverse::annotation::read_bed(&bed)?;
+            let stats = output.with_extension("statistics.tsv");
+            if output == stats
+                || output == bed
+                || stats == bed
+                || output == ommverse
+                || stats == ommverse
+            {
+                anyhow::bail!("output paths collide with input or each other");
+            }
+            plan.execute(
+                &regions,
+                std::io::BufWriter::new(std::fs::File::create(&output)?),
+                std::io::BufWriter::new(std::fs::File::create(stats)?),
+            )?;
+            serde_yaml::to_writer(
+                std::fs::File::create(output.with_extension("resolved.yaml"))?,
+                &plan.grammar,
+            )?;
+        }
         Command::Build {
             reference,
             assembly,
@@ -1312,7 +1483,13 @@ fn main() -> Result<()> {
             }
         }
         Command::Plot { plot } => match plot {
-            PlotCommand::Genome { index, out, genes, vcf, highlight } => {
+            PlotCommand::Genome {
+                index,
+                out,
+                genes,
+                vcf,
+                highlight,
+            } => {
                 out.prepare()?;
                 eprintln!("[ommverse] loading reference for genome plots...");
                 let omm = Ommverse::load(&index)?;
@@ -1334,18 +1511,32 @@ fn main() -> Result<()> {
                         gene,
                         plot_out.display()
                     );
-                    let highlight_range = highlight.as_deref().map(|s| -> anyhow::Result<(String,u32,u32)> {
-                        let (chr, range) = s.split_once(':').context("highlight must be chr:start-end")?;
-                        let (start, end) = range.split_once('-').context("highlight must be chr:start-end")?;
-                        let start: u32 = start.replace(',', "").parse()?;
-                        let end: u32 = end.replace(',', "").parse()?;
-                        anyhow::ensure!(start > 0 && end >= start, "invalid highlight interval");
-                        Ok((chr.to_owned(), start, end))
-                    }).transpose()?;
+                    let highlight_range = highlight
+                        .as_deref()
+                        .map(|s| -> anyhow::Result<(String, u32, u32)> {
+                            let (chr, range) = s
+                                .split_once(':')
+                                .context("highlight must be chr:start-end")?;
+                            let (start, end) = range
+                                .split_once('-')
+                                .context("highlight must be chr:start-end")?;
+                            let start: u32 = start.replace(',', "").parse()?;
+                            let end: u32 = end.replace(',', "").parse()?;
+                            anyhow::ensure!(
+                                start > 0 && end >= start,
+                                "invalid highlight interval"
+                            );
+                            Ok((chr.to_owned(), start, end))
+                        })
+                        .transpose()?;
                     let options = ommverse::plot::GeneTranscriptPlotOptions {
-                        vcf: vcf.as_ref().map(|path| path.as_path().to_path_buf()), highlight: highlight_range, ..Default::default()
+                        vcf: vcf.as_ref().map(|path| path.as_path().to_path_buf()),
+                        highlight: highlight_range,
+                        ..Default::default()
                     };
-                    ommverse::plot::plot_gene_transcripts_with_options(&omm, gene, &plot_out, &options)?;
+                    ommverse::plot::plot_gene_transcripts_with_options(
+                        &omm, gene, &plot_out, &options,
+                    )?;
                 }
                 eprintln!("[ommverse] wrote {} genome plot(s)", genes.len());
             }

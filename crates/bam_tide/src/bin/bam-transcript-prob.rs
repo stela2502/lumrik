@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, bail};
 use bam_tide::core::ref_block::record_to_blocks;
 use clap::Parser;
-use lumrik_clap::ReadableFile;
 use gtf_splice_index::{MatchClass, MatchOptions, SpliceIndex, SplicedRead, Strand};
+use lumrik_clap::ReadableFile;
 use ommverse::{
     Ommverse,
     plot::{GeneTranscriptPlotOptions, plot_gene_transcripts_with_options},

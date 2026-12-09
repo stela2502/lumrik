@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Parser;
+use lumrik_clap::{OutputFile, ReadableFile};
 use sc_vdj::VdjIndexBuilder;
-use lumrik_clap::{ReadableFile, OutputFile};
 
 #[derive(Debug, Parser)]
 #[command(author, version, name = "create-test-vdj-index")]

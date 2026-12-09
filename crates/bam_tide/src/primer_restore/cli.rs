@@ -1,7 +1,7 @@
 use clap::Parser;
+use lumrik_clap::{OutputFile, ReadableFile};
 use read_tag_table::ReadTagTableCli;
 use sc_primer::PrimerCli;
-use lumrik_clap::{ReadableFile, OutputFile};
 
 #[derive(Debug, Clone, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"))]

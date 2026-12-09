@@ -8,12 +8,12 @@
 //! `runner` is deliberately glue only.
 
 pub mod airr;
+pub mod cell_report;
 pub mod cellrep;
 pub mod index;
 pub mod output;
 pub mod recombination;
 pub mod runner;
-pub mod cell_report;
 
 pub use cellrep::{
     AlignmentGeometry, BamFeatureEvidence, BamFeatureSequenceParts, CellEvidence, CellEvidenceVdj,

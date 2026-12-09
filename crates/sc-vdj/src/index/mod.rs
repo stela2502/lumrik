@@ -27,7 +27,9 @@ pub enum SegmentKind {
     C,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Chain {
     Igh,
     Igk,
@@ -207,9 +209,17 @@ impl VdjIndex {
         }
     }
     /// Optional independent germline reference; genomic segment IDs are unchanged.
-    pub fn imgt(&self) -> Option<&ImgtIndex> { self.imgt.as_ref() }
+    pub fn imgt(&self) -> Option<&ImgtIndex> {
+        self.imgt.as_ref()
+    }
 
-    pub fn attach_imgt(&mut self, fasta: &Path, root: &Path, species: &str, k: usize) -> Result<()> {
+    pub fn attach_imgt(
+        &mut self,
+        fasta: &Path,
+        root: &Path,
+        species: &str,
+        k: usize,
+    ) -> Result<()> {
         self.imgt = Some(ImgtIndex::build(fasta, root, species, k)?);
         Ok(())
     }

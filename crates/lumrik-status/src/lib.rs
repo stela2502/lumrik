@@ -132,10 +132,17 @@ where
     let mut buffer = [0u8; 4096];
     // TCP reads can split even a short HTTP request across packets.
     while !request_bytes.windows(4).any(|w| w == b"\r\n\r\n") {
-        let n = stream.read(&mut buffer).context("reading status-server request")?;
-        if n == 0 { return Ok(()); }
+        let n = stream
+            .read(&mut buffer)
+            .context("reading status-server request")?;
+        if n == 0 {
+            return Ok(());
+        }
         request_bytes.extend_from_slice(&buffer[..n]);
-        anyhow::ensure!(request_bytes.len() <= 32 * 1024, "status request headers too large");
+        anyhow::ensure!(
+            request_bytes.len() <= 32 * 1024,
+            "status request headers too large"
+        );
     }
     let request = String::from_utf8_lossy(&request_bytes);
     let request_line = request.lines().next().unwrap_or_default();
@@ -526,22 +533,37 @@ mod tests {
     fn live_http_dashboard_reports_updates_and_completion() {
         struct TestState(ServerSnapshot);
         impl ServerContent for TestState {
-            fn server_snapshot(&self) -> ServerSnapshot { self.0.clone() }
+            fn server_snapshot(&self) -> ServerSnapshot {
+                self.0.clone()
+            }
         }
         let state = Arc::new(RwLock::new(TestState(ServerSnapshot {
-            title: "Test analysis".into(), subtitle: "Live".into(),
-            started_unix_ms: 1000, finished_unix_ms: None,
-            stage: "loading receptors".into(), public_url: None,
-            sections: vec![StatusSection::new("Evidence", vec![StatusMetric::new("Cells", "42")])],
+            title: "Test analysis".into(),
+            subtitle: "Live".into(),
+            started_unix_ms: 1000,
+            finished_unix_ms: None,
+            stage: "loading receptors".into(),
+            public_url: None,
+            sections: vec![StatusSection::new(
+                "Evidence",
+                vec![StatusMetric::new("Cells", "42")],
+            )],
         })));
-        let server = spawn_status_server(Arc::clone(&state), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let server =
+            spawn_status_server(Arc::clone(&state), "127.0.0.1:0".parse().unwrap()).unwrap();
         let request = |path: &str| {
             let mut stream = TcpStream::connect(server.addr()).unwrap();
-            stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
             // Exercise a fragmented request as well as the normal response contract.
-            stream.write_all(format!("GET {path} HTTP/1.1\r\n").as_bytes()).unwrap();
+            stream
+                .write_all(format!("GET {path} HTTP/1.1\r\n").as_bytes())
+                .unwrap();
             std::thread::sleep(std::time::Duration::from_millis(20));
-            stream.write_all(b"Host: localhost\r\nConnection: close\r\n\r\n").unwrap();
+            stream
+                .write_all(b"Host: localhost\r\nConnection: close\r\n\r\n")
+                .unwrap();
             let mut response = String::new();
             stream.read_to_string(&mut response).unwrap();
             assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");

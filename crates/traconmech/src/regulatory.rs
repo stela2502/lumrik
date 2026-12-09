@@ -228,14 +228,29 @@ pub fn run(c: Config<'_>) -> Result<()> {
     let actual_groups = groups.clone();
     let mut reference_clusters = BTreeMap::new();
     let mut matching = BufWriter::new(File::create(c.out.join("wt_reference_clusters.tsv"))?);
-    writeln!(matching, "cluster\tcase_n\twithin_cluster_wt_n\twt_reference_cluster\twt_reference_n\tmethod\tpearson_log1p_mean")?;
+    writeln!(
+        matching,
+        "cluster\tcase_n\twithin_cluster_wt_n\twt_reference_cluster\twt_reference_n\tmethod\tpearson_log1p_mean"
+    )?;
     for (cluster, (case_cells, wt_cells)) in &groups {
-        if case_cells.is_empty() { continue; }
+        if case_cells.is_empty() {
+            continue;
+        }
         if wt_cells.is_empty() {
-            writeln!(matching, "{cluster}\t{}\t0\tNA\t0\tmissing_wt\tNA", case_cells.len())?;
+            writeln!(
+                matching,
+                "{cluster}\t{}\t0\tNA\t0\tmissing_wt\tNA",
+                case_cells.len()
+            )?;
         } else {
             reference_clusters.insert(cluster.clone(), cluster.clone());
-            writeln!(matching, "{cluster}\t{}\t{}\t{cluster}\t{}\tsame_cluster\t1", case_cells.len(), wt_cells.len(), wt_cells.len())?;
+            writeln!(
+                matching,
+                "{cluster}\t{}\t{}\t{cluster}\t{}\tsame_cluster\t1",
+                case_cells.len(),
+                wt_cells.len(),
+                wt_cells.len()
+            )?;
         }
     }
     // Preserve every observed measurement; only omit comparisons without both
@@ -259,187 +274,193 @@ pub fn run(c: Config<'_>) -> Result<()> {
         writeln!(coverage, "gene\tpresent\texpressed")?;
         for gene in targets.keys() {
             let index = c.data.feature_index(gene);
-            let expressed = index.and_then(|i| c.data.matrix.outer_view(i))
+            let expressed = index
+                .and_then(|i| c.data.matrix.outer_view(i))
                 .is_some_and(|row| row.iter().any(|(_, v)| *v > 0.0));
-            writeln!(coverage, "{gene}\t{}\t{}", u8::from(index.is_some()), u8::from(expressed))?;
+            writeln!(
+                coverage,
+                "{gene}\t{}\t{}",
+                u8::from(index.is_some()),
+                u8::from(expressed)
+            )?;
         }
     } else {
-    // STRING info file: protein_external_id, preferred_name, protein_size, annotation.
-    let mut proteins = HashMap::<String, String>::new();
-    let mut seed_ids = HashSet::new();
-    for line in lines(c.string_info)?.lines() {
-        let line = line?;
-        if line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let (Some(id), Some(name)) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        proteins.insert(id.into(), name.into());
-        if name.eq_ignore_ascii_case(c.gene) {
-            seed_ids.insert(id.to_owned());
-        }
-    }
-    if seed_ids.is_empty() {
-        bail!("{} not found in STRING protein info", c.gene);
-    }
-    // STRING IDs identify representative proteins. Resolve them through
-    // protein.info preferred_name to gene-level associations; do not assign
-    // these associations as experimentally established isoform interactions.
-    // Both protein.links (3 columns) and protein.links.full (16 columns) are
-    // supported. Never interpret `neighborhood` as `combined_score`.
-    let mut score_column: Option<usize> = None;
-    let mut seed_edges = 0usize;
-    let mut passing_edges = 0usize;
-    let mut unresolved = 0usize;
-    for (line_number, line) in lines(c.string_links)?.lines().enumerate() {
-        let line = line?;
-        if line.trim().is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<_> = line.split_whitespace().collect();
-        if score_column.is_none() {
-            if parts.first() == Some(&"protein1") && parts.get(1) == Some(&"protein2") {
-                score_column = Some(
-                    parts
-                        .iter()
-                        .position(|v| *v == "combined_score")
-                        .with_context(|| {
-                            format!(
-                                "STRING links header missing combined_score: {}",
-                                c.string_links.display()
-                            )
-                        })?,
-                );
+        // STRING info file: protein_external_id, preferred_name, protein_size, annotation.
+        let mut proteins = HashMap::<String, String>::new();
+        let mut seed_ids = HashSet::new();
+        for line in lines(c.string_info)?.lines() {
+            let line = line?;
+            if line.starts_with('#') {
                 continue;
             }
-            // Headerless files are supported only for the standard 3-column layout.
-            if parts.len() != 3 {
-                bail!(
-                    "STRING links {}:{} has {} columns without a header; cannot identify combined_score",
-                    c.string_links.display(),
-                    line_number + 1,
-                    parts.len()
-                );
+            let mut parts = line.split_whitespace();
+            let (Some(id), Some(name)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            proteins.insert(id.into(), name.into());
+            if name.eq_ignore_ascii_case(c.gene) {
+                seed_ids.insert(id.to_owned());
             }
-            score_column = Some(2);
         }
-        let column = score_column.expect("initialized above");
-        if parts.len() <= column {
-            bail!("malformed STRING links line {}", line_number + 1);
+        if seed_ids.is_empty() {
+            bail!("{} not found in STRING protein info", c.gene);
         }
-        let other = if seed_ids.contains(parts[0]) {
-            parts[1]
-        } else if seed_ids.contains(parts[1]) {
-            parts[0]
-        } else {
-            continue;
-        };
-        seed_edges += 1;
-        let score: u32 = parts[column].parse().with_context(|| {
-            format!(
-                "invalid combined_score on STRING links line {}",
-                line_number + 1
-            )
-        })?;
-        if score < c.min_score {
-            continue;
-        }
-        passing_edges += 1;
-        if let Some(symbol) = proteins.get(other) {
-            if !symbol.eq_ignore_ascii_case(c.gene) {
-                partners
-                    .entry(symbol.clone())
-                    .and_modify(|s| *s = (*s).max(score))
-                    .or_insert(score);
+        // STRING IDs identify representative proteins. Resolve them through
+        // protein.info preferred_name to gene-level associations; do not assign
+        // these associations as experimentally established isoform interactions.
+        // Both protein.links (3 columns) and protein.links.full (16 columns) are
+        // supported. Never interpret `neighborhood` as `combined_score`.
+        let mut score_column: Option<usize> = None;
+        let mut seed_edges = 0usize;
+        let mut passing_edges = 0usize;
+        let mut unresolved = 0usize;
+        for (line_number, line) in lines(c.string_links)?.lines().enumerate() {
+            let line = line?;
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
             }
-        } else {
-            unresolved += 1;
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if score_column.is_none() {
+                if parts.first() == Some(&"protein1") && parts.get(1) == Some(&"protein2") {
+                    score_column = Some(
+                        parts
+                            .iter()
+                            .position(|v| *v == "combined_score")
+                            .with_context(|| {
+                                format!(
+                                    "STRING links header missing combined_score: {}",
+                                    c.string_links.display()
+                                )
+                            })?,
+                    );
+                    continue;
+                }
+                // Headerless files are supported only for the standard 3-column layout.
+                if parts.len() != 3 {
+                    bail!(
+                        "STRING links {}:{} has {} columns without a header; cannot identify combined_score",
+                        c.string_links.display(),
+                        line_number + 1,
+                        parts.len()
+                    );
+                }
+                score_column = Some(2);
+            }
+            let column = score_column.expect("initialized above");
+            if parts.len() <= column {
+                bail!("malformed STRING links line {}", line_number + 1);
+            }
+            let other = if seed_ids.contains(parts[0]) {
+                parts[1]
+            } else if seed_ids.contains(parts[1]) {
+                parts[0]
+            } else {
+                continue;
+            };
+            seed_edges += 1;
+            let score: u32 = parts[column].parse().with_context(|| {
+                format!(
+                    "invalid combined_score on STRING links line {}",
+                    line_number + 1
+                )
+            })?;
+            if score < c.min_score {
+                continue;
+            }
+            passing_edges += 1;
+            if let Some(symbol) = proteins.get(other) {
+                if !symbol.eq_ignore_ascii_case(c.gene) {
+                    partners
+                        .entry(symbol.clone())
+                        .and_modify(|s| *s = (*s).max(score))
+                        .or_insert(score);
+                }
+            } else {
+                unresolved += 1;
+            }
         }
-    }
-    eprintln!(
-        "[traconmech] STRING seed {}: {} IDs; {} incident edges; {} passing score >= {}; {} unmapped partner IDs; {} distinct partner genes",
-        c.gene,
-        seed_ids.len(),
-        seed_edges,
-        passing_edges,
-        c.min_score,
-        unresolved,
-        partners.len()
-    );
-    if seed_edges == 0 {
-        bail!(
-            "no STRING interactions for {} (STRING IDs: {:?}); check species and links file",
+        eprintln!(
+            "[traconmech] STRING seed {}: {} IDs; {} incident edges; {} passing score >= {}; {} unmapped partner IDs; {} distinct partner genes",
             c.gene,
-            seed_ids
-        );
-    }
-    if partners.is_empty() {
-        bail!(
-            "no STRING partner genes for {} survived score threshold {} ({} incident edges)",
-            c.gene,
+            seed_ids.len(),
+            seed_edges,
+            passing_edges,
             c.min_score,
-            seed_edges
+            unresolved,
+            partners.len()
         );
-    }
-    // MSigDB C3 target collections: use gene-set name as a *candidate* regulator
-    // mapping. No generic TF identity is inferred from STRING alone.
-    let mut partner_out = BufWriter::new(File::create(c.out.join("partners.tsv"))?);
-    writeln!(
-        partner_out,
-        "partner\tstring_score\tcluster\tcase_mean\tcase_sd\tcase_detected\tcontrol_mean\tcontrol_sd\tcontrol_detected\tregulatory_sets"
-    )?;
-    let mut sets_out = BufWriter::new(File::create(c.out.join("regulatory_sets.tsv"))?);
-    writeln!(sets_out, "regulator\tset\tsource\tgenes")?;
-    let regulatory_sets = ommverse::msigdb::all_sets(c.index)?;
-    eprintln!(
-        "[traconmech] loaded {} MSigDB sets from sidecar",
-        regulatory_sets.len()
-    );
-    for (partner, score) in &partners {
-        let mut matching = Vec::new();
-        // The MSigDB reverse lookup is by MEMBER, not by regulator. We instead
-        // load all sets via the public collection iterator, matching C3 names.
-        for set in &regulatory_sets {
-            if !set.source.to_ascii_lowercase().starts_with("c3.") {
-                continue;
+        if seed_edges == 0 {
+            bail!(
+                "no STRING interactions for {} (STRING IDs: {:?}); check species and links file",
+                c.gene,
+                seed_ids
+            );
+        }
+        if partners.is_empty() {
+            bail!(
+                "no STRING partner genes for {} survived score threshold {} ({} incident edges)",
+                c.gene,
+                c.min_score,
+                seed_edges
+            );
+        }
+        // MSigDB C3 target collections: use gene-set name as a *candidate* regulator
+        // mapping. No generic TF identity is inferred from STRING alone.
+        let mut partner_out = BufWriter::new(File::create(c.out.join("partners.tsv"))?);
+        writeln!(
+            partner_out,
+            "partner\tstring_score\tcluster\tcase_mean\tcase_sd\tcase_detected\tcontrol_mean\tcontrol_sd\tcontrol_detected\tregulatory_sets"
+        )?;
+        let mut sets_out = BufWriter::new(File::create(c.out.join("regulatory_sets.tsv"))?);
+        writeln!(sets_out, "regulator\tset\tsource\tgenes")?;
+        let regulatory_sets = ommverse::msigdb::all_sets(c.index)?;
+        eprintln!(
+            "[traconmech] loaded {} MSigDB sets from sidecar",
+            regulatory_sets.len()
+        );
+        for (partner, score) in &partners {
+            let mut matching = Vec::new();
+            // The MSigDB reverse lookup is by MEMBER, not by regulator. We instead
+            // load all sets via the public collection iterator, matching C3 names.
+            for set in &regulatory_sets {
+                if !set.source.to_ascii_lowercase().starts_with("c3.") {
+                    continue;
+                }
+                let upper = set.name.to_ascii_uppercase();
+                let symbol = partner.to_ascii_uppercase();
+                if upper.split('_').any(|token| token == symbol) {
+                    matching.push(set);
+                }
             }
-            let upper = set.name.to_ascii_uppercase();
-            let symbol = partner.to_ascii_uppercase();
-            if upper.split('_').any(|token| token == symbol) {
-                matching.push(set);
+            for set in &matching {
+                writeln!(
+                    sets_out,
+                    "{}\t{}\t{}\t{}",
+                    partner,
+                    set.name,
+                    set.source,
+                    set.genes.len()
+                )?;
+                for gene in &set.genes {
+                    targets
+                        .entry(gene.clone())
+                        .or_default()
+                        .insert(set.name.clone());
+                }
+            }
+            for (cluster, (case_cells, control_cells)) in &groups {
+                if case_cells.is_empty() {
+                    continue;
+                }
+                let (cm, cs, cd) = stats(c.data, partner, case_cells);
+                let (wm, ws, wd) = stats(c.data, partner, control_cells);
+                writeln!(
+                    partner_out,
+                    "{partner}\t{score}\t{cluster}\t{cm}\t{cs}\t{cd}\t{wm}\t{ws}\t{wd}\t{}",
+                    matching.len()
+                )?;
             }
         }
-        for set in &matching {
-            writeln!(
-                sets_out,
-                "{}\t{}\t{}\t{}",
-                partner,
-                set.name,
-                set.source,
-                set.genes.len()
-            )?;
-            for gene in &set.genes {
-                targets
-                    .entry(gene.clone())
-                    .or_default()
-                    .insert(set.name.clone());
-            }
-        }
-        for (cluster, (case_cells, control_cells)) in &groups {
-            if case_cells.is_empty() {
-                continue;
-            }
-            let (cm, cs, cd) = stats(c.data, partner, case_cells);
-            let (wm, ws, wd) = stats(c.data, partner, control_cells);
-            writeln!(
-                partner_out,
-                "{partner}\t{score}\t{cluster}\t{cm}\t{cs}\t{cd}\t{wm}\t{ws}\t{wd}\t{}",
-                matching.len()
-            )?;
-        }
-    }
     }
     // The requested order is a biological trajectory, not BTreeMap key order.
     let ordered: Vec<String> = if c.co_variant.is_empty() {
@@ -742,7 +763,10 @@ pub fn run(c: Config<'_>) -> Result<()> {
     )?;
     writeln!(readme, "## Method\n")?;
     if c.candidate_genes.is_some() {
-        writeln!(readme, "Input: external gene list (no STRING/MSigDB expansion). Downstream effect clustering and plotting use the standard regulatory pipeline.\n")?;
+        writeln!(
+            readme,
+            "Input: external gene list (no STRING/MSigDB expansion). Downstream effect clustering and plotting use the standard regulatory pipeline.\n"
+        )?;
     }
     writeln!(
         readme,

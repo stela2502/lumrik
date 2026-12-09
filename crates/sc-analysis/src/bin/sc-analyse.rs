@@ -1,6 +1,6 @@
 use anyhow::Result;
-use sc_analysis::add_vdj::{AddVdjCli, run_add_vdj};
 use clap::{Parser, Subcommand};
+use sc_analysis::add_vdj::{AddVdjCli, run_add_vdj};
 use sc_analysis::annotate::{AnnotateCli, run_annotate};
 use sc_analysis::cli::{AnalysisCli, run_analysis};
 use sc_analysis::snp::{SnpCli, run};

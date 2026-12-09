@@ -1,4 +1,3 @@
-
 use anyhow::{Context, Result};
 use bam_tide::{AdditionalFeatureSource, FeatureTagCounts};
 use clap::Parser;

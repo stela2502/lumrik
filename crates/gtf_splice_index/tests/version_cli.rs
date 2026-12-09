@@ -23,6 +23,8 @@ fn check_version(binary: &str, path: &str) {
 
 #[test]
 fn version_transcripts_at_position_0() {
-    check_version("transcripts_at_position", env!("CARGO_BIN_EXE_transcripts_at_position"));
+    check_version(
+        "transcripts_at_position",
+        env!("CARGO_BIN_EXE_transcripts_at_position"),
+    );
 }
-

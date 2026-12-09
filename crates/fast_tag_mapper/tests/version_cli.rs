@@ -30,4 +30,3 @@ fn version_bd_fast_map_0() {
 fn version_fast_tag_stress_1() {
     check_version("fast-tag-stress", env!("CARGO_BIN_EXE_fast-tag-stress"));
 }
-

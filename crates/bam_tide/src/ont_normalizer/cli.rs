@@ -1,7 +1,7 @@
 use clap::Parser;
 use fast_tag_mapper::FastMapperCli;
+use lumrik_clap::{OutputFile, ReadableFile};
 use sc_primer::PrimerCli;
-use lumrik_clap::{ReadableFile, OutputFile};
 
 #[derive(Debug, Clone, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"))]

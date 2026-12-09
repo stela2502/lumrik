@@ -4,6 +4,7 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
+bed_reader = { path = "../bed_reader" }
 onehot_dna = { path = "../onehot_dna" }
 anyhow = "1.0.100"
 indicatif = "0.18"

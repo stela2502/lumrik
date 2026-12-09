@@ -186,7 +186,10 @@ impl QuantData {
         let accounting = self.cell_accounting();
         let base = base.as_ref();
 
-        eprintln!("[scdata] finalizing raw matrices ({} datasets)", self.data.len());
+        eprintln!(
+            "[scdata] finalizing raw matrices ({} datasets)",
+            self.data.len()
+        );
         // Raw is written first because filtering is intentionally destructive.
         // Finalizing each Scdata against its own cells creates a valid sparse
         // matrix without manufacturing empty barcode columns from other data.
@@ -253,7 +256,11 @@ impl QuantData {
                     .write_sparse(&out, index)
                     .map_err(|e| format!("writing QuantData dataset '{name}' failed: {e}"))?,
             };
-            eprintln!("[scdata] completed {} in {:.1}s", name, started.elapsed().as_secs_f64());
+            eprintln!(
+                "[scdata] completed {} in {:.1}s",
+                name,
+                started.elapsed().as_secs_f64()
+            );
         }
         Ok(())
     }

@@ -264,7 +264,8 @@ impl RunProgress {
         let reads = info.get_issue_count("reads_processed");
         let low_complexity = info.get_issue_count("low_complexity");
         let no_cell_umi = info.get_issue_count("no_cell_umi");
-        let barcode_crosscheck_primary_valid_other_failure = info.get_issue_count("barcode_crosscheck_primary_valid_other_failure");
+        let barcode_crosscheck_primary_valid_other_failure =
+            info.get_issue_count("barcode_crosscheck_primary_valid_other_failure");
         let barcode_crosscheck_v2_exact = info.get_issue_count("barcode_crosscheck_v2_exact");
         let barcode_crosscheck_v3_exact = info.get_issue_count("barcode_crosscheck_v3_exact");
         let barcode_crosscheck_v4_exact = info.get_issue_count("barcode_crosscheck_v4_exact");
@@ -273,16 +274,18 @@ impl RunProgress {
         let barcode_crosscheck_corrected = info.get_issue_count("barcode_crosscheck_corrected");
         let barcode_crosscheck_ambiguous = info.get_issue_count("barcode_crosscheck_ambiguous");
         let barcode_crosscheck_unmatched = info.get_issue_count("barcode_crosscheck_unmatched");
-        let cassette_diag_anchor_seed_rejected = info.get_issue_count("cassette_diag_anchor_seed_rejected");
+        let cassette_diag_anchor_seed_rejected =
+            info.get_issue_count("cassette_diag_anchor_seed_rejected");
         let cassette_diag_anchor_valid = info.get_issue_count("cassette_diag_anchor_valid");
-        let cassette_diag_barcode_truncated = info.get_issue_count("cassette_diag_barcode_truncated");
+        let cassette_diag_barcode_truncated =
+            info.get_issue_count("cassette_diag_barcode_truncated");
         let cassette_diag_barcode_rejected = info.get_issue_count("cassette_diag_barcode_rejected");
         let cassette_diag_barcode_valid = info.get_issue_count("cassette_diag_barcode_valid");
         let cassette_diag_umi_truncated = info.get_issue_count("cassette_diag_umi_truncated");
         let cassette_diag_polyt_missing = info.get_issue_count("cassette_diag_polyt_missing");
         let cassette_diag_other_grammar = info.get_issue_count("cassette_diag_other_grammar");
-        let cassette_diag_valid_structure_not_emitted = info.get_issue_count("cassette_diag_valid_structure_not_emitted");
-
+        let cassette_diag_valid_structure_not_emitted =
+            info.get_issue_count("cassette_diag_valid_structure_not_emitted");
 
         let duplicates = info.get_issue_count("duplicate");
         let unique_genomic = info.get_issue_count("unique_genomic");
@@ -297,8 +300,10 @@ impl RunProgress {
         let one_cassette = info.get_issue_count("one_cassette");
         let multi_cassette = info.get_issue_count("multi_cassette");
         let emitted_molecules = info.get_issue_count("emitted_molecules");
-        let single_cassette_emitted_molecules = info.get_issue_count("single_cassette_emitted_molecules");
-        let multi_cassette_emitted_molecules = info.get_issue_count("multi_cassette_emitted_molecules");
+        let single_cassette_emitted_molecules =
+            info.get_issue_count("single_cassette_emitted_molecules");
+        let multi_cassette_emitted_molecules =
+            info.get_issue_count("multi_cassette_emitted_molecules");
         let forward_molecules = info.get_issue_count("forward_molecules");
         let reverse_molecules = info.get_issue_count("reverse_molecules");
 
@@ -357,7 +362,8 @@ impl RunProgress {
             state.multi_cassette_emitted_molecules = multi_cassette_emitted_molecules;
             state.forward_molecules = forward_molecules;
             state.reverse_molecules = reverse_molecules;
-            state.barcode_crosscheck_primary_valid_other_failure = barcode_crosscheck_primary_valid_other_failure;
+            state.barcode_crosscheck_primary_valid_other_failure =
+                barcode_crosscheck_primary_valid_other_failure;
             state.barcode_crosscheck_v2_exact = barcode_crosscheck_v2_exact;
             state.barcode_crosscheck_v3_exact = barcode_crosscheck_v3_exact;
             state.barcode_crosscheck_v4_exact = barcode_crosscheck_v4_exact;
@@ -374,7 +380,8 @@ impl RunProgress {
             state.cassette_diag_umi_truncated = cassette_diag_umi_truncated;
             state.cassette_diag_polyt_missing = cassette_diag_polyt_missing;
             state.cassette_diag_other_grammar = cassette_diag_other_grammar;
-            state.cassette_diag_valid_structure_not_emitted = cassette_diag_valid_structure_not_emitted;
+            state.cassette_diag_valid_structure_not_emitted =
+                cassette_diag_valid_structure_not_emitted;
 
             state.low_complexity = low_complexity;
             state.low_complexity_pct = low_complexity_pct;
@@ -402,14 +409,52 @@ impl RunProgress {
         if delta >= self.report_every || self.last_reads == 0 || reads < self.last_reads {
             let message = format!(
                 "{:>12} reads | {:>10.0} reads/s | low complexity {:>10} | no cell/UMI {:>10} | duplicate {:>10} | genomic {:>10} | feature {:>10}",
-                reads, rate, low_complexity, no_cell_umi, duplicates, unique_genomic, unique_feature,
+                reads,
+                rate,
+                low_complexity,
+                no_cell_umi,
+                duplicates,
+                unique_genomic,
+                unique_feature,
             );
             eprintln!("[nelrune] {message}");
-            if barcode_crosscheck_primary_valid_other_failure + barcode_crosscheck_v2_exact + barcode_crosscheck_v3_exact + barcode_crosscheck_v4_exact + barcode_crosscheck_5p_exact + barcode_crosscheck_arc_exact + barcode_crosscheck_corrected + barcode_crosscheck_ambiguous + barcode_crosscheck_unmatched > 0 {
-                eprintln!("[barcode] primary valid/other failure={} | alternative exact: v2={} v3={} v4={} 5p={} arc={} | corrected={} ambiguous={} unmatched={}", barcode_crosscheck_primary_valid_other_failure, barcode_crosscheck_v2_exact, barcode_crosscheck_v3_exact, barcode_crosscheck_v4_exact, barcode_crosscheck_5p_exact, barcode_crosscheck_arc_exact, barcode_crosscheck_corrected, barcode_crosscheck_ambiguous, barcode_crosscheck_unmatched);
+            if barcode_crosscheck_primary_valid_other_failure
+                + barcode_crosscheck_v2_exact
+                + barcode_crosscheck_v3_exact
+                + barcode_crosscheck_v4_exact
+                + barcode_crosscheck_5p_exact
+                + barcode_crosscheck_arc_exact
+                + barcode_crosscheck_corrected
+                + barcode_crosscheck_ambiguous
+                + barcode_crosscheck_unmatched
+                > 0
+            {
+                eprintln!(
+                    "[barcode] primary valid/other failure={} | alternative exact: v2={} v3={} v4={} 5p={} arc={} | corrected={} ambiguous={} unmatched={}",
+                    barcode_crosscheck_primary_valid_other_failure,
+                    barcode_crosscheck_v2_exact,
+                    barcode_crosscheck_v3_exact,
+                    barcode_crosscheck_v4_exact,
+                    barcode_crosscheck_5p_exact,
+                    barcode_crosscheck_arc_exact,
+                    barcode_crosscheck_corrected,
+                    barcode_crosscheck_ambiguous,
+                    barcode_crosscheck_unmatched
+                );
             }
             if cassette_diag_anchor_valid + cassette_diag_anchor_seed_rejected > 0 {
-                eprintln!("[cassette] anchor_seed_rejected={} | anchor_valid={} | barcode_truncated={} | barcode_rejected={} | barcode_valid={} | umi_truncated={} | polyt_missing={} | other_grammar={} | valid_structure_not_emitted={}", cassette_diag_anchor_seed_rejected, cassette_diag_anchor_valid, cassette_diag_barcode_truncated, cassette_diag_barcode_rejected, cassette_diag_barcode_valid, cassette_diag_umi_truncated, cassette_diag_polyt_missing, cassette_diag_other_grammar, cassette_diag_valid_structure_not_emitted);
+                eprintln!(
+                    "[cassette] anchor_seed_rejected={} | anchor_valid={} | barcode_truncated={} | barcode_rejected={} | barcode_valid={} | umi_truncated={} | polyt_missing={} | other_grammar={} | valid_structure_not_emitted={}",
+                    cassette_diag_anchor_seed_rejected,
+                    cassette_diag_anchor_valid,
+                    cassette_diag_barcode_truncated,
+                    cassette_diag_barcode_rejected,
+                    cassette_diag_barcode_valid,
+                    cassette_diag_umi_truncated,
+                    cassette_diag_polyt_missing,
+                    cassette_diag_other_grammar,
+                    cassette_diag_valid_structure_not_emitted
+                );
             }
             self.log_line(&message);
         }
@@ -520,12 +565,16 @@ impl RunProgress {
             state.quant_gex_provenance = report.get_issue_count("primer provenance GEX");
             state.quant_pcr_duplicates = report.pcr_duplicates;
             state.collect_gene_hit_reads = report.get_issue_count("collect/gene_hit_reads");
-            state.collect_ambiguous_gene_reads = report.get_issue_count("collect/ambiguous_gene_reads");
+            state.collect_ambiguous_gene_reads =
+                report.get_issue_count("collect/ambiguous_gene_reads");
             state.collect_umi_observations = report.get_issue_count("collect/umi_observations");
             state.collect_unique_umis = report.get_issue_count("collect/unique_umis");
-            state.collect_intron_observations = report.get_issue_count("collect/intron_observations");
-            state.collect_snp_ref_observations = report.get_issue_count("collect/snp_ref_observations");
-            state.collect_snp_alt_observations = report.get_issue_count("collect/snp_alt_observations");
+            state.collect_intron_observations =
+                report.get_issue_count("collect/intron_observations");
+            state.collect_snp_ref_observations =
+                report.get_issue_count("collect/snp_ref_observations");
+            state.collect_snp_alt_observations =
+                report.get_issue_count("collect/snp_alt_observations");
             state.quantified_bam_records = report.get_issue_count("cell_umi from BAM tags");
             state.compatible_bam_records = report.get_issue_count("Compatible");
             state.unmapped_bam_records = report.get_issue_count("unmapped");
@@ -624,8 +673,16 @@ impl RunProgress {
         writeln!(yaml, "one_cassette: {}", state.one_cassette)?;
         writeln!(yaml, "multi_cassette: {}", state.multi_cassette)?;
         writeln!(yaml, "emitted_molecules: {}", state.emitted_molecules)?;
-        writeln!(yaml, "single_cassette_emitted_molecules: {}", state.single_cassette_emitted_molecules)?;
-        writeln!(yaml, "multi_cassette_emitted_molecules: {}", state.multi_cassette_emitted_molecules)?;
+        writeln!(
+            yaml,
+            "single_cassette_emitted_molecules: {}",
+            state.single_cassette_emitted_molecules
+        )?;
+        writeln!(
+            yaml,
+            "multi_cassette_emitted_molecules: {}",
+            state.multi_cassette_emitted_molecules
+        )?;
         writeln!(yaml, "mapper_reads: {}", state.mapper_reads)?;
         writeln!(yaml, "accepted_pairs: {}", state.accepted_pairs)?;
         writeln!(yaml, "failed_pairs: {}", state.failed_pairs)?;
@@ -799,12 +856,30 @@ impl ServerContent for RunStatus {
                 StatusSection::new(
                     "ONT cassette detection (per input read)",
                     vec![
-                        StatusMetric::new("Zero cassettes", format!("{} ({:.2}%)", self.zero_cassette, pct(self.zero_cassette))),
-                        StatusMetric::new("One cassette", format!("{} ({:.2}%)", self.one_cassette, pct(self.one_cassette))),
-                        StatusMetric::new("Multiple cassettes", format!("{} ({:.2}%)", self.multi_cassette, pct(self.multi_cassette))),
-                        StatusMetric::new("Emitted genomic molecules", self.emitted_molecules.to_string()),
-                        StatusMetric::new("  From single-cassette reads", self.single_cassette_emitted_molecules.to_string()),
-                        StatusMetric::new("  From multi-cassette reads", self.multi_cassette_emitted_molecules.to_string()),
+                        StatusMetric::new(
+                            "Zero cassettes",
+                            format!("{} ({:.2}%)", self.zero_cassette, pct(self.zero_cassette)),
+                        ),
+                        StatusMetric::new(
+                            "One cassette",
+                            format!("{} ({:.2}%)", self.one_cassette, pct(self.one_cassette)),
+                        ),
+                        StatusMetric::new(
+                            "Multiple cassettes",
+                            format!("{} ({:.2}%)", self.multi_cassette, pct(self.multi_cassette)),
+                        ),
+                        StatusMetric::new(
+                            "Emitted genomic molecules",
+                            self.emitted_molecules.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "  From single-cassette reads",
+                            self.single_cassette_emitted_molecules.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "  From multi-cassette reads",
+                            self.multi_cassette_emitted_molecules.to_string(),
+                        ),
                     ],
                 ),
                 StatusSection::new(
@@ -853,7 +928,11 @@ impl ServerContent for RunStatus {
                         ),
                         StatusMetric::new(
                             "Candidate molecules",
-                            format!("{} ({:.2}%)", self.candidate_pairs, pct(self.candidate_pairs)),
+                            format!(
+                                "{} ({:.2}%)",
+                                self.candidate_pairs,
+                                pct(self.candidate_pairs)
+                            ),
                         ),
                         StatusMetric::new(
                             "Duplicates",
@@ -889,16 +968,45 @@ impl ServerContent for RunStatus {
                     "Mapper / quantification",
                     vec![
                         StatusMetric::new("BAM records seen", self.bam_records_seen.to_string()),
-                        StatusMetric::new("GEX provenance alignments", self.quant_gex_provenance.to_string()),
-                        StatusMetric::new("Quantification PCR duplicates", self.quant_pcr_duplicates.to_string()),
-                        StatusMetric::new("Gene-hit reads", self.collect_gene_hit_reads.to_string()),
-                        StatusMetric::new("Ambiguous-gene reads", self.collect_ambiguous_gene_reads.to_string()),
-                        StatusMetric::new("UMI observations", self.collect_umi_observations.to_string()),
+                        StatusMetric::new(
+                            "GEX provenance alignments",
+                            self.quant_gex_provenance.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "Quantification PCR duplicates",
+                            self.quant_pcr_duplicates.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "Gene-hit reads",
+                            self.collect_gene_hit_reads.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "Ambiguous-gene reads",
+                            self.collect_ambiguous_gene_reads.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "UMI observations",
+                            self.collect_umi_observations.to_string(),
+                        ),
                         StatusMetric::new("Unique gene UMIs", self.collect_unique_umis.to_string()),
-                        StatusMetric::new("UMI merges", self.collect_umi_observations.saturating_sub(self.collect_unique_umis).to_string()),
-                        StatusMetric::new("Intronic observations", self.collect_intron_observations.to_string()),
-                        StatusMetric::new("SNP REF observations", self.collect_snp_ref_observations.to_string()),
-                        StatusMetric::new("SNP ALT observations", self.collect_snp_alt_observations.to_string()),
+                        StatusMetric::new(
+                            "UMI merges",
+                            self.collect_umi_observations
+                                .saturating_sub(self.collect_unique_umis)
+                                .to_string(),
+                        ),
+                        StatusMetric::new(
+                            "Intronic observations",
+                            self.collect_intron_observations.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "SNP REF observations",
+                            self.collect_snp_ref_observations.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "SNP ALT observations",
+                            self.collect_snp_alt_observations.to_string(),
+                        ),
                         StatusMetric::new(
                             "BAM records with cell / UMI",
                             format!(
@@ -971,29 +1079,72 @@ impl ServerContent for RunStatus {
                 StatusSection::new(
                     "Cassette failure diagnostics (candidate counts)",
                     vec![
-                        StatusMetric::new("anchor seed rejected", self.cassette_diag_anchor_seed_rejected.to_string()),
-                        StatusMetric::new("anchor valid", self.cassette_diag_anchor_valid.to_string()),
-                        StatusMetric::new("barcode truncated", self.cassette_diag_barcode_truncated.to_string()),
-                        StatusMetric::new("barcode rejected", self.cassette_diag_barcode_rejected.to_string()),
-                        StatusMetric::new("barcode valid", self.cassette_diag_barcode_valid.to_string()),
-                        StatusMetric::new("umi truncated", self.cassette_diag_umi_truncated.to_string()),
-                        StatusMetric::new("polyt missing", self.cassette_diag_polyt_missing.to_string()),
-                        StatusMetric::new("other grammar", self.cassette_diag_other_grammar.to_string()),
-                        StatusMetric::new("valid structure not emitted", self.cassette_diag_valid_structure_not_emitted.to_string()),
+                        StatusMetric::new(
+                            "anchor seed rejected",
+                            self.cassette_diag_anchor_seed_rejected.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "anchor valid",
+                            self.cassette_diag_anchor_valid.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "barcode truncated",
+                            self.cassette_diag_barcode_truncated.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "barcode rejected",
+                            self.cassette_diag_barcode_rejected.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "barcode valid",
+                            self.cassette_diag_barcode_valid.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "umi truncated",
+                            self.cassette_diag_umi_truncated.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "polyt missing",
+                            self.cassette_diag_polyt_missing.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "other grammar",
+                            self.cassette_diag_other_grammar.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "valid structure not emitted",
+                            self.cassette_diag_valid_structure_not_emitted.to_string(),
+                        ),
                     ],
                 ),
                 StatusSection::new(
                     "Barcode crosscheck (diagnostic; no rescue)",
                     vec![
-                        StatusMetric::new("Primary barcode valid; other failure", self.barcode_crosscheck_primary_valid_other_failure.to_string()),
+                        StatusMetric::new(
+                            "Primary barcode valid; other failure",
+                            self.barcode_crosscheck_primary_valid_other_failure
+                                .to_string(),
+                        ),
                         StatusMetric::new("v2 exact", self.barcode_crosscheck_v2_exact.to_string()),
                         StatusMetric::new("v3 exact", self.barcode_crosscheck_v3_exact.to_string()),
                         StatusMetric::new("v4 exact", self.barcode_crosscheck_v4_exact.to_string()),
                         StatusMetric::new("5p exact", self.barcode_crosscheck_5p_exact.to_string()),
-                        StatusMetric::new("arc exact", self.barcode_crosscheck_arc_exact.to_string()),
-                        StatusMetric::new("corrected", self.barcode_crosscheck_corrected.to_string()),
-                        StatusMetric::new("ambiguous", self.barcode_crosscheck_ambiguous.to_string()),
-                        StatusMetric::new("unmatched", self.barcode_crosscheck_unmatched.to_string()),
+                        StatusMetric::new(
+                            "arc exact",
+                            self.barcode_crosscheck_arc_exact.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "corrected",
+                            self.barcode_crosscheck_corrected.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "ambiguous",
+                            self.barcode_crosscheck_ambiguous.to_string(),
+                        ),
+                        StatusMetric::new(
+                            "unmatched",
+                            self.barcode_crosscheck_unmatched.to_string(),
+                        ),
                     ],
                 ),
                 StatusSection::new(
@@ -1018,9 +1169,9 @@ impl ServerContent for RunStatus {
         // normalization stage. Hide its zero-valued counters instead of
         // presenting them as meaningful molecule statistics.
         if self.bam_records_seen > 0 && self.reads_processed == 0 {
-            snapshot.sections.retain(|section| {
-                !matches!(section.title.as_str(), "Read routing" | "Molecules")
-            });
+            snapshot
+                .sections
+                .retain(|section| !matches!(section.title.as_str(), "Read routing" | "Molecules"));
         }
         snapshot
     }

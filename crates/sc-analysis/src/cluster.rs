@@ -213,7 +213,6 @@ fn candidate_is_better(
     })
 }
 
-
 // Pearson correlation in f64 without allocating converted vectors.
 fn pearson_f32_noalloc(a: &[f32], b: &[f32]) -> f64 {
     if a.len() != b.len() || a.is_empty() {

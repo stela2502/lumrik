@@ -23,12 +23,18 @@ fn check_version(binary: &str, path: &str) {
 
 #[test]
 fn version_compare_to_airr_bd_0() {
-    check_version("compare-to-airr-bd", env!("CARGO_BIN_EXE_compare-to-airr-bd"));
+    check_version(
+        "compare-to-airr-bd",
+        env!("CARGO_BIN_EXE_compare-to-airr-bd"),
+    );
 }
 
 #[test]
 fn version_create_test_vdj_index_1() {
-    check_version("create-test-vdj-index", env!("CARGO_BIN_EXE_create-test-vdj-index"));
+    check_version(
+        "create-test-vdj-index",
+        env!("CARGO_BIN_EXE_create-test-vdj-index"),
+    );
 }
 
 #[test]
@@ -50,7 +56,6 @@ fn version_vdj_rich_cell_4() {
 fn version_vdj_summary_5() {
     check_version("vdj-summary", env!("CARGO_BIN_EXE_vdj-summary"));
 }
-
 
 #[test]
 fn version_vdj_annotate() {

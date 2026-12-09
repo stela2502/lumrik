@@ -33,7 +33,10 @@ fn version_bam_quant_1() {
 
 #[test]
 fn version_bam_read_tag_stats_2() {
-    check_version("bam-read-tag-stats", env!("CARGO_BIN_EXE_bam-read-tag-stats"));
+    check_version(
+        "bam-read-tag-stats",
+        env!("CARGO_BIN_EXE_bam-read-tag-stats"),
+    );
 }
 
 #[test]
@@ -43,12 +46,18 @@ fn version_bam_subset_tag_3() {
 
 #[test]
 fn version_bam_transcript_prob_4() {
-    check_version("bam-transcript-prob", env!("CARGO_BIN_EXE_bam-transcript-prob"));
+    check_version(
+        "bam-transcript-prob",
+        env!("CARGO_BIN_EXE_bam-transcript-prob"),
+    );
 }
 
 #[test]
 fn version_bam_transcriptome_to_genome_5() {
-    check_version("bam-transcriptome-to-genome", env!("CARGO_BIN_EXE_bam-transcriptome-to-genome"));
+    check_version(
+        "bam-transcriptome-to-genome",
+        env!("CARGO_BIN_EXE_bam-transcriptome-to-genome"),
+    );
 }
 
 #[test]
@@ -58,7 +67,10 @@ fn version_bw_compare_6() {
 
 #[test]
 fn version_fastq_primer_restore_7() {
-    check_version("fastq-primer-restore", env!("CARGO_BIN_EXE_fastq-primer-restore"));
+    check_version(
+        "fastq-primer-restore",
+        env!("CARGO_BIN_EXE_fastq-primer-restore"),
+    );
 }
 
 #[test]
@@ -73,6 +85,8 @@ fn version_gtf_splice_index_9() {
 
 #[test]
 fn version_sum_up_ont_tab_result_10() {
-    check_version("sum_up_ont_tab_result", env!("CARGO_BIN_EXE_sum_up_ont_tab_result"));
+    check_version(
+        "sum_up_ont_tab_result",
+        env!("CARGO_BIN_EXE_sum_up_ont_tab_result"),
+    );
 }
-

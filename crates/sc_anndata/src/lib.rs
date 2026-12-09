@@ -83,7 +83,9 @@ impl Column {
         match self {
             Self::String(v) => v.get(row).map(String::as_str),
             Self::NullableString(v) => v.get(row)?.as_deref(),
-            Self::Categorical { categories, codes, .. } => {
+            Self::Categorical {
+                categories, codes, ..
+            } => {
                 let code = *codes.get(row)?;
                 let index = usize::try_from(code).ok()?;
                 categories.get(index).map(String::as_str)
@@ -96,8 +98,9 @@ impl Column {
     /// Literal "NA" and empty strings remain Some values.
     pub fn get_string(&self, row: usize) -> Option<String> {
         match self {
-            Self::String(_) | Self::NullableString(_) | Self::Categorical { .. } =>
-                self.get_str(row).map(str::to_owned),
+            Self::String(_) | Self::NullableString(_) | Self::Categorical { .. } => {
+                self.get_str(row).map(str::to_owned)
+            }
             Self::F64(v) => v.get(row).map(ToString::to_string),
             Self::I64(v) => v.get(row).map(ToString::to_string),
             Self::I8(v) => v.get(row).map(ToString::to_string),
@@ -153,12 +156,13 @@ impl Column {
             Self::NullableString(v) => v.get(row).is_none_or(Option::is_none),
             Self::NullableI64(v) => v.get(row).is_none_or(Option::is_none),
             Self::NullableBool(v) => v.get(row).is_none_or(Option::is_none),
-            Self::Categorical { categories, codes, .. } => codes.get(row).is_none_or(|&code| {
+            Self::Categorical {
+                categories, codes, ..
+            } => codes.get(row).is_none_or(|&code| {
                 usize::try_from(code).map_or(true, |index| index >= categories.len())
             }),
         }
     }
-
 }
 
 #[derive(Debug, Clone, Default)]
@@ -456,14 +460,22 @@ fn summarize_columns(table: &Table, max_categories: usize) -> Vec<AnnotationSumm
                 Column::NullableString(values) => {
                     let mut counts = BTreeMap::new();
                     for value in values {
-                        *counts.entry(value.clone().unwrap_or_else(|| "<missing>".into())).or_insert(0) += 1;
+                        *counts
+                            .entry(value.clone().unwrap_or_else(|| "<missing>".into()))
+                            .or_insert(0) += 1;
                     }
                     ("nullable-string", Some(counts))
                 }
                 Column::NullableI64(_) => ("nullable-integer", None),
                 Column::NullableBool(_) => ("nullable-boolean", None),
                 Column::F64(_) | Column::F32(_) => ("float", None),
-                Column::I8(_) | Column::I16(_) | Column::I32(_) | Column::U8(_) | Column::U16(_) | Column::U32(_) | Column::U64(_) => ("integer", None),
+                Column::I8(_)
+                | Column::I16(_)
+                | Column::I32(_)
+                | Column::U8(_)
+                | Column::U16(_)
+                | Column::U32(_)
+                | Column::U64(_) => ("integer", None),
             };
             let distinct_values = counts.as_ref().map(BTreeMap::len);
             let counts = counts.and_then(|counts| {
@@ -545,24 +557,41 @@ fn write_strings(group: &Group, name: &str, values: &[String]) -> Result<()> {
     attr_str(&ds, "encoding-version", "0.2.0")?;
     Ok(())
 }
-fn write_nullable_values<T: hdf5::H5Type + Copy + Default>(g: &Group, name: &str, values: &[Option<T>], encoding: &str) -> Result<()> {
+fn write_nullable_values<T: hdf5::H5Type + Copy + Default>(
+    g: &Group,
+    name: &str,
+    values: &[Option<T>],
+    encoding: &str,
+) -> Result<()> {
     let group = g.create_group(name)?;
     attr_str(&group, "encoding-type", encoding)?;
     attr_str(&group, "encoding-version", "0.1.0")?;
     let data: Vec<T> = values.iter().map(|v| v.unwrap_or_default()).collect();
     let mask: Vec<u8> = values.iter().map(|v| u8::from(v.is_none())).collect();
-    group.new_dataset_builder().with_data(&data).create("values")?;
-    group.new_dataset_builder().with_data(&mask).create("mask")?;
+    group
+        .new_dataset_builder()
+        .with_data(&data)
+        .create("values")?;
+    group
+        .new_dataset_builder()
+        .with_data(&mask)
+        .create("mask")?;
     Ok(())
 }
 fn write_nullable_strings(g: &Group, name: &str, values: &[Option<String>]) -> Result<()> {
     let group = g.create_group(name)?;
     attr_str(&group, "encoding-type", "nullable-string-array")?;
     attr_str(&group, "encoding-version", "0.1.0")?;
-    let data: Vec<String> = values.iter().map(|v| v.clone().unwrap_or_default()).collect();
+    let data: Vec<String> = values
+        .iter()
+        .map(|v| v.clone().unwrap_or_default())
+        .collect();
     let mask: Vec<u8> = values.iter().map(|v| u8::from(v.is_none())).collect();
     write_strings(&group, "values", &data)?;
-    group.new_dataset_builder().with_data(&mask).create("mask")?;
+    group
+        .new_dataset_builder()
+        .with_data(&mask)
+        .create("mask")?;
     Ok(())
 }
 fn write_table(file: &File, name: &str, table: &Table) -> Result<()> {
@@ -581,7 +610,7 @@ fn write_table(file: &File, name: &str, table: &Table) -> Result<()> {
             Column::NullableBool(x) => {
                 let vals: Vec<Option<u8>> = x.iter().map(|v| v.map(u8::from)).collect();
                 write_nullable_values(&g, name, &vals, "nullable-boolean")?;
-            },
+            }
             Column::Categorical {
                 categories,
                 codes,
@@ -690,12 +719,21 @@ fn write_matrix(parent: &Group, name: &str, matrix: &Matrix) -> Result<()> {
                 .shape(x.data().len())
                 .create("data")?
                 .write(x.data())?;
-            let indices: Vec<i32> = x.indices().iter().map(|&v| i32::try_from(v).context("sparse column index exceeds i32 range")).collect::<Result<_>>()?;
+            let indices: Vec<i32> = x
+                .indices()
+                .iter()
+                .map(|&v| i32::try_from(v).context("sparse column index exceeds i32 range"))
+                .collect::<Result<_>>()?;
             g.new_dataset::<i32>()
                 .shape(indices.len())
                 .create("indices")?
                 .write(&indices)?;
-            let indptr: Vec<i32> = x.indptr().raw_storage().iter().map(|&v| i32::try_from(v).context("sparse row offset exceeds i32 range")).collect::<Result<_>>()?;
+            let indptr: Vec<i32> = x
+                .indptr()
+                .raw_storage()
+                .iter()
+                .map(|&v| i32::try_from(v).context("sparse row offset exceeds i32 range"))
+                .collect::<Result<_>>()?;
             g.new_dataset::<i32>()
                 .shape(indptr.len())
                 .create("indptr")?
@@ -708,16 +746,33 @@ fn read_sparse_integer_array(ds: &hdf5::Dataset) -> Result<Vec<usize>> {
     let dtype = ds.dtype()?;
     macro_rules! read_indices {
         ($ty:ty) => {{
-            return ds.read_raw::<$ty>()?.into_iter().map(|value| {
-                usize::try_from(value).with_context(|| format!("{}: sparse index out of range", ds.name()))
-            }).collect();
+            return ds
+                .read_raw::<$ty>()?
+                .into_iter()
+                .map(|value| {
+                    usize::try_from(value)
+                        .with_context(|| format!("{}: sparse index out of range", ds.name()))
+                })
+                .collect();
         }};
     }
-    if dtype.is::<i32>() { read_indices!(i32); }
-    if dtype.is::<u32>() { read_indices!(u32); }
-    if dtype.is::<i64>() { read_indices!(i64); }
-    if dtype.is::<u64>() { read_indices!(u64); }
-    bail!("{}: unsupported sparse integer dtype {:?}", ds.name(), dtype)
+    if dtype.is::<i32>() {
+        read_indices!(i32);
+    }
+    if dtype.is::<u32>() {
+        read_indices!(u32);
+    }
+    if dtype.is::<i64>() {
+        read_indices!(i64);
+    }
+    if dtype.is::<u64>() {
+        read_indices!(u64);
+    }
+    bail!(
+        "{}: unsupported sparse integer dtype {:?}",
+        ds.name(),
+        dtype
+    )
 }
 
 fn read_matrix(
@@ -729,10 +784,12 @@ fn read_matrix(
         return Ok(None);
     }
     let path = format!("{}/{}", parent.name().trim_end_matches('/'), name);
-    let object_type = parent.loc_type_by_name(name)
+    let object_type = parent
+        .loc_type_by_name(name)
         .with_context(|| format!("inspecting HDF5 object {path}"))?;
     if object_type == LocationType::Dataset {
-        let ds = parent.dataset(name)
+        let ds = parent
+            .dataset(name)
             .with_context(|| format!("opening dataset {path}"))?;
         if ds.ndim() == 2 && ds.dtype()?.is::<f32>() {
             return Ok(Some(Matrix::DenseF32(ds.read_2d::<f32>()?)));
@@ -750,7 +807,8 @@ fn read_matrix(
     if object_type != LocationType::Group {
         bail!("{path}: expected a dense dataset or sparse group, found {object_type:?}");
     }
-    let g = parent.group(name)
+    let g = parent
+        .group(name)
         .with_context(|| format!("opening sparse matrix group {path}"))?;
     let enc = read_attr_string(&g, "encoding-type").unwrap_or_default();
     if enc != "csr_matrix" && enc != "csc_matrix" {
@@ -760,23 +818,29 @@ fn read_matrix(
         ));
         return Ok(None);
     }
-    let shape: Vec<i64> = g.attr("shape")
+    let shape: Vec<i64> = g
+        .attr("shape")
         .with_context(|| format!("{path}: missing sparse shape attribute"))?
         .read_raw()
         .with_context(|| format!("{path}: reading sparse shape"))?;
     if shape.len() != 2 {
         bail!("/{name}: malformed sparse shape");
     }
-    let data: Vec<f32> = g.dataset("data")
+    let data: Vec<f32> = g
+        .dataset("data")
         .with_context(|| format!("{path}/data: expected dataset"))?
         .read_raw()
         .with_context(|| format!("{path}/data: reading sparse values"))?;
     let idx = read_sparse_integer_array(
-        &g.dataset("indices").with_context(|| format!("{path}/indices: expected dataset"))?
-    ).with_context(|| format!("{path}/indices: reading sparse indices"))?;
+        &g.dataset("indices")
+            .with_context(|| format!("{path}/indices: expected dataset"))?,
+    )
+    .with_context(|| format!("{path}/indices: reading sparse indices"))?;
     let ptr = read_sparse_integer_array(
-        &g.dataset("indptr").with_context(|| format!("{path}/indptr: expected dataset"))?
-    ).with_context(|| format!("{path}/indptr: reading sparse offsets"))?;
+        &g.dataset("indptr")
+            .with_context(|| format!("{path}/indptr: expected dataset"))?,
+    )
+    .with_context(|| format!("{path}/indptr: reading sparse offsets"))?;
     // H5AD permits sparse indices in arbitrary order. Validate signed on-disk
     // coordinates before converting, then let sprs sort index/value pairs.
     let rows = usize::try_from(shape[0]).context("negative sparse matrix row count")?;
@@ -904,8 +968,11 @@ fn describe_member(group: &Group, name: &str) -> String {
             Err(e) => format!("dataset (cannot inspect: {e:#})"),
         },
         Ok(LocationType::Group) => match group.group(name) {
-            Ok(g) => format!("group, encoding-type={:?}, members={:?}",
-                read_attr_string(&g, "encoding-type"), g.member_names()),
+            Ok(g) => format!(
+                "group, encoding-type={:?}, members={:?}",
+                read_attr_string(&g, "encoding-type"),
+                g.member_names()
+            ),
             Err(e) => format!("group (cannot inspect: {e:#})"),
         },
         Ok(other) => format!("HDF5 object {other:?}"),
@@ -915,27 +982,69 @@ fn describe_member(group: &Group, name: &str) -> String {
 
 fn read_nullable_mask(g: &Group, n: usize) -> Result<Vec<bool>> {
     let path = g.name();
-    let ds = g.dataset("mask").with_context(|| format!("{path}/mask: expected boolean dataset; found {}", describe_member(g, "mask")))?;
-    let mask = ds.read_raw::<u8>().with_context(|| format!("{path}/mask: reading boolean mask"))?;
-    if mask.len() != n { bail!("{path}/mask: {} entries, expected {n}", mask.len()); }
-    if mask.iter().any(|&v| v > 1) { bail!("{path}/mask: expected boolean values 0 or 1"); }
+    let ds = g.dataset("mask").with_context(|| {
+        format!(
+            "{path}/mask: expected boolean dataset; found {}",
+            describe_member(g, "mask")
+        )
+    })?;
+    let mask = ds
+        .read_raw::<u8>()
+        .with_context(|| format!("{path}/mask: reading boolean mask"))?;
+    if mask.len() != n {
+        bail!("{path}/mask: {} entries, expected {n}", mask.len());
+    }
+    if mask.iter().any(|&v| v > 1) {
+        bail!("{path}/mask: expected boolean values 0 or 1");
+    }
     Ok(mask.into_iter().map(|v| v != 0).collect())
 }
 fn read_nullable(g: &Group) -> Result<Option<Column>> {
     let path = g.name();
     let encoding = read_attr_string(g, "encoding-type").unwrap_or_default();
-    if !matches!(encoding.as_str(), "nullable-string-array" | "nullable-integer" | "nullable-boolean") { return Ok(None); }
-    let ds = g.dataset("values").with_context(|| format!("{path}/values: expected dataset; found {}", describe_member(g, "values")))?;
+    if !matches!(
+        encoding.as_str(),
+        "nullable-string-array" | "nullable-integer" | "nullable-boolean"
+    ) {
+        return Ok(None);
+    }
+    let ds = g.dataset("values").with_context(|| {
+        format!(
+            "{path}/values: expected dataset; found {}",
+            describe_member(g, "values")
+        )
+    })?;
     if encoding == "nullable-string-array" {
-        let values = read_strings(&ds)?.ok_or_else(|| anyhow::anyhow!("{path}/values: expected string dataset; found {}", describe_member(g, "values")))?;
+        let values = read_strings(&ds)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "{path}/values: expected string dataset; found {}",
+                describe_member(g, "values")
+            )
+        })?;
         let mask = read_nullable_mask(g, values.len())?;
-        return Ok(Some(Column::NullableString(values.into_iter().zip(mask).map(|(v, m)| if m { None } else { Some(v) }).collect())));
+        return Ok(Some(Column::NullableString(
+            values
+                .into_iter()
+                .zip(mask)
+                .map(|(v, m)| if m { None } else { Some(v) })
+                .collect(),
+        )));
     }
     if encoding == "nullable-boolean" {
-        let values = ds.read_raw::<u8>().with_context(|| format!("{path}/values: reading boolean values"))?;
+        let values = ds
+            .read_raw::<u8>()
+            .with_context(|| format!("{path}/values: reading boolean values"))?;
         let mask = read_nullable_mask(g, values.len())?;
-        if values.iter().zip(&mask).any(|(&v, &m)| !m && v > 1) { bail!("{path}/values: invalid boolean value (expected 0 or 1)"); }
-        return Ok(Some(Column::NullableBool(values.into_iter().zip(mask).map(|(v,m)| if m { None } else { Some(v != 0) }).collect())));
+        if values.iter().zip(&mask).any(|(&v, &m)| !m && v > 1) {
+            bail!("{path}/values: invalid boolean value (expected 0 or 1)");
+        }
+        return Ok(Some(Column::NullableBool(
+            values
+                .into_iter()
+                .zip(mask)
+                .map(|(v, m)| if m { None } else { Some(v != 0) })
+                .collect(),
+        )));
     }
     // Unsigned 64-bit values above i64::MAX cannot fit our integer column.
     // Preserve the original digits instead of rounding them through f64.
@@ -943,15 +1052,27 @@ fn read_nullable(g: &Group) -> Result<Option<Column>> {
         let raw = ds.read_raw::<u64>()?;
         if raw.iter().any(|&v| v > i64::MAX as u64) {
             let mask = read_nullable_mask(g, raw.len())?;
-            eprintln!("WARNING sc_anndata: {path}/values contains u64 integers outside i64 range; preserving column as nullable strings");
-            return Ok(Some(Column::NullableString(raw.into_iter().zip(mask)
-                .map(|(v,m)| if m { None } else { Some(v.to_string()) }).collect())));
+            eprintln!(
+                "WARNING sc_anndata: {path}/values contains u64 integers outside i64 range; preserving column as nullable strings"
+            );
+            return Ok(Some(Column::NullableString(
+                raw.into_iter()
+                    .zip(mask)
+                    .map(|(v, m)| if m { None } else { Some(v.to_string()) })
+                    .collect(),
+            )));
         }
     }
     // Keep integers as integers: never pass a potentially large identifier through f64.
     let values = read_codes(&ds)?.ok_or_else(|| anyhow::anyhow!("{path}/values: expected signed integer dataset (i8/i16/i32/i64 or u8/u16/u32); found {}", describe_member(g, "values")))?;
     let mask = read_nullable_mask(g, values.len())?;
-    Ok(Some(Column::NullableI64(values.into_iter().zip(mask).map(|(v,m)| if m { None } else { Some(v) }).collect())))
+    Ok(Some(Column::NullableI64(
+        values
+            .into_iter()
+            .zip(mask)
+            .map(|(v, m)| if m { None } else { Some(v) })
+            .collect(),
+    )))
 }
 /// AnnData indexes can be plain string datasets or categorical groups.
 fn read_table_index(g: &Group, name: &str) -> Result<Vec<String>> {
@@ -961,27 +1082,62 @@ fn read_table_index(g: &Group, name: &str) -> Result<Vec<String>> {
     }
     match g.loc_type_by_name(name)? {
         LocationType::Dataset => {
-            let ds = g.dataset(name).with_context(|| format!("{path}: opening index dataset"))?;
-            read_strings(&ds)?
-                .ok_or_else(|| anyhow::anyhow!("{path}: expected string dataset; found {}", describe_member(g, name)))
+            let ds = g
+                .dataset(name)
+                .with_context(|| format!("{path}: opening index dataset"))?;
+            read_strings(&ds)?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{path}: expected string dataset; found {}",
+                    describe_member(g, name)
+                )
+            })
         }
         LocationType::Group => {
             let cat = g.group(name)?;
             if read_attr_string(&cat, "encoding-type").as_deref() == Some("nullable-string-array") {
-                let Some(Column::NullableString(values)) = read_nullable(&cat)? else { bail!("{path}: invalid nullable-string-array"); };
-                return values.into_iter().enumerate().map(|(row, value)| value.ok_or_else(|| anyhow::anyhow!("{path}: missing identifier at row {row}"))).collect();
+                let Some(Column::NullableString(values)) = read_nullable(&cat)? else {
+                    bail!("{path}: invalid nullable-string-array");
+                };
+                return values
+                    .into_iter()
+                    .enumerate()
+                    .map(|(row, value)| {
+                        value.ok_or_else(|| {
+                            anyhow::anyhow!("{path}: missing identifier at row {row}")
+                        })
+                    })
+                    .collect();
             }
             if !cat.link_exists("codes") || !cat.link_exists("categories") {
-                bail!("{path}: expected categorical group with codes and categories; found {}", describe_member(g, name));
+                bail!(
+                    "{path}: expected categorical group with codes and categories; found {}",
+                    describe_member(g, name)
+                );
             }
-            let codes_ds = cat.dataset("codes").with_context(||
-                format!("{path}/codes: expected integer dataset; found {}", describe_member(&cat, "codes")))?;
-            let categories_ds = cat.dataset("categories").with_context(||
-                format!("{path}/categories: expected string dataset; found {}", describe_member(&cat, "categories")))?;
-            let codes = read_codes(&codes_ds)?
-                .ok_or_else(|| anyhow::anyhow!("{path}/codes: expected integer codes; found {}", describe_member(&cat, "codes")))?;
-            let categories = read_strings(&categories_ds)?
-                .ok_or_else(|| anyhow::anyhow!("{path}/categories: expected string categories; found {}", describe_member(&cat, "categories")))?;
+            let codes_ds = cat.dataset("codes").with_context(|| {
+                format!(
+                    "{path}/codes: expected integer dataset; found {}",
+                    describe_member(&cat, "codes")
+                )
+            })?;
+            let categories_ds = cat.dataset("categories").with_context(|| {
+                format!(
+                    "{path}/categories: expected string dataset; found {}",
+                    describe_member(&cat, "categories")
+                )
+            })?;
+            let codes = read_codes(&codes_ds)?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{path}/codes: expected integer codes; found {}",
+                    describe_member(&cat, "codes")
+                )
+            })?;
+            let categories = read_strings(&categories_ds)?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{path}/categories: expected string categories; found {}",
+                    describe_member(&cat, "categories")
+                )
+            })?;
             codes.into_iter().enumerate().map(|(row, code)| {
                 if code < 0 || (code as usize) >= categories.len() {
                     bail!("{path}: index row {row} has categorical code {code}, but there are {} categories (index identifiers cannot be missing)", categories.len());
@@ -989,7 +1145,10 @@ fn read_table_index(g: &Group, name: &str) -> Result<Vec<String>> {
                 Ok(categories[code as usize].clone())
             }).collect()
         }
-        _ => bail!("{path}: expected string dataset or categorical group; found {}", describe_member(g, name)),
+        _ => bail!(
+            "{path}: expected string dataset or categorical group; found {}",
+            describe_member(g, name)
+        ),
     }
 }
 
@@ -1021,10 +1180,12 @@ fn read_table(file: &File, name: &str, warnings: &mut Vec<ReadWarning>) -> Resul
             warnings.push(ReadWarning::unsupported(path, "declared column is missing"));
             continue;
         }
-        let object_type = g.loc_type_by_name(&member)
+        let object_type = g
+            .loc_type_by_name(&member)
             .with_context(|| format!("{path}: inspecting HDF5 object type"))?;
         let col = if object_type == LocationType::Dataset {
-            let ds = g.dataset(&member)
+            let ds = g
+                .dataset(&member)
                 .with_context(|| format!("{path}: opening column dataset"))?;
             if let Some(values) = read_strings(&ds)? {
                 Some(Column::String(values))
@@ -1060,15 +1221,20 @@ fn read_table(file: &File, name: &str, warnings: &mut Vec<ReadWarning>) -> Resul
                 None
             }
         } else if object_type == LocationType::Group {
-            let group = g.group(&member)
+            let group = g
+                .group(&member)
                 .with_context(|| format!("{path}: opening categorical group"))?;
-            if let Some(nullable) = read_nullable(&group).with_context(|| format!("{path}: decoding nullable column"))? {
+            if let Some(nullable) = read_nullable(&group)
+                .with_context(|| format!("{path}: decoding nullable column"))?
+            {
                 Some(nullable)
             } else if group.link_exists("codes") && group.link_exists("categories") {
                 decode_categorical(
-                    &group.dataset("codes")
+                    &group
+                        .dataset("codes")
                         .with_context(|| format!("{path}/codes: expected dataset"))?,
-                    &group.dataset("categories")
+                    &group
+                        .dataset("categories")
                         .with_context(|| format!("{path}/categories: expected dataset"))?,
                     group
                         .attr("ordered")
@@ -1076,7 +1242,8 @@ fn read_table(file: &File, name: &str, warnings: &mut Vec<ReadWarning>) -> Resul
                         .and_then(|a| a.read_scalar::<u8>().ok())
                         .unwrap_or(0)
                         != 0,
-                ).with_context(|| format!("{path}: decoding categorical column"))?
+                )
+                .with_context(|| format!("{path}: decoding categorical column"))?
             } else {
                 None
             }
@@ -1096,7 +1263,10 @@ fn read_table(file: &File, name: &str, warnings: &mut Vec<ReadWarning>) -> Resul
         } else {
             warnings.push(ReadWarning::unsupported(
                 path,
-                format!("column encoding not decoded; found {}", describe_member(&g, &member)),
+                format!(
+                    "column encoding not decoded; found {}",
+                    describe_member(&g, &member)
+                ),
             ));
         }
     }
@@ -1106,8 +1276,10 @@ fn read_string_dataset(g: &Group, name: &str) -> Result<Option<Vec<String>>> {
     if !g.link_exists(name) {
         return Ok(None);
     }
-    read_strings(&g.dataset(name)
-        .with_context(|| format!("{}/{}: expected string dataset", g.name(), name))?)
+    read_strings(
+        &g.dataset(name)
+            .with_context(|| format!("{}/{}: expected string dataset", g.name(), name))?,
+    )
 }
 
 #[cfg(test)]
@@ -1177,19 +1349,38 @@ mod tests {
         for encoding in ["csr_matrix", "csc_matrix"] {
             for width in ["i32", "u32", "i64", "u64"] {
                 let path = std::env::temp_dir().join(format!(
-                    "sc_anndata_sparse_{encoding}_{width}_{}.h5ad", std::process::id()
+                    "sc_anndata_sparse_{encoding}_{width}_{}.h5ad",
+                    std::process::id()
                 ));
                 {
                     let file = File::create(&path)?;
                     let group = file.create_group("X")?;
                     attr_str(&group, "encoding-type", encoding)?;
-                    group.new_attr::<i64>().shape(2).create("shape")?.write(&[2, 3])?;
-                    let ptr = if encoding == "csr_matrix" { vec![0, 2, 3] } else { vec![0, 1, 2, 3] };
-                    let idx = if encoding == "csr_matrix" { vec![0, 2, 1] } else { vec![0, 1, 0] };
+                    group
+                        .new_attr::<i64>()
+                        .shape(2)
+                        .create("shape")?
+                        .write(&[2, 3])?;
+                    let ptr = if encoding == "csr_matrix" {
+                        vec![0, 2, 3]
+                    } else {
+                        vec![0, 1, 2, 3]
+                    };
+                    let idx = if encoding == "csr_matrix" {
+                        vec![0, 2, 1]
+                    } else {
+                        vec![0, 1, 0]
+                    };
                     macro_rules! write_width {
                         ($ty:ty) => {{
-                            group.new_dataset_builder().with_data(&ptr.iter().map(|&v| v as $ty).collect::<Vec<_>>()).create("indptr")?;
-                            group.new_dataset_builder().with_data(&idx.iter().map(|&v| v as $ty).collect::<Vec<_>>()).create("indices")?;
+                            group
+                                .new_dataset_builder()
+                                .with_data(&ptr.iter().map(|&v| v as $ty).collect::<Vec<_>>())
+                                .create("indptr")?;
+                            group
+                                .new_dataset_builder()
+                                .with_data(&idx.iter().map(|&v| v as $ty).collect::<Vec<_>>())
+                                .create("indices")?;
                         }};
                     }
                     match width {
@@ -1198,20 +1389,31 @@ mod tests {
                         "i64" => write_width!(i64),
                         _ => write_width!(u64),
                     }
-                    group.new_dataset_builder().with_data(&[1f32, 2., 3.]).create("data")?;
+                    group
+                        .new_dataset_builder()
+                        .with_data(&[1f32, 2., 3.])
+                        .create("data")?;
                 }
                 let file = File::open(&path)?;
                 let mut warnings = Vec::new();
                 let matrix = read_matrix(&file, "X", &mut warnings)?.expect("sparse X");
-                let Matrix::CsrF32(matrix) = matrix else { panic!("expected CSR") };
+                let Matrix::CsrF32(matrix) = matrix else {
+                    panic!("expected CSR")
+                };
                 assert_eq!(matrix.nnz(), 3);
                 std::fs::remove_file(path)?;
             }
         }
-        let path = std::env::temp_dir().join(format!("sc_anndata_writer_i32_{}.h5ad", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("sc_anndata_writer_i32_{}.h5ad", std::process::id()));
         {
             let file = File::create(&path)?;
-            let matrix = Matrix::CsrF32(CsMat::new((2, 3), vec![0, 2, 3], vec![0, 2, 1], vec![1f32, 2., 3.]));
+            let matrix = Matrix::CsrF32(CsMat::new(
+                (2, 3),
+                vec![0, 2, 3],
+                vec![0, 2, 1],
+                vec![1f32, 2., 3.],
+            ));
             write_matrix(&file, "X", &matrix)?;
             let group = file.group("X")?;
             assert!(group.dataset("indices")?.dtype()?.is::<i32>());
@@ -1223,7 +1425,8 @@ mod tests {
 
     #[test]
     fn primitive_column_roundtrip_preserves_types() -> Result<()> {
-        let p = std::env::temp_dir().join(format!("sc_anndata_primitives_{}.h5ad", std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("sc_anndata_primitives_{}.h5ad", std::process::id()));
         let mut obs = Table::new("_index", vec!["a".into(), "b".into()]);
         obs.add_column("flag", Column::Bool(vec![true, false]))?;
         obs.add_column("vdj_available", Column::U64(vec![1, 0]))?;
@@ -1237,15 +1440,21 @@ mod tests {
         obs.add_column("u32", Column::U32(vec![0, u32::MAX]))?;
         obs.add_column("f32", Column::F32(vec![1.5, 2.5]))?;
         let data = AnnData {
-            x: Matrix::DenseF32(Array2::zeros((2, 1))), obs,
+            x: Matrix::DenseF32(Array2::zeros((2, 1))),
+            obs,
             var: Table::new("_index", vec!["g".into()]),
-            obsm: BTreeMap::new(), layers: BTreeMap::new(),
+            obsm: BTreeMap::new(),
+            layers: BTreeMap::new(),
         };
         data.write_h5ad(&p)?;
         let read = AnnData::read_h5ad(&p)?;
         for (name, expected) in &data.obs.columns {
             let actual = read.data.obs.columns.get(name).expect(name);
-            assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "column {name}");
+            assert_eq!(
+                format!("{actual:?}"),
+                format!("{expected:?}"),
+                "column {name}"
+            );
         }
         std::fs::remove_file(p)?;
         Ok(())
@@ -1314,17 +1523,37 @@ mod nullable_interchange_tests {
     use super::*;
     #[test]
     fn nullable_columns_and_index_roundtrip() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("sc_anndata_nullable_{}.h5ad", std::process::id()));
-        let mut obs = Table::new("_index", vec!["cell1".into(), "cell2".into(), "cell3".into()]);
-        obs.add_column("text", Column::NullableString(vec![Some("NA".into()), Some("".into()), None]))?;
-        obs.add_column("number", Column::NullableI64(vec![Some(i64::MAX), None, Some(0)]))?;
-        obs.add_column("flag", Column::NullableBool(vec![Some(true), None, Some(false)]))?;
-        let data = AnnData { x: Matrix::DenseF32(Array2::zeros((3, 1))), obs,
-            var: Table::new("_index", vec!["TP53".into()]), obsm: BTreeMap::new(), layers: BTreeMap::new() };
+        let path =
+            std::env::temp_dir().join(format!("sc_anndata_nullable_{}.h5ad", std::process::id()));
+        let mut obs = Table::new(
+            "_index",
+            vec!["cell1".into(), "cell2".into(), "cell3".into()],
+        );
+        obs.add_column(
+            "text",
+            Column::NullableString(vec![Some("NA".into()), Some("".into()), None]),
+        )?;
+        obs.add_column(
+            "number",
+            Column::NullableI64(vec![Some(i64::MAX), None, Some(0)]),
+        )?;
+        obs.add_column(
+            "flag",
+            Column::NullableBool(vec![Some(true), None, Some(false)]),
+        )?;
+        let data = AnnData {
+            x: Matrix::DenseF32(Array2::zeros((3, 1))),
+            obs,
+            var: Table::new("_index", vec!["TP53".into()]),
+            obsm: BTreeMap::new(),
+            layers: BTreeMap::new(),
+        };
         data.write_h5ad(&path)?;
         let loaded = AnnData::read_h5ad(&path)?;
         match loaded.data.obs.columns.get("text") {
-            Some(Column::NullableString(v)) => assert_eq!(v, &vec![Some("NA".into()), Some("".into()), None]),
+            Some(Column::NullableString(v)) => {
+                assert_eq!(v, &vec![Some("NA".into()), Some("".into()), None])
+            }
             other => panic!("unexpected text column: {other:?}"),
         }
         match loaded.data.obs.columns.get("number") {
@@ -1340,7 +1569,10 @@ mod nullable_interchange_tests {
     }
     #[test]
     fn nullable_string_obs_index() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("sc_anndata_nullable_index_{}.h5ad", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "sc_anndata_nullable_index_{}.h5ad",
+            std::process::id()
+        ));
         {
             let f = File::create(&path)?;
             let g = f.create_group("obs")?;
@@ -1363,14 +1595,42 @@ mod column_access_tests {
     #[test]
     fn every_variant_has_consistent_access_and_null_semantics() {
         let cases = [
-            (Column::String(vec!["NA".into(), "".into()]), Some("NA"), Some("")),
-            (Column::NullableString(vec![Some("NA".into()), None]), Some("NA"), None),
-            (Column::I64(vec![i64::MAX, 0]), Some("9223372036854775807"), Some("0")),
-            (Column::NullableI64(vec![Some(i64::MAX), None]), Some("9223372036854775807"), None),
+            (
+                Column::String(vec!["NA".into(), "".into()]),
+                Some("NA"),
+                Some(""),
+            ),
+            (
+                Column::NullableString(vec![Some("NA".into()), None]),
+                Some("NA"),
+                None,
+            ),
+            (
+                Column::I64(vec![i64::MAX, 0]),
+                Some("9223372036854775807"),
+                Some("0"),
+            ),
+            (
+                Column::NullableI64(vec![Some(i64::MAX), None]),
+                Some("9223372036854775807"),
+                None,
+            ),
             (Column::Bool(vec![true, false]), Some("true"), Some("false")),
-            (Column::NullableBool(vec![Some(false), None]), Some("false"), None),
+            (
+                Column::NullableBool(vec![Some(false), None]),
+                Some("false"),
+                None,
+            ),
             (Column::F64(vec![1.5, f64::NAN]), Some("1.5"), Some("NaN")),
-            (Column::Categorical { categories: vec!["NA".into(), "".into()], codes: vec![0, -1], ordered: false }, Some("NA"), None),
+            (
+                Column::Categorical {
+                    categories: vec!["NA".into(), "".into()],
+                    codes: vec![0, -1],
+                    ordered: false,
+                },
+                Some("NA"),
+                None,
+            ),
         ];
         for (column, first, second) in cases {
             assert_eq!(column.len(), 2);
@@ -1382,7 +1642,11 @@ mod column_access_tests {
             assert_eq!(column.get_str(usize::MAX), None);
             assert_eq!(column.get_f64(usize::MAX), None);
         }
-        let categories = Column::Categorical { categories: vec!["NA".into(), "".into()], codes: vec![0, 1, -1, 99], ordered: false };
+        let categories = Column::Categorical {
+            categories: vec!["NA".into(), "".into()],
+            codes: vec![0, 1, -1, 99],
+            ordered: false,
+        };
         assert_eq!(categories.get_str(0), Some("NA"));
         assert_eq!(categories.get_str(1), Some(""));
         assert_eq!(categories.get_str(2), None);
@@ -1399,10 +1663,18 @@ mod column_access_tests {
         assert_eq!(Column::I64(vec![42]).get_f64(0), Some(42.0));
         assert_eq!(Column::Bool(vec![false, true]).get_f64(1), Some(1.0));
         assert_eq!(Column::NullableI64(vec![None]).get_f64(0), None);
-        assert_eq!(Column::NullableBool(vec![Some(false)]).get_f64(0), Some(0.0));
+        assert_eq!(
+            Column::NullableBool(vec![Some(false)]).get_f64(0),
+            Some(0.0)
+        );
         assert_eq!(Column::String(vec!["42".into()]).get_f64(0), None);
         assert_eq!(Column::F64(vec![f64::NAN]).get_f64(0), None);
         assert!(Column::F64(vec![f64::NAN]).is_null(0));
-        assert_eq!(Column::NullableString(vec![Some("NA".into())]).get_string(0).as_deref(), Some("NA"));
+        assert_eq!(
+            Column::NullableString(vec![Some("NA".into())])
+                .get_string(0)
+                .as_deref(),
+            Some("NA")
+        );
     }
 }

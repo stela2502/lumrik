@@ -217,3 +217,78 @@ all desired collections together. Duplicate set names are rejected.
 **Interpretation:** MSigDB membership is not proof of a direct TP53 target,
 TF binding, regulation direction, or a cell-specific effect. The source GMT
 description is retained; biological evidence must be checked separately.
+
+## Ommverse Query Grammar (OQG), initial implementation
+
+Discover the supported operations with `ommverse grammar describe`, and export
+an editable default grammar with `ommverse grammar export > annotation.yaml`.
+The existing `query` command is unchanged.
+
+```sh
+ommverse grammar check --grammar annotation.yaml --ommverse human.ommverse --offline
+ommverse annotate --bed peaks.bed --ommverse human.ommverse --grammar annotation.yaml --output annotated.tsv
+```
+
+Preflight prepares the reference selections before opening the input BED. The
+output includes a long TSV, `annotated.statistics.tsv` and `annotated.resolved.yaml`.
+BED coordinates are zero-based half-open. Original additional BED columns are
+retained in `bed_extra_yaml`; region IDs are based on physical input line number.
+Unknown chromosomes fail explicitly. Chromosome bounds are checked when the
+reference twoBit is accessible. Results are ordered by query and genomic position.
+
+Example comparing an assembly-matched published peak file:
+
+```yaml
+version: 1
+sources:
+  published:
+    path: published.bed.gz
+    assembly: hg38
+    metadata:
+      histone_mark: H3K27me3
+      experiment_id: example
+queries:
+  - name: concordance
+    source: published
+    feature: peak
+    filter:
+      histone_mark: H3K27me3
+    summarize:
+      group_by: [experiment_id]
+      metrics: [input_count, reference_count, input_matched_count, reference_matched_count, input_coverage_bp, reference_coverage_bp, intersection_bp, input_coverage_fraction, reference_coverage_fraction, jaccard, dice]
+```
+
+Coverage metrics merge overlapping intervals within each set before calculating
+intersection. Fold enrichment requires an explicit `background_bp` and assumes
+both sets lie entirely within that eligible territory; it does not mask regions.
+Zero denominators are reported as NA. Published peaks are not ground truth.
+
+Detailed ENCODE4 rPeaks can be selected with `source: encode4`, `feature: rpeak`,
+`filter: {factor: CTCF}`. The cached BigBed is read using the existing reader;
+missing resources use the existing source manifest (`sources.yaml`) and download
+helper. Unknown-size downloads require `--yes`; `--offline` forbids them.
+The rPeak collection is not a histone-mark/biosample experiment catalog.
+
+Initial limitations: the executor materializes selected features and input
+regions and uses a sorted sweep. It does not yet support on-demand per-region
+BigBed queries, automatic ENCODE histone experiment discovery, BigWig signals,
+biotypes, chained biological traversal, permutation tests, multiple-testing
+correction, or interactive download size/disk-space checks. Unsupported grammar
+fields are rejected rather than silently ignored. Gene identifiers are internal
+reference IDs; transcript names are the retained primary names.
+
+### Discover registered operations
+
+Use `ommverse grammar describe --help` for the discovery interface.
+`ommverse grammar describe` lists the registered operations and their descriptions.
+Select a category (`feature`, `relation`, `metric`) or a specific operation:
+
+```sh
+ommverse grammar describe feature promoter
+ommverse grammar describe relation nearby
+ommverse grammar describe metric jaccard
+```
+
+These descriptions and examples come from the same registered operation
+objects used for preflight and execution. Examples are query fragments;
+insert them into a named query in an exported grammar.

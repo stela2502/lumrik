@@ -8,9 +8,12 @@ use rust_htslib::bam::record::{Aux, Record};
 pub fn set_transcript_assignment(record: &mut Record, transcript_name: &str) -> Result<()> {
     anyhow::ensure!(!transcript_name.is_empty(), "empty transcript name");
     if record.aux(b"TX").is_ok() {
-        record.remove_aux(b"TX").context("removing previous TX assignment")?;
+        record
+            .remove_aux(b"TX")
+            .context("removing previous TX assignment")?;
     }
-    record.push_aux(b"TX", Aux::String(transcript_name))
+    record
+        .push_aux(b"TX", Aux::String(transcript_name))
         .context("adding discovered transcript TX assignment")?;
     Ok(())
 }
@@ -22,8 +25,14 @@ mod tests {
     fn writes_and_replaces_transcript_tag() {
         let mut record = Record::new();
         set_transcript_assignment(&mut record, "TP53_205_mod_ex5_del").unwrap();
-        assert!(matches!(record.aux(b"TX").unwrap(), Aux::String("TP53_205_mod_ex5_del")));
+        assert!(matches!(
+            record.aux(b"TX").unwrap(),
+            Aux::String("TP53_205_mod_ex5_del")
+        ));
         set_transcript_assignment(&mut record, "TP53_205_mod_ex5_add_101_150").unwrap();
-        assert!(matches!(record.aux(b"TX").unwrap(), Aux::String("TP53_205_mod_ex5_add_101_150")));
+        assert!(matches!(
+            record.aux(b"TX").unwrap(),
+            Aux::String("TP53_205_mod_ex5_add_101_150")
+        ));
     }
 }

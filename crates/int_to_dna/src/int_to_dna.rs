@@ -313,8 +313,15 @@ impl IntToDna {
         for i in 0..8 {
             let base = ((seed >> (2 * i)) & 3) as u8;
             seen |= 1 << base;
-            if base == previous { run += 1; } else { run = 1; previous = base; }
-            if run >= 4 { return false; }
+            if base == previous {
+                run += 1;
+            } else {
+                run = 1;
+                previous = base;
+            }
+            if run >= 4 {
+                return false;
+            }
         }
         seen.count_ones() >= 3
     }
@@ -322,23 +329,33 @@ impl IntToDna {
     /// Select the first informative window in each packed frame from either end.
     pub fn overlap_seeds(&self) -> Vec<(usize, u16)> {
         let mut seeds = Vec::with_capacity(8);
-        let Some(last) = self.size.checked_sub(8) else { return seeds; };
+        let Some(last) = self.size.checked_sub(8) else {
+            return seeds;
+        };
         for frame in 0..4 {
-            if frame > last { break; }
+            if frame > last {
+                break;
+            }
             for reverse in [false, true] {
                 let mut pos = if reverse { last - frame } else { frame };
                 loop {
                     let seed = self.packed_u16_at(pos).unwrap();
                     if Self::informative_seed(seed) {
-                        if !seeds.contains(&(pos, seed)) { seeds.push((pos, seed)); }
+                        if !seeds.contains(&(pos, seed)) {
+                            seeds.push((pos, seed));
+                        }
                         break;
                     }
                     if reverse {
-                        let Some(next) = pos.checked_sub(4) else { break; };
+                        let Some(next) = pos.checked_sub(4) else {
+                            break;
+                        };
                         pos = next;
                     } else {
                         pos += 4;
-                        if pos > last { break; }
+                        if pos > last {
+                            break;
+                        }
                     }
                 }
             }
@@ -348,20 +365,38 @@ impl IntToDna {
 
     /// Candidate offsets from informative eight-base seeds in both directions.
     pub fn overlap_offsets(&self, other: &Self, min_overlap: usize) -> Vec<isize> {
-        self.overlap_offsets_with_seeds(other, min_overlap, &self.overlap_seeds(), &other.overlap_seeds())
+        self.overlap_offsets_with_seeds(
+            other,
+            min_overlap,
+            &self.overlap_seeds(),
+            &other.overlap_seeds(),
+        )
     }
 
-    pub fn overlap_offsets_with_seeds(&self, other: &Self, min_overlap: usize, self_seeds: &[(usize, u16)], other_seeds: &[(usize, u16)]) -> Vec<isize> {
+    pub fn overlap_offsets_with_seeds(
+        &self,
+        other: &Self,
+        min_overlap: usize,
+        self_seeds: &[(usize, u16)],
+        other_seeds: &[(usize, u16)],
+    ) -> Vec<isize> {
         let mut offsets = Vec::new();
         for (b, seeds, reverse) in [(other, self_seeds, false), (self, other_seeds, true)] {
             for (i, bytes) in b.u8_encoded.windows(2).enumerate() {
-                if i * 4 + 8 > b.size { break; }
+                if i * 4 + 8 > b.size {
+                    break;
+                }
                 let word = u16::from_le_bytes([bytes[0], bytes[1]]);
                 for &(start, seed) in seeds {
-                    if word != seed { continue; }
+                    if word != seed {
+                        continue;
+                    }
                     let offset = start as isize - (4 * i) as isize;
                     let offset = if reverse { -offset } else { offset };
-                    if self.overlap_bounds(other, offset).is_some_and(|(_, _, n)| n >= min_overlap) {
+                    if self
+                        .overlap_bounds(other, offset)
+                        .is_some_and(|(_, _, n)| n >= min_overlap)
+                    {
                         offsets.push(offset);
                     }
                 }
@@ -375,16 +410,23 @@ impl IntToDna {
     /// Require non-overlapping informative windows on both sides of a placement.
     /// A repetitive tail cannot supply the required evidence by itself.
     pub fn informative_overlap(&self, other: &Self, offset: isize, required: usize) -> bool {
-        let Some((a, b, n)) = self.overlap_bounds(other, offset) else { return false; };
+        let Some((a, b, n)) = self.overlap_bounds(other, offset) else {
+            return false;
+        };
         let mut i = 0;
         let mut informative = 0;
         while i + 8 <= n {
             if Self::informative_seed(self.packed_u16_at(a + i).unwrap())
-                && Self::informative_seed(other.packed_u16_at(b + i).unwrap()) {
+                && Self::informative_seed(other.packed_u16_at(b + i).unwrap())
+            {
                 informative += 8;
-                if informative >= required { return true; }
+                if informative >= required {
+                    return true;
+                }
                 i += 8;
-            } else { i += 1; }
+            } else {
+                i += 1;
+            }
         }
         false
     }
@@ -403,19 +445,28 @@ impl IntToDna {
 
     /// Verify the entire overlap, stopping once the mismatch budget is exceeded.
     /// Returns (overlapping bases, mismatches); padding is never compared.
-    pub fn overlap_mismatches(&self, other: &Self, offset: isize, max_mismatches: usize) -> Option<(usize, usize)> {
+    pub fn overlap_mismatches(
+        &self,
+        other: &Self,
+        offset: isize,
+        max_mismatches: usize,
+    ) -> Option<(usize, usize)> {
         let (a, b, n) = self.overlap_bounds(other, offset)?;
         let mut mismatches = 0;
         let mut i = 0;
         while i + 4 <= n {
             let diff = self.packed_u8_at(a + i)? ^ other.packed_u8_at(b + i)?;
             mismatches += ((diff | (diff >> 1)) & 0x55).count_ones() as usize;
-            if mismatches > max_mismatches { return None; }
+            if mismatches > max_mismatches {
+                return None;
+            }
             i += 4;
         }
         while i < n {
             mismatches += usize::from(self.overlap_base(a + i) != other.overlap_base(b + i));
-            if mismatches > max_mismatches { return None; }
+            if mismatches > max_mismatches {
+                return None;
+            }
             i += 1;
         }
         Some((n, mismatches))
@@ -427,18 +478,22 @@ impl IntToDna {
     pub fn potential_overlap_gap(&self, other: &Self, offsets: &[isize]) -> Option<usize> {
         let mut runs = Vec::new();
         for &offset in offsets {
-            let Some((a, b, n)) = self.overlap_bounds(other, offset) else { continue; };
+            let Some((a, b, n)) = self.overlap_bounds(other, offset) else {
+                continue;
+            };
             let mut start = 0;
             for i in 0..=n {
-                if i == n || self.overlap_base(a+i) != other.overlap_base(b+i) {
-                    if i-start >= 12 { runs.push((a+start, b+start, a+i, b+i, offset)); }
-                    start = i+1;
+                if i == n || self.overlap_base(a + i) != other.overlap_base(b + i) {
+                    if i - start >= 12 {
+                        runs.push((a + start, b + start, a + i, b + i, offset));
+                    }
+                    start = i + 1;
                 }
             }
         }
-        for &(a0,b0,_,_,o) in &runs {
-            for &(_,_,ae,be,p) in &runs {
-                if o != p && a0 >= ae && b0 >= be && a0-ae <= 6 && b0-be <= 6 {
+        for &(a0, b0, _, _, o) in &runs {
+            for &(_, _, ae, be, p) in &runs {
+                if o != p && a0 >= ae && b0 >= be && a0 - ae <= 6 && b0 - be <= 6 {
                     return Some(o.abs_diff(p));
                 }
             }
@@ -1049,7 +1104,8 @@ mod packed_overlap_tests {
 
     #[test]
     fn repetitive_tails_do_not_seed_or_validate_overlap() {
-        let a = IntToDna::try_new(b"ACGTCGATGCTAGCATCGTACGATGCTACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC").unwrap();
+        let a = IntToDna::try_new(b"ACGTCGATGCTAGCATCGTACGATGCTACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
+            .unwrap();
         let b = IntToDna::try_new(b"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCGATCGTAC").unwrap();
         assert!(!a.informative_overlap(&b, 28, 24));
         let core = IntToDna::try_new(b"ACGTCGATGCTAGCATCGTACGATGCTA").unwrap();

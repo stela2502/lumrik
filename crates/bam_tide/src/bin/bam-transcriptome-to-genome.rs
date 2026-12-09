@@ -36,7 +36,7 @@
 //! ```
 
 use anyhow::{Context, Result};
-use lumrik_clap::{Parser, ReadableFile, OutputFile};
+use lumrik_clap::{OutputFile, Parser, ReadableFile};
 use rust_htslib::bam;
 use rust_htslib::bam::{Read, Reader, Writer};
 
@@ -85,7 +85,9 @@ fn run(cli: Cli) -> Result<()> {
         anyhow::bail!("--threads must be at least 1");
     }
 
-    cli.out.prepare().with_context(|| format!("preparing --out {}", cli.out.display()))?;
+    cli.out
+        .prepare()
+        .with_context(|| format!("preparing --out {}", cli.out.display()))?;
 
     let mut reader = Reader::from_path(&cli.bam)
         .with_context(|| format!("opening input BAM/SAM/CRAM {}", cli.bam.display()))?;

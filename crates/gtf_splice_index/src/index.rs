@@ -274,12 +274,20 @@ impl fmt::Display for SpliceIndex {
             };
 
             // Count distinct genes requiring ExonMask::Large (>32 exon units).
-            let large = uniq_genes.iter().filter(|&&gene_id| {
-                let gene = &self.genes[gene_id];
-                crate::exon_catalog::GeneExonCatalog::from_transcripts(
-                    gene.transcript_ids().iter().map(|&id| &self.transcripts[id]),
-                ).units.len() > 32
-            }).count();
+            let large = uniq_genes
+                .iter()
+                .filter(|&&gene_id| {
+                    let gene = &self.genes[gene_id];
+                    crate::exon_catalog::GeneExonCatalog::from_transcripts(
+                        gene.transcript_ids()
+                            .iter()
+                            .map(|&id| &self.transcripts[id]),
+                    )
+                    .units
+                    .len()
+                        > 32
+                })
+                .count();
 
             writeln!(
                 f,
@@ -337,17 +345,24 @@ impl SpliceIndex {
             catalogue.sort_unstable_by_key(|b| (b.start, b.end));
             catalogue.dedup();
         }
-        self.transcript_exon_masks = self.transcripts.iter().map(|tx| {
-            let catalogue = &self.gene_exon_catalogues[tx.gene_id];
-            if catalogue.len() > 64 { return None; }
-            let mut mask = 0u64;
-            for exon in tx.exons() {
-                let bit = catalogue.binary_search_by_key(&(exon.start, exon.end), |b| (b.start, b.end))
-                    .expect("transcript exon missing from gene catalogue");
-                mask |= 1u64 << bit;
-            }
-            Some(mask)
-        }).collect();
+        self.transcript_exon_masks = self
+            .transcripts
+            .iter()
+            .map(|tx| {
+                let catalogue = &self.gene_exon_catalogues[tx.gene_id];
+                if catalogue.len() > 64 {
+                    return None;
+                }
+                let mut mask = 0u64;
+                for exon in tx.exons() {
+                    let bit = catalogue
+                        .binary_search_by_key(&(exon.start, exon.end), |b| (b.start, b.end))
+                        .expect("transcript exon missing from gene catalogue");
+                    mask |= 1u64 << bit;
+                }
+                Some(mask)
+            })
+            .collect();
     }
 
     /// Gene-wide exon catalogue; bit N corresponds to element N.
@@ -356,7 +371,10 @@ impl SpliceIndex {
     }
 
     pub fn transcript_exon_mask(&self, transcript_id: TranscriptId) -> Option<u64> {
-        self.transcript_exon_masks.get(transcript_id).copied().flatten()
+        self.transcript_exon_masks
+            .get(transcript_id)
+            .copied()
+            .flatten()
     }
 
     /// Return the gene-wide exon bits overlapped by a read. An exon is
@@ -364,7 +382,9 @@ impl SpliceIndex {
     /// None means the gene exceeds the 64-bit representation.
     pub fn observed_exon_mask(&self, gene_id: GeneId, read: &SplicedRead) -> Option<u64> {
         let catalogue = self.gene_exon_catalogues.get(gene_id)?;
-        if catalogue.len() > 64 { return None; }
+        if catalogue.len() > 64 {
+            return None;
+        }
         let mut mask = 0u64;
         for (bit, exon) in catalogue.iter().enumerate() {
             if read.blocks.iter().any(|block| block.overlaps(*exon)) {
@@ -441,8 +461,11 @@ impl SpliceIndex {
         let exons = normalized.as_slice();
         if let Some(&id) = self.transcript_by_name.get(transcript_name) {
             let tx = &self.transcripts[id];
-            if self.chr_names[tx.chr_id] != chr_name || tx.strand != strand || tx.exons() != exons ||
-                self.genes[tx.gene_id].primary_name() != Some(gene_name) {
+            if self.chr_names[tx.chr_id] != chr_name
+                || tx.strand != strand
+                || tx.exons() != exons
+                || self.genes[tx.gene_id].primary_name() != Some(gene_name)
+            {
                 let existing_gene = self.genes[tx.gene_id].primary_name().unwrap_or("<unnamed>");
                 let existing_chr = &self.chr_names[tx.chr_id];
                 let same_chr = existing_chr == chr_name;
@@ -476,7 +499,9 @@ impl SpliceIndex {
         };
         let id = self.transcripts.len();
         let mut tx = Transcript::new(id, gene_id, transcript_name, chr_id, strand);
-        for exon in exons { tx.add_exon(*exon); }
+        for exon in exons {
+            tx.add_exon(*exon);
+        }
         let (start, end) = tx.finalize();
         self.transcripts.push(tx);
         self.genes[gene_id].add_transcript(id);
@@ -484,7 +509,8 @@ impl SpliceIndex {
         self.tx_span_end.push(end);
         self.chr_buckets[chr_id].add_span(id, start, end);
         self.chr_buckets[chr_id].finalize_by_start(&self.tx_span_start, &self.tx_span_end);
-        self.transcript_by_name.insert(transcript_name.to_owned(), id);
+        self.transcript_by_name
+            .insert(transcript_name.to_owned(), id);
         self.rebuild_exon_masks();
         Ok(id)
     }
@@ -496,7 +522,9 @@ impl SpliceIndex {
         let mut rejected_conflicts = 0usize;
         for tx in &source.transcripts {
             let name = tx.primary_name().context("unnamed source transcript")?;
-            let gene = source.genes[tx.gene_id].primary_name().context("unnamed source gene")?;
+            let gene = source.genes[tx.gene_id]
+                .primary_name()
+                .context("unnamed source gene")?;
             let chr = &source.chr_names[tx.chr_id];
             // Names of novel splice events describe a junction, not an entire
             // transcript. Different reference isoforms can reconstruct different
@@ -506,10 +534,14 @@ impl SpliceIndex {
                     let existing = &self.transcripts[id];
                     let existing_gene = self.genes[existing.gene_id].primary_name();
                     let existing_chr = &self.chr_names[existing.chr_id];
-                    if existing_gene != Some(gene) || existing_chr != chr || existing.strand != tx.strand {
+                    if existing_gene != Some(gene)
+                        || existing_chr != chr
+                        || existing.strand != tx.strand
+                    {
                         anyhow::bail!(
                             "conflicting novel splice event identity {name}: existing gene={existing_gene:?} chr={existing_chr} strand={:?}; incoming gene={gene} chr={chr} strand={:?}",
-                            existing.strand, tx.strand,
+                            existing.strand,
+                            tx.strand,
                         );
                     }
                     if existing.exons() != tx.exons() {
@@ -517,7 +549,8 @@ impl SpliceIndex {
                         if structural_conflicts <= 5 {
                             eprintln!(
                                 "[gtf_splice_index] merging event {name} with different representative exon structures: existing={:?}, incoming={:?}; retaining existing structure and merging evidence",
-                                existing.exons(), tx.exons(),
+                                existing.exons(),
+                                tx.exons(),
                             );
                         }
                     }
@@ -528,11 +561,18 @@ impl SpliceIndex {
             } else {
                 match self.insert_novel_transcript(gene, name, chr, tx.strand, tx.exons()) {
                     Ok(id) => id,
-                    Err(err) if err.to_string().contains("conflicting novel transcript identity") => {
+                    Err(err)
+                        if err
+                            .to_string()
+                            .contains("conflicting novel transcript identity") =>
+                    {
                         rejected_conflicts += 1;
                         if rejected_conflicts <= 20 {
                             eprintln!("[gtf_splice_index] WARNING: {err:#}");
-                            eprintln!("  Action: omit source transcript ID {} from remapping", tx.id);
+                            eprintln!(
+                                "  Action: omit source transcript ID {} from remapping",
+                                tx.id
+                            );
                         }
                         continue;
                     }
@@ -542,7 +582,9 @@ impl SpliceIndex {
             mapping.insert(tx.id as u64, destination as u64);
         }
         if rejected_conflicts > 0 {
-            eprintln!("[gtf_splice_index] WARNING: rejected {rejected_conflicts} conflicting novel-transcript identities during index merge (first 20 detailed)");
+            eprintln!(
+                "[gtf_splice_index] WARNING: rejected {rejected_conflicts} conflicting novel-transcript identities during index merge (first 20 detailed)"
+            );
         }
         if structural_conflicts > 0 {
             eprintln!(
@@ -565,16 +607,25 @@ impl SpliceIndex {
     ) -> Option<crate::exon_catalog::UmiTranscriptMatch> {
         let gene = self.genes.get(gene_id)?;
         let catalogue = self.gene_exon_catalog(gene_id)?;
-        Some(catalogue.resolve_umi(
-            observed,
-            gene.transcript_ids().iter().filter_map(|&id| self.transcripts.get(id)),
-        ))
+        Some(
+            catalogue.resolve_umi(
+                observed,
+                gene.transcript_ids()
+                    .iter()
+                    .filter_map(|&id| self.transcripts.get(id)),
+            ),
+        )
     }
 
-    pub fn gene_exon_catalog(&self, gene_id: GeneId) -> Option<crate::exon_catalog::GeneExonCatalog> {
+    pub fn gene_exon_catalog(
+        &self,
+        gene_id: GeneId,
+    ) -> Option<crate::exon_catalog::GeneExonCatalog> {
         let gene = self.genes.get(gene_id)?;
         Some(crate::exon_catalog::GeneExonCatalog::from_transcripts(
-            gene.transcript_ids().iter().filter_map(|&id| self.transcripts.get(id))
+            gene.transcript_ids()
+                .iter()
+                .filter_map(|&id| self.transcripts.get(id)),
         ))
     }
 
@@ -1114,15 +1165,27 @@ impl SpliceIndex {
             match best_rank {
                 None => {
                     best_rank = Some(rank);
-                    winners.push(TranscriptMatch { transcript_id: tx_id, transcript: tx, hit });
+                    winners.push(TranscriptMatch {
+                        transcript_id: tx_id,
+                        transcript: tx,
+                        hit,
+                    });
                 }
                 Some(best) if rank > best => {
                     best_rank = Some(rank);
                     winners.clear();
-                    winners.push(TranscriptMatch { transcript_id: tx_id, transcript: tx, hit });
+                    winners.push(TranscriptMatch {
+                        transcript_id: tx_id,
+                        transcript: tx,
+                        hit,
+                    });
                 }
                 Some(best) if rank == best => {
-                    winners.push(TranscriptMatch { transcript_id: tx_id, transcript: tx, hit });
+                    winners.push(TranscriptMatch {
+                        transcript_id: tx_id,
+                        transcript: tx,
+                        hit,
+                    });
                 }
                 _ => {}
             }
@@ -1648,7 +1711,8 @@ mod tests {
             "chr1\tsrc\texon\t301\t350\t.\t+\t.\tgene_id \"G\"; transcript_id \"T2\";\n",
         );
         let idx = SpliceIndex::new(100)
-            .from_reader(Cursor::new(gtf.as_bytes()), IdNameKeys::default()).unwrap();
+            .from_reader(Cursor::new(gtf.as_bytes()), IdNameKeys::default())
+            .unwrap();
         let t1 = idx.transcript_by_name("T1").unwrap();
         let t2 = idx.transcript_by_name("T2").unwrap();
         assert_eq!(idx.gene_exon_catalogue(t1.gene_id).unwrap().len(), 3);

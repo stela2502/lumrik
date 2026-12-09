@@ -25,4 +25,3 @@ fn check_version(binary: &str, path: &str) {
 fn version_reference_curator_0() {
     check_version("reference-curator", env!("CARGO_BIN_EXE_reference-curator"));
 }
-

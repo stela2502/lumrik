@@ -131,7 +131,12 @@ pub(super) fn download(url: &str, path: &Path) -> Result<()> {
     partial.push(".part");
     let partial = PathBuf::from(partial);
     let status = Command::new("wget")
-        .args(["--timeout=30", "--tries=2", "--continue", "--output-document"])
+        .args([
+            "--timeout=30",
+            "--tries=2",
+            "--continue",
+            "--output-document",
+        ])
         .arg(&partial)
         .arg(url)
         .status()
@@ -276,9 +281,14 @@ pub fn fetch_assembly_with_annotation(
     let repair_path = root.join("download-failures.txt");
     if !failures.is_empty() {
         std::fs::write(&repair_path, failures.join("\n"))?;
-        bail!("reference acquisition incomplete; see {}; rerun the same build to repair", repair_path.display());
+        bail!(
+            "reference acquisition incomplete; see {}; rerun the same build to repair",
+            repair_path.display()
+        );
     }
-    if repair_path.is_file() { std::fs::remove_file(repair_path)?; }
+    if repair_path.is_file() {
+        std::fs::remove_file(repair_path)?;
+    }
     Ok(root)
 }
 

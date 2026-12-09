@@ -146,7 +146,9 @@ pub fn fetch_from_base_with_gencode(
         (format!("{assembly}.chrom.sizes"), true),
         (format!("{assembly}.chromAlias.txt"), false),
     ] {
-        if genome_dir.join(&name).is_file() { continue; }
+        if genome_dir.join(&name).is_file() {
+            continue;
+        }
         let latest_url = format!("{latest}/{name}");
         let base_url = format!("{bigzips}/{name}");
         let url = if exists(&latest_url) {
@@ -174,7 +176,10 @@ pub fn fetch_from_base_with_gencode(
     ] {
         match download(&format!("{genes}/{name}"), &genes_dir.join(&name), false) {
             Ok(found) => have_gtf |= found,
-            Err(err) => { eprintln!("[ommverse] warning: {err:#}"); failures.push(format!("{err:#}")); }
+            Err(err) => {
+                eprintln!("[ommverse] warning: {err:#}");
+                failures.push(format!("{err:#}"));
+            }
         }
     }
     // Prefer GENCODE when the assembly has a GENCODE annotation.  `latest`
@@ -183,69 +188,81 @@ pub fn fetch_from_base_with_gencode(
     let gencode = if use_gencode {
         match fetch_gencode_annotation(assembly, &genes_dir, gencode_release) {
             Ok(annotation) => annotation,
-            Err(err) => { eprintln!("[ommverse] warning: {err:#}"); failures.push(format!("{err:#}")); None }
+            Err(err) => {
+                eprintln!("[ommverse] warning: {err:#}");
+                failures.push(format!("{err:#}"));
+                None
+            }
         }
     } else {
         None
     };
     if !have_gtf && gencode.is_none() && use_gencode {
-        failures.push(format!("no supported gene annotation available for {assembly}; supply --gtf explicitly"));
+        failures.push(format!(
+            "no supported gene annotation available for {assembly}; supply --gtf explicitly"
+        ));
     }
 
     let protein_result = (|| -> Result<()> {
-    let uniprot_root = format!("{base_url}/goldenPath/archive/{assembly}/uniprot");
-    let index = output(&format!("{uniprot_root}/"))?;
-    let mut releases: Vec<_> = hrefs(&index)
-        .filter_map(|h| h.strip_suffix('/'))
-        .filter(|h| {
-            h.len() == 7
-                && h.as_bytes()[4] == b'_'
-                && h[..4].bytes().all(|b| b.is_ascii_digit())
-                && h[5..].bytes().all(|b| b.is_ascii_digit())
-        })
-        .collect();
-    releases.sort_unstable();
-    let release = releases.last().context("no UCSC UniProt release found")?;
-    let uniprot = format!("{uniprot_root}/{release}");
-    for (name, required) in [
-        ("version.txt", true),
-        ("trackDb.txt", true),
-        ("protMapInfo.tsv", true),
-        ("liftInfo.json", false),
-        ("unipFullSeq.bb", true),
-        ("unipDomain.bb", false),
-        ("unipLocTransMemb.bb", false),
-        ("unipLocSignal.bb", false),
-        ("unipLocCytopl.bb", false),
-        ("unipLocExtra.bb", false),
-        ("unipModif.bb", false),
-        ("unipDisulfBond.bb", false),
-        ("unipRepeat.bb", false),
-        ("unipChain.bb", false),
-        ("unipConflict.bb", false),
-        ("unipInterest.bb", false),
-        ("unipMut.bb", false),
-        ("unipOther.bb", false),
-        ("unipSplice.bb", false),
-        ("unipStruct.bb", false),
-        ("unipAliSwissprot.bb", false),
-        ("unipAliTrembl.bb", false),
-        ("unipToGenome.over.chain.gz", false),
-        ("unipToGenomeLift.psl.gz", false),
-    ] {
-        if let Err(err) = download(&format!("{uniprot}/{name}"), &protein_dir.join(name), required) {
-            eprintln!("[ommverse] warning: {err:#}");
-            failures.push(format!("{err:#}"));
+        let uniprot_root = format!("{base_url}/goldenPath/archive/{assembly}/uniprot");
+        let index = output(&format!("{uniprot_root}/"))?;
+        let mut releases: Vec<_> = hrefs(&index)
+            .filter_map(|h| h.strip_suffix('/'))
+            .filter(|h| {
+                h.len() == 7
+                    && h.as_bytes()[4] == b'_'
+                    && h[..4].bytes().all(|b| b.is_ascii_digit())
+                    && h[5..].bytes().all(|b| b.is_ascii_digit())
+            })
+            .collect();
+        releases.sort_unstable();
+        let release = releases.last().context("no UCSC UniProt release found")?;
+        let uniprot = format!("{uniprot_root}/{release}");
+        for (name, required) in [
+            ("version.txt", true),
+            ("trackDb.txt", true),
+            ("protMapInfo.tsv", true),
+            ("liftInfo.json", false),
+            ("unipFullSeq.bb", true),
+            ("unipDomain.bb", false),
+            ("unipLocTransMemb.bb", false),
+            ("unipLocSignal.bb", false),
+            ("unipLocCytopl.bb", false),
+            ("unipLocExtra.bb", false),
+            ("unipModif.bb", false),
+            ("unipDisulfBond.bb", false),
+            ("unipRepeat.bb", false),
+            ("unipChain.bb", false),
+            ("unipConflict.bb", false),
+            ("unipInterest.bb", false),
+            ("unipMut.bb", false),
+            ("unipOther.bb", false),
+            ("unipSplice.bb", false),
+            ("unipStruct.bb", false),
+            ("unipAliSwissprot.bb", false),
+            ("unipAliTrembl.bb", false),
+            ("unipToGenome.over.chain.gz", false),
+            ("unipToGenomeLift.psl.gz", false),
+        ] {
+            if let Err(err) = download(
+                &format!("{uniprot}/{name}"),
+                &protein_dir.join(name),
+                required,
+            ) {
+                eprintln!("[ommverse] warning: {err:#}");
+                failures.push(format!("{err:#}"));
+            }
         }
-    }
 
-    Ok(())
+        Ok(())
     })();
     if let Err(err) = protein_result {
         eprintln!("[ommverse] warning: {err:#}");
         failures.push(format!("{err:#}"));
     }
-    if !failures.is_empty() { bail!("{}", failures.join("\n")); }
+    if !failures.is_empty() {
+        bail!("{}", failures.join("\n"));
+    }
     Ok(root)
 }
 

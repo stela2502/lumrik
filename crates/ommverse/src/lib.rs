@@ -29,6 +29,9 @@ use std::path::{Path, PathBuf};
 const MAGIC: &[u8; 4] = b"OMM1";
 pub const OMMVERSE_FORMAT_VERSION: u32 = 11;
 
+pub mod annotation;
+mod test_case;
+pub use test_case::{TestCase, test_case};
 pub mod msigdb;
 pub mod query;
 pub mod schema;

@@ -1,5 +1,5 @@
-use lumrik_clap::{Parser, ReadableFile};
 use flate2::read::MultiGzDecoder;
+use lumrik_clap::{Parser, ReadableFile};
 use sc_primer::{BdCellVersion, RhapsodyWhitelist};
 use std::collections::HashMap;
 use std::fs::File;

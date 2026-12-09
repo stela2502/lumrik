@@ -189,7 +189,6 @@ impl BamTranscriptomeMapper {
                     examples,
                 );
             }
-
         };
 
         let tx_start0 = u32::try_from(record.pos()).with_context(|| {

@@ -25,4 +25,3 @@ fn check_version(binary: &str, path: &str) {
 fn version_generate_json_0() {
     check_version("generate_json", env!("CARGO_BIN_EXE_generate_json"));
 }
-

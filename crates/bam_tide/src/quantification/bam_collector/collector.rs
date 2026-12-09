@@ -7,26 +7,29 @@ use std::thread::{self, JoinHandle};
 use anyhow::{Context, Result, anyhow};
 use indicatif::{ProgressBar, ProgressStyle};
 
-use rust_htslib::bam::{self, Read, Reader, record::Aux};
-use gtf_splice_index::SpliceMatchMode;
 use crate::cli::AnalysisType;
-use crate::transcriptome_to_genome::BamTranscriptomeMapper;
 use crate::quantification::{
-    bam_collector::{config::{AlignmentSpace, BamCollectorConfig}, read_group::ReadGroup},
+    bam_collector::{
+        config::{AlignmentSpace, BamCollectorConfig},
+        read_group::ReadGroup,
+    },
     chunk_processor::ChunkProcessor,
     job::{Job, JobBuilder},
+    new_transcript_data::NewTranscriptData,
     processor_options::ProcessorOptions,
     snp::SnpSideChannel,
-    new_transcript_data::NewTranscriptData,
 };
+use crate::transcriptome_to_genome::BamTranscriptomeMapper;
+use gtf_splice_index::SpliceMatchMode;
+use rust_htslib::bam::{self, Read, Reader, record::Aux};
 
 use scdata::QuantData;
 
 use read_tag_table::{ReadTagRecord, ReadTagTable};
 use sc_primer::Grammar;
 
-use gtf_splice_index::{MatchOptions, SpliceIndex};
 use crate::summary_table::SummaryTable;
+use gtf_splice_index::{MatchOptions, SpliceIndex};
 
 use run_stats::RunStats;
 use snp_index::Genome;
@@ -82,7 +85,9 @@ impl BamCollector {
         };
 
         if config.alignment_space == AlignmentSpace::Transcriptomic && genome.is_none() {
-            anyhow::bail!("--alignment-space transcriptomic requires --genome FASTA for chromosome mapping");
+            anyhow::bail!(
+                "--alignment-space transcriptomic requires --genome FASTA for chromosome mapping"
+            );
         }
 
         if config.vcf.is_some() && genome.is_none() {
@@ -237,7 +242,8 @@ impl BamCollector {
 
             let mut reader = Reader::from_path(path)
                 .with_context(|| format!("reading BAM {}", path.display()))?;
-            reader.set_threads(BAM_DECODE_THREADS)
+            reader
+                .set_threads(BAM_DECODE_THREADS)
                 .with_context(|| format!("configuring BAM decompression for {}", path.display()))?;
 
             self.collect_reader(
@@ -257,8 +263,19 @@ impl BamCollector {
         }
 
         bar.finish_and_clear();
-        new_transcripts.finalize_umi_evidence(&self.index, self.config.quant_mode, &mut data, &mut report)?;
-        Ok(BamCollectorResult { data, new_transcripts, coverage, report, snp })
+        new_transcripts.finalize_umi_evidence(
+            &self.index,
+            self.config.quant_mode,
+            &mut data,
+            &mut report,
+        )?;
+        Ok(BamCollectorResult {
+            data,
+            new_transcripts,
+            coverage,
+            report,
+            snp,
+        })
     }
 
     fn collect(&self, mut reader: Reader) -> Result<BamCollectorResult> {
@@ -297,8 +314,19 @@ impl BamCollector {
             &mut no_progress,
         )?;
 
-        new_transcripts.finalize_umi_evidence(&self.index, self.config.quant_mode, &mut data, &mut report)?;
-        Ok(BamCollectorResult { data, new_transcripts, coverage, report, snp })
+        new_transcripts.finalize_umi_evidence(
+            &self.index,
+            self.config.quant_mode,
+            &mut data,
+            &mut report,
+        )?;
+        Ok(BamCollectorResult {
+            data,
+            new_transcripts,
+            coverage,
+            report,
+            snp,
+        })
     }
 
     fn collect_reader(
@@ -322,7 +350,9 @@ impl BamCollector {
         let mut projector = match self.config.alignment_space {
             AlignmentSpace::Genomic => None,
             AlignmentSpace::Transcriptomic => Some(BamTranscriptomeMapper::from_index_and_genome(
-                self.index.clone().with_match_mode(SpliceMatchMode::Transcript),
+                self.index
+                    .clone()
+                    .with_match_mode(SpliceMatchMode::Transcript),
                 self.genome.as_ref().expect("validated in from_cli").clone(),
             )?),
         };
@@ -412,7 +442,14 @@ impl BamCollector {
             }
         }
 
-        self.flush_jobs(&processor, &mut jobs, data, new_transcripts, coverage, report)?;
+        self.flush_jobs(
+            &processor,
+            &mut jobs,
+            data,
+            new_transcripts,
+            coverage,
+            report,
+        )?;
         progress(data, report);
         Ok(())
     }
@@ -454,7 +491,16 @@ impl BamCollector {
                     jobs,
                     n_seen,
                 );
-                if self.after_job(processor, jobs, data, new_transcripts, coverage, report, *n_seen, progress)? {
+                if self.after_job(
+                    processor,
+                    jobs,
+                    data,
+                    new_transcripts,
+                    coverage,
+                    report,
+                    *n_seen,
+                    progress,
+                )? {
                     return Ok(true);
                 }
             }
@@ -492,7 +538,16 @@ impl BamCollector {
                 record.push_aux(b"UY", Aux::String(umi_qual))?;
 
                 self.push_job(job_builder.build(record, report)?, jobs, n_seen);
-                if self.after_job(processor, jobs, data, new_transcripts, coverage, report, *n_seen, progress)? {
+                if self.after_job(
+                    processor,
+                    jobs,
+                    data,
+                    new_transcripts,
+                    coverage,
+                    report,
+                    *n_seen,
+                    progress,
+                )? {
                     return Ok(true);
                 }
             }
@@ -541,7 +596,16 @@ impl BamCollector {
                     jobs,
                     n_seen,
                 );
-                if self.after_job(processor, jobs, data, new_transcripts, coverage, report, *n_seen, progress)? {
+                if self.after_job(
+                    processor,
+                    jobs,
+                    data,
+                    new_transcripts,
+                    coverage,
+                    report,
+                    *n_seen,
+                    progress,
+                )? {
                     return Ok(true);
                 }
             }
@@ -553,7 +617,16 @@ impl BamCollector {
         // record-for-record identical to the previous JobBuilder path.
         for record in group.records() {
             self.push_job(job_builder.build(record, report)?, jobs, n_seen);
-            if self.after_job(processor, jobs, data, new_transcripts, coverage, report, *n_seen, progress)? {
+            if self.after_job(
+                processor,
+                jobs,
+                data,
+                new_transcripts,
+                coverage,
+                report,
+                *n_seen,
+                progress,
+            )? {
                 return Ok(true);
             }
         }
@@ -609,7 +682,10 @@ impl BamCollector {
         // after all UMIs have been merged and finalized.
         let unique = new_transcripts.exon_evidence.total_umis();
         let previous_unique = report.get_issue_count("collect/unique_umis");
-        report.report_n("collect/unique_umis", unique.saturating_sub(previous_unique));
+        report.report_n(
+            "collect/unique_umis",
+            unique.saturating_sub(previous_unique),
+        );
         report.stop_single_processor_time();
 
         jobs.clear();
@@ -622,7 +698,9 @@ impl BamCollector {
             AlignmentSpace::Genomic => Ok(header.clone()),
             AlignmentSpace::Transcriptomic => {
                 let mapper = BamTranscriptomeMapper::from_index_and_genome(
-                    self.index.clone().with_match_mode(SpliceMatchMode::Transcript),
+                    self.index
+                        .clone()
+                        .with_match_mode(SpliceMatchMode::Transcript),
                     self.genome.as_ref().expect("validated in from_cli").clone(),
                 )?;
                 Ok(bam::HeaderView::from_header(&mapper.make_header(header)?))
@@ -643,8 +721,14 @@ impl BamCollector {
             .map(|tid| header.target_len(tid).unwrap_or(0) as u32)
             .collect();
 
-        SnpSideChannel::from_vcf_path(vcf, chr_names, chr_lengths, self.config.snp_min_anchor, self.config.snp_flank)
-            .map(Some)
+        SnpSideChannel::from_vcf_path(
+            vcf,
+            chr_names,
+            chr_lengths,
+            self.config.snp_min_anchor,
+            self.config.snp_flank,
+        )
+        .map(Some)
     }
 
     #[cfg(unix)]

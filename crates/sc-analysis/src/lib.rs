@@ -1,16 +1,14 @@
-mod vdj_summary;
 pub mod add_vdj;
-pub mod split;
 pub mod annotate;
 mod bioinformatics;
-pub mod cli;
-pub mod module_score;
 pub mod cell_cycle;
+pub mod cli;
 mod cluster;
 mod data;
 mod embedding;
 mod leiden;
 mod mex;
+pub mod module_score;
 mod multiplet;
 mod normalize;
 mod norn;
@@ -19,7 +17,9 @@ mod pca;
 mod qc;
 mod report;
 pub mod snp;
+pub mod split;
 mod stats;
+mod vdj_summary;
 pub use bioinformatics::{
     AnalysisConfig, AnalysisSummary, analyze_exon_matrix, analyze_sample_matrices,
     merge_sample_inputs,

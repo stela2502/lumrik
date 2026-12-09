@@ -1,9 +1,9 @@
-use lumrik_clap::{Parser, ReadableFile};
 use fast_tag_mapper::{BuiltinTagSet, FastTagMapper};
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use int_to_dna::IntToDna;
+use lumrik_clap::{Parser, ReadableFile};
 use onehot_dna::OneHotSequence;
 use run_stats::RunStats;
 use sc_primer::{Chemistry, Grammar, PrimerDetector};

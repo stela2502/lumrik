@@ -63,7 +63,11 @@ impl RecombinationId {
             None
         };
         let width = global_id_width(r.v, d, r.j);
-        let version = if r.chain.has_d() && d.is_none() { Self::D_UNRESOLVED } else { Self::VERSION };
+        let version = if r.chain.has_d() && d.is_none() {
+            Self::D_UNRESOLVED
+        } else {
+            Self::VERSION
+        };
         let mut p = format!("{:X}{:X}{:X}", version, r.chain.code(), width);
         push_global(&mut p, r.v, width);
         if let Some(d) = d {

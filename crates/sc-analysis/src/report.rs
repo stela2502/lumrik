@@ -77,33 +77,61 @@ pub(crate) fn write_all(
     Ok(())
 }
 
-
 /// Quantiles are conditional on strictly positive expression. Sparse zeros
 /// contribute to n_cells and detection fractions, never to these quantiles.
-fn write_marker_expression_stats(dir: &Path, d: &SingleCellData, labels: &[usize], hvgs: &[usize]) -> Result<()> {
+fn write_marker_expression_stats(
+    dir: &Path,
+    d: &SingleCellData,
+    labels: &[usize],
+    hvgs: &[usize],
+) -> Result<()> {
     let mut genes: BTreeMap<usize, (bool, bool)> = BTreeMap::new();
-    for &g in hvgs { genes.insert(g, (true, false)); }
-    for filename in ["marker_summary.tsv", "marker_summary_general.tsv", "marker_summary_sparse_strong.tsv", "marker_summary_low_expression.tsv"] {
+    for &g in hvgs {
+        genes.insert(g, (true, false));
+    }
+    for filename in [
+        "marker_summary.tsv",
+        "marker_summary_general.tsv",
+        "marker_summary_sparse_strong.tsv",
+        "marker_summary_low_expression.tsv",
+    ] {
         let contents = fs::read_to_string(dir.join(filename))?;
         let mut lines = contents.lines();
         let header: Vec<_> = lines.next().unwrap_or("").split('\t').collect();
-        let fields: Vec<usize> = header.iter().enumerate().filter(|(_, h)| h.starts_with("top") && (h.ends_with("_up") || h.ends_with("_down"))).map(|(i, _)| i).collect();
-        let lookup: BTreeMap<&str, usize> = d.features.iter().enumerate().map(|(i, g)| (g.as_str(), i)).collect();
+        let fields: Vec<usize> = header
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.starts_with("top") && (h.ends_with("_up") || h.ends_with("_down")))
+            .map(|(i, _)| i)
+            .collect();
+        let lookup: BTreeMap<&str, usize> = d
+            .features
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (g.as_str(), i))
+            .collect();
         for line in lines {
             let cols: Vec<_> = line.split('\t').collect();
             for &field in &fields {
                 if let Some(value) = cols.get(field) {
                     for name in value.split(',').map(str::trim).filter(|x| !x.is_empty()) {
-                        if let Some(&g) = lookup.get(name) { genes.entry(g).or_default().1 = true; }
+                        if let Some(&g) = lookup.get(name) {
+                            genes.entry(g).or_default().1 = true;
+                        }
                     }
                 }
             }
         }
     }
     let mut groups = BTreeMap::<usize, Vec<usize>>::new();
-    for (cell, &cluster) in labels.iter().enumerate() { groups.entry(cluster).or_default().push(cell); }
+    for (cell, &cluster) in labels.iter().enumerate() {
+        groups.entry(cluster).or_default().push(cell);
+    }
     let mut writer = BufWriter::new(File::create(dir.join("marker_expression_stats.tsv"))?);
-    writeln!(writer, "cluster\tn_cells\tgene\tgene_source\tn_expressing\tpct_expressing\tmean_expressing\tq10\tq25\tmedian\tq75\tq90")?;
+    writeln!(
+        writer,
+        "cluster\tn_cells\tgene\tgene_source\tn_expressing\tpct_expressing\tmean_expressing\tq10\tq25\tmedian\tq75\tq90"
+    )?;
     for (cluster, cells) in groups {
         let membership: BTreeSet<usize> = cells.iter().copied().collect();
         for (&g, &(variable, marker)) in &genes {
@@ -117,16 +145,32 @@ fn write_marker_expression_stats(dir: &Path, d: &SingleCellData, labels: &[usize
             }
             positives.sort_unstable_by(f32::total_cmp);
             let n = positives.len();
-            let source = match (variable, marker) { (true, true) => "both", (true, false) => "variable", _ => "marker_summary" };
-            write!(writer, "cluster_{cluster:03}\t{}\t{}\t{}\t{}\t{:.8}\t", cells.len(), d.features[g], source, n, 100.0 * n as f64 / cells.len() as f64)?;
-            if n == 0 { writeln!(writer, "NA\tNA\tNA\tNA\tNA\tNA")?; continue; }
+            let source = match (variable, marker) {
+                (true, true) => "both",
+                (true, false) => "variable",
+                _ => "marker_summary",
+            };
+            write!(
+                writer,
+                "cluster_{cluster:03}\t{}\t{}\t{}\t{}\t{:.8}\t",
+                cells.len(),
+                d.features[g],
+                source,
+                n,
+                100.0 * n as f64 / cells.len() as f64
+            )?;
+            if n == 0 {
+                writeln!(writer, "NA\tNA\tNA\tNA\tNA\tNA")?;
+                continue;
+            }
             let mean = positives.iter().map(|&x| x as f64).sum::<f64>() / n as f64;
             write!(writer, "{mean:.8}")?;
             for q in [0.10, 0.25, 0.50, 0.75, 0.90] {
                 let idx = q * (n - 1) as f64;
                 let lo = idx.floor() as usize;
                 let hi = idx.ceil() as usize;
-                let v = positives[lo] as f64 + (positives[hi] as f64 - positives[lo] as f64) * idx.fract();
+                let v = positives[lo] as f64
+                    + (positives[hi] as f64 - positives[lo] as f64) * idx.fract();
                 write!(writer, "\t{v:.8}")?;
             }
             writeln!(writer)?;
@@ -317,7 +361,10 @@ fn write_h5ad(
     }
     match crate::cell_cycle::score(d) {
         Ok(cc) => {
-            eprintln!("[sc-analyse] cell cycle: matched {}/43 S and {}/54 G2M genes", cc.s_matched, cc.g2m_matched);
+            eprintln!(
+                "[sc-analyse] cell cycle: matched {}/43 S and {}/54 G2M genes",
+                cc.s_matched, cc.g2m_matched
+            );
             obs.add_column("S_score", Column::F64(cc.s))?;
             obs.add_column("G2M_score", Column::F64(cc.g2m))?;
             obs.add_column("phase", Column::String(cc.phase))?;
@@ -1102,7 +1149,9 @@ pub(crate) fn write_stats(
         }
     }
     // Make the four summaries available to an AI without requiring a separate script.
-    for file in descriptive_summaries.iter_mut() { file.flush()?; }
+    for file in descriptive_summaries.iter_mut() {
+        file.flush()?;
+    }
     summary.flush()?;
     Ok(())
 }
@@ -1418,7 +1467,12 @@ fn scatter_cat(path: &Path, title: &str, u: &Array2<f32>, v: &[usize]) -> Result
     Ok(())
 }
 
-pub(crate) fn scatter_labels(path: &Path, title: &str, u: &Array2<f32>, labels: &[String]) -> Result<()> {
+pub(crate) fn scatter_labels(
+    path: &Path,
+    title: &str,
+    u: &Array2<f32>,
+    labels: &[String],
+) -> Result<()> {
     let mut names = labels.to_vec();
     names.sort();
     names.dedup();

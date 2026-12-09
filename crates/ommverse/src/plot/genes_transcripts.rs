@@ -1,10 +1,10 @@
 use crate::Ommverse;
 use anyhow::{Context, Result, bail};
+use flate2::read::MultiGzDecoder;
 use gtf_splice_index::types::RefBlock;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::io::{BufRead, BufReader};
-use flate2::read::MultiGzDecoder;
+use std::path::Path;
 
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -33,10 +33,14 @@ pub struct GeneTranscriptPlotOptions {
 }
 
 #[derive(Debug)]
-struct PlotVariant { pos: u32, label: String }
+struct PlotVariant {
+    pos: u32,
+    label: String,
+}
 
 fn read_plot_variants(path: &Path, chr: &str, start: u32, end: u32) -> Result<Vec<PlotVariant>> {
-    let file = std::fs::File::open(path).with_context(|| format!("opening VCF {}", path.display()))?;
+    let file =
+        std::fs::File::open(path).with_context(|| format!("opening VCF {}", path.display()))?;
     let reader: Box<dyn BufRead> = if path.extension().is_some_and(|e| e == "gz") {
         Box::new(BufReader::new(MultiGzDecoder::new(file)))
     } else {
@@ -45,13 +49,26 @@ fn read_plot_variants(path: &Path, chr: &str, start: u32, end: u32) -> Result<Ve
     let mut variants = Vec::new();
     for (line_no, line) in reader.lines().enumerate() {
         let line = line.with_context(|| format!("reading VCF line {}", line_no + 1))?;
-        if line.starts_with('#') || line.is_empty() { continue; }
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
         let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() < 5 { anyhow::bail!("malformed VCF line {}", line_no + 1); }
-        if cols[0].trim_start_matches("chr") != chr.trim_start_matches("chr") { continue; }
-        let pos: u32 = cols[1].parse().with_context(|| format!("invalid VCF POS on line {}", line_no + 1))?;
-        if pos < start || pos > end { continue; }
-        variants.push(PlotVariant { pos, label: format!("{}:{} {}>{}", chr, pos, cols[3], cols[4]) });
+        if cols.len() < 5 {
+            anyhow::bail!("malformed VCF line {}", line_no + 1);
+        }
+        if cols[0].trim_start_matches("chr") != chr.trim_start_matches("chr") {
+            continue;
+        }
+        let pos: u32 = cols[1]
+            .parse()
+            .with_context(|| format!("invalid VCF POS on line {}", line_no + 1))?;
+        if pos < start || pos > end {
+            continue;
+        }
+        variants.push(PlotVariant {
+            pos,
+            label: format!("{}:{} {}>{}", chr, pos, cols[3], cols[4]),
+        });
     }
     variants.sort_by_key(|v| v.pos);
     Ok(variants)
@@ -131,7 +148,9 @@ pub fn plot_gene_transcripts_with_options(
     // VCF positions are 1-based; the plot's exon coordinates are 0-based half-open.
     let variants = if let Some(vcf) = options.vcf.as_deref() {
         read_plot_variants(vcf, chr_name, gstart.saturating_add(1), gend)?
-    } else { Vec::new() };
+    } else {
+        Vec::new()
+    };
     if let Some((ref hchr, hstart, hend)) = options.highlight {
         if hchr.trim_start_matches("chr") == chr_name.trim_start_matches("chr") {
             let a = hstart.saturating_sub(1).max(gstart);
@@ -140,7 +159,13 @@ pub fn plot_gene_transcripts_with_options(
                 let x1 = gx(a);
                 let x2 = gx(b);
                 s.push_str(&format!(r##"<rect x="{x1:.1}" y="{top:.1}" width="{:.1}" height="{:.1}" fill="#ffbb44" opacity="0.28"/>"##, (x2-x1).max(1.0), h-top-bottom));
-                s.push_str(&format!(r##"<text x="{x1:.1}" y="{:.1}" class="small">{}:{}-{}</text>"##, top-8.0, xml_escape(chr_name), hstart, hend));
+                s.push_str(&format!(
+                    r##"<text x="{x1:.1}" y="{:.1}" class="small">{}:{}-{}</text>"##,
+                    top - 8.0,
+                    xml_escape(chr_name),
+                    hstart,
+                    hend
+                ));
             }
         }
     }

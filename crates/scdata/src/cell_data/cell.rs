@@ -1,5 +1,5 @@
-use std::collections::{hash_map::Entry, HashMap, HashSet};
 use crate::umi_evidence::UmiEvidence;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use crate::ambient_rna_detect::AmbientRnaDetect;
 use crate::cell_data::GeneUmiHash;
@@ -83,12 +83,16 @@ impl CellData<()> {
             ..Default::default()
         }
     }
-
 }
 
 impl<T: UmiEvidence> CellData<T> {
     pub fn new_with_evidence(name: u64) -> Self {
-        Self { name, seen: HashMap::new(), total_reads: HashMap::new(), multimapper: HashMap::new() }
+        Self {
+            name,
+            seen: HashMap::new(),
+            total_reads: HashMap::new(),
+            multimapper: HashMap::new(),
+        }
     }
 
     /// Split this cell into ambient and non-ambient fractions.
@@ -147,7 +151,9 @@ impl<T: UmiEvidence> CellData<T> {
         for (key, evidence) in other.seen {
             match self.seen.entry(key) {
                 Entry::Occupied(mut entry) => entry.get_mut().merge(&evidence),
-                Entry::Vacant(entry) => { entry.insert(evidence); }
+                Entry::Vacant(entry) => {
+                    entry.insert(evidence);
+                }
             }
         }
         for (feature_id, value) in other.total_reads {
@@ -179,7 +185,9 @@ impl<T: UmiEvidence> CellData<T> {
     }
 
     pub fn add_value(&mut self, fh: GeneUmiHash, value: f32) -> bool {
-        if self.seen.contains_key(&fh) { return false; }
+        if self.seen.contains_key(&fh) {
+            return false;
+        }
         self.seen.insert(fh, T::default());
         *self.total_reads.entry(fh.0).or_insert(0.0) += value;
         true
@@ -273,7 +281,8 @@ impl<T: UmiEvidence> CellData<T> {
         }
 
         if self.seen.len() != other.seen.len()
-            || self.seen.keys().any(|key| !other.seen.contains_key(key)) {
+            || self.seen.keys().any(|key| !other.seen.contains_key(key))
+        {
             return Err(format!("{label}: cell {cell_id} distinct UMI keys differ"));
         }
         if self.total_reads.len() != other.total_reads.len() {
@@ -465,8 +474,10 @@ mod evidence_tests {
         let key = GeneUmiHash(7, 99);
         let mut left = CellData::<SnpUmiEvidence>::new_with_evidence(42);
         let mut right = CellData::<SnpUmiEvidence>::new_with_evidence(42);
-        let mut a = SnpUmiEvidence::default(); a.add_ref(17);
-        let mut b = SnpUmiEvidence::default(); b.add_alt(17);
+        let mut a = SnpUmiEvidence::default();
+        a.add_ref(17);
+        let mut b = SnpUmiEvidence::default();
+        b.add_alt(17);
         left.add_evidence(key, a);
         right.add_evidence(key, b);
         left.merge(&right);

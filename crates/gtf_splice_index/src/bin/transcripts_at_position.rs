@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
-use lumrik_clap::{Parser, ReadableFile};
 use gtf_splice_index::IdNameKeys;
 use gtf_splice_index::SpliceIndex;
+use lumrik_clap::{Parser, ReadableFile};
 
 #[derive(Debug, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"))]

@@ -25,4 +25,3 @@ fn check_version(binary: &str, path: &str) {
 fn version_sc_analyse_0() {
     check_version("sc-analyse", env!("CARGO_BIN_EXE_sc-analyse"));
 }
-

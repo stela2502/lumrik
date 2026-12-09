@@ -26,9 +26,8 @@ pub struct BamCollectorConfig {
     #[arg(long, help = "Splice index used for gene/transcript assignment.")]
     pub index: lumrik_clap::ReadableFile,
 
-    #[arg(value_parser = lumrik_clap::parse_readable_file, 
-        long,
-        help = "Optional reference genome FASTA used for genome refinement."
+    #[arg(value_parser = lumrik_clap::parse_readable_file, long,
+       help = "Optional reference genome FASTA used for genome refinement."
     )]
     pub genome: Option<PathBuf>,
 

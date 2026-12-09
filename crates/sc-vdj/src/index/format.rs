@@ -154,10 +154,12 @@ pub(super) fn load(path: &Path) -> Result<VdjIndex> {
     let mut index = VdjIndex::from_segments_with_exon_precision(segments, precise_exon_blocks)?;
     if version == VERSION_DEVELOP {
         eprintln!("Loading VDJ index 8-DEVELOP (experimental)");
-        index.recognition = bincode::deserialize(&read_bytes(&mut r)?)
-            .context("reading VDJ recognition index")?;
-        index.imgt = bincode::deserialize(&read_bytes(&mut r).context("missing IMGT payload; rebuild 8-DEVELOP index")?)
-            .context("reading IMGT index")?;
+        index.recognition =
+            bincode::deserialize(&read_bytes(&mut r)?).context("reading VDJ recognition index")?;
+        index.imgt = bincode::deserialize(
+            &read_bytes(&mut r).context("missing IMGT payload; rebuild 8-DEVELOP index")?,
+        )
+        .context("reading IMGT index")?;
     }
     Ok(index)
 }

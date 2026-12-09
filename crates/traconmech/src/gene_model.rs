@@ -1,7 +1,7 @@
 //! Portable cluster centroids. Apply never updates a trained model.
 use anyhow::{Context, Result, ensure};
-use sc_analysis::SingleCellData;
 use rayon::prelude::*;
+use sc_analysis::SingleCellData;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -45,25 +45,37 @@ pub fn create(
     let groups = data.annotations.groups(cluster)?;
     ensure!(!groups.is_empty(), "no clusters in {}", cluster);
     // Each centroid is independent. Keep the per-gene accumulation order unchanged.
-    let clusters: Vec<Centroid> = groups.into_par_iter().filter_map(|(name, indices)| {
-        if name.trim().is_empty() { return None; }
-        let mut selected = vec![false; data.cells.len()];
-        for &i in &indices { selected[i] = true; }
-        let mut means = vec![0.0; data.features.len()];
-        for (g, row) in data.matrix.outer_iterator().enumerate() {
-            for (c, v) in row.iter() {
-                if selected[c] { means[g] += f64::from(*v); }
+    let clusters: Vec<Centroid> = groups
+        .into_par_iter()
+        .filter_map(|(name, indices)| {
+            if name.trim().is_empty() {
+                return None;
             }
-        }
-        for m in &mut means { *m /= indices.len() as f64; }
-        Some(Centroid { name, n_cells: indices.len(), log1p_mean: means })
-    }).collect();
+            let mut selected = vec![false; data.cells.len()];
+            for &i in &indices {
+                selected[i] = true;
+            }
+            let mut means = vec![0.0; data.features.len()];
+            for (g, row) in data.matrix.outer_iterator().enumerate() {
+                for (c, v) in row.iter() {
+                    if selected[c] {
+                        means[g] += f64::from(*v);
+                    }
+                }
+            }
+            for m in &mut means {
+                *m /= indices.len() as f64;
+            }
+            Some(Centroid {
+                name,
+                n_cells: indices.len(),
+                log1p_mean: means,
+            })
+        })
+        .collect();
     ensure!(!clusters.is_empty(), "no nonempty cluster labels");
     let modules = read_training_modules(&out.join("module_membership.tsv"))?;
-    ensure!(
-        !modules.is_empty(),
-        "training produced no effect modules"
-    );
+    ensure!(!modules.is_empty(), "training produced no effect modules");
     let model = Model {
         modules,
         format: "traconmech.gene-model.centroids".into(),
@@ -178,16 +190,28 @@ pub(crate) fn read_training_modules(path: &Path) -> Result<BTreeMap<String, usiz
 
 /// Read a plain-text gene signature; every gene belongs to module 1.
 pub fn read_gene_list(path: &Path) -> Result<BTreeMap<String, usize>> {
-    let reader = BufReader::new(File::open(path).with_context(|| format!("opening {}", path.display()))?);
+    let reader =
+        BufReader::new(File::open(path).with_context(|| format!("opening {}", path.display()))?);
     let mut genes = BTreeMap::new();
     for (line_no, line) in reader.lines().enumerate() {
         let line = line?;
         let gene = line.trim();
-        if gene.is_empty() || gene.starts_with('#') { continue; }
-        ensure!(gene.split_whitespace().count() == 1,
-            "{}:{}: expected one gene symbol per line", path.display(), line_no + 1);
-        ensure!(genes.insert(gene.to_owned(), 1).is_none(),
-            "{}:{}: duplicate gene {}", path.display(), line_no + 1, gene);
+        if gene.is_empty() || gene.starts_with('#') {
+            continue;
+        }
+        ensure!(
+            gene.split_whitespace().count() == 1,
+            "{}:{}: expected one gene symbol per line",
+            path.display(),
+            line_no + 1
+        );
+        ensure!(
+            genes.insert(gene.to_owned(), 1).is_none(),
+            "{}:{}: duplicate gene {}",
+            path.display(),
+            line_no + 1,
+            gene
+        );
     }
     ensure!(!genes.is_empty(), "gene list {} is empty", path.display());
     Ok(genes)
@@ -206,15 +230,33 @@ pub fn plot_frozen_modules(
     count_label_layout: &str,
 ) -> Result<()> {
     let model = read_model(model_path)?;
-    ensure!(!model.modules.is_empty(), "model has no frozen modules; recreate the model");
-    plot_modules(data, &model.modules, cluster, condition, cases, controls, out, label_angle, count_label_layout)
+    ensure!(
+        !model.modules.is_empty(),
+        "model has no frozen modules; recreate the model"
+    );
+    plot_modules(
+        data,
+        &model.modules,
+        cluster,
+        condition,
+        cases,
+        controls,
+        out,
+        label_angle,
+        count_label_layout,
+    )
 }
 
 pub fn plot_modules(
     data: &SingleCellData,
     modules: &BTreeMap<String, usize>,
-    cluster: &str, condition: &str, cases: &str, controls: &str,
-    out: &Path, label_angle: Option<f64>, count_label_layout: &str,
+    cluster: &str,
+    condition: &str,
+    cases: &str,
+    controls: &str,
+    out: &Path,
+    label_angle: Option<f64>,
+    count_label_layout: &str,
 ) -> Result<()> {
     let clusters = data
         .annotations
@@ -224,8 +266,16 @@ pub fn plot_modules(
         .annotations
         .column(condition)
         .with_context(|| format!("missing condition annotation {condition}"))?;
-    let case_set: std::collections::HashSet<&str> = cases.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-    let control_set: std::collections::HashSet<&str> = controls.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let case_set: std::collections::HashSet<&str> = cases
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let control_set: std::collections::HashSet<&str> = controls
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
     let mut groups: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
     for (i, (cl, co)) in clusters.iter().zip(conditions).enumerate() {
         let pair = groups.entry(cl.clone()).or_default();
@@ -342,15 +392,23 @@ pub fn apply(data: &SingleCellData, model_path: &Path, condition: &str, out: &Pa
     score_modules(data, &model.modules, condition, out)
 }
 
-pub(crate) fn score_modules(data: &SingleCellData, modules: &BTreeMap<String, usize>, condition: &str, out: &Path) -> Result<()> {
-    let labels = data.annotations.column(condition)
+pub(crate) fn score_modules(
+    data: &SingleCellData,
+    modules: &BTreeMap<String, usize>,
+    condition: &str,
+    out: &Path,
+) -> Result<()> {
+    let labels = data
+        .annotations
+        .column(condition)
         .with_context(|| format!("missing condition annotation {condition}"))?;
     std::fs::create_dir_all(out)?;
     // Export frozen assignments once, sorted by numeric module ID then gene.
     let mut membership = BufWriter::new(File::create(out.join("module_membership.tsv"))?);
     writeln!(membership, "module\tgene")?;
     let mut entries: Vec<_> = modules.iter().collect();
-    entries.sort_by(|(gene_a, id_a), (gene_b, id_b)| id_a.cmp(id_b).then_with(|| gene_a.cmp(gene_b)));
+    entries
+        .sort_by(|(gene_a, id_a), (gene_b, id_b)| id_a.cmp(id_b).then_with(|| gene_a.cmp(gene_b)));
     for (gene, id) in entries {
         writeln!(membership, "{id}\t{gene}")?;
     }
@@ -359,7 +417,9 @@ pub(crate) fn score_modules(data: &SingleCellData, modules: &BTreeMap<String, us
     let module_columns: Vec<String> = module_ids.iter().map(|id| format!("module_{id}")).collect();
     let mut output = BufWriter::new(File::create(out.join("gene_model_scores.tsv"))?);
     write!(output, "cell")?;
-    for name in &module_columns { write!(output, "\t{name}")?; }
+    for name in &module_columns {
+        write!(output, "\t{name}")?;
+    }
     writeln!(output, "\tbest_module\tcondition")?;
     let mut summaries: BTreeMap<(String, usize), (usize, f64, f64)> = BTreeMap::new();
     for (cell_index, cell) in data.cells.iter().enumerate() {
@@ -371,39 +431,69 @@ pub(crate) fn score_modules(data: &SingleCellData, modules: &BTreeMap<String, us
             if best.map_or(true, |(_, previous)| score > previous) {
                 best = Some((j, score));
             }
-            let entry = summaries.entry((labels[cell_index].clone(), id)).or_default();
+            let entry = summaries
+                .entry((labels[cell_index].clone(), id))
+                .or_default();
             entry.0 += 1;
             entry.1 += score;
             entry.2 += score * score;
         }
-        writeln!(output, "\t{}\t{}", best.map(|(j, _)| module_columns[j].as_str()).unwrap_or("NA"), labels[cell_index])?;
+        writeln!(
+            output,
+            "\t{}\t{}",
+            best.map(|(j, _)| module_columns[j].as_str())
+                .unwrap_or("NA"),
+            labels[cell_index]
+        )?;
     }
     let mut raw = BufWriter::new(File::create(out.join("gene_model_module_means.tsv"))?);
     write!(raw, "cell")?;
-    for name in &module_columns { write!(raw, "\t{name}")?; }
+    for name in &module_columns {
+        write!(raw, "\t{name}")?;
+    }
     writeln!(raw)?;
     for (cell, values) in data.cells.iter().zip(&quantified.module_means) {
         write!(raw, "{cell}")?;
-        for value in values { write!(raw, "\t{value:.6}")?; }
+        for value in values {
+            write!(raw, "\t{value:.6}")?;
+        }
         writeln!(raw)?;
     }
     let mut summary = BufWriter::new(File::create(out.join("gene_model_condition_scores.tsv"))?);
-    writeln!(summary, "condition_column\tcondition\tmodule\tn_cells\tmean_module_score\tsd_module_score")?;
+    writeln!(
+        summary,
+        "condition_column\tcondition\tmodule\tn_cells\tmean_module_score\tsd_module_score"
+    )?;
     for ((label, id), (n, sum, sum_sq)) in summaries {
         let mean = sum / n as f64;
         let sd = (sum_sq / n as f64 - mean * mean).max(0.0).sqrt();
-        writeln!(summary, "{condition}\t{label}\tmodule_{id}\t{n}\t{mean:.6}\t{sd:.6}")?;
+        writeln!(
+            summary,
+            "{condition}\t{label}\tmodule_{id}\t{n}\t{mean:.6}\t{sd:.6}"
+        )?;
     }
-    let mut module_coverage = BufWriter::new(File::create(out.join("gene_model_module_coverage.tsv"))?);
+    let mut module_coverage =
+        BufWriter::new(File::create(out.join("gene_model_module_coverage.tsv"))?);
     writeln!(module_coverage, "module\tmodel_genes\tobserved_genes")?;
     for (id, (total, present)) in quantified.coverage {
         writeln!(module_coverage, "module_{id}\t{total}\t{present}")?;
     }
     let mut info = BTreeMap::new();
     info.insert("model_genes", modules.len());
-    info.insert("overlapping_genes", modules.keys().filter(|g| data.feature_index(g).is_some()).count());
+    info.insert(
+        "overlapping_genes",
+        modules
+            .keys()
+            .filter(|g| data.feature_index(g).is_some())
+            .count(),
+    );
     info.insert("cells", data.cells.len());
     serde_json::to_writer_pretty(File::create(out.join("gene_model_coverage.json"))?, &info)?;
-    println!("Quantified {} modules in {} cells: {}", module_ids.len(), data.cells.len(), out.display());
+    println!(
+        "Quantified {} modules in {} cells: {}",
+        module_ids.len(),
+        data.cells.len(),
+        out.display()
+    );
     Ok(())
 }

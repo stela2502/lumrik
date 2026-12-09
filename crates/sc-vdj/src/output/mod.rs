@@ -61,7 +61,9 @@ impl ReportWriter {
         index: &VdjIndex,
     ) -> Result<()> {
         if self.imgt_calls.is_none() {
-            if let Some(imgt) = index.imgt() { self.imgt_calls = Some(imgt_calls::ImgtCalls::open(imgt)?); }
+            if let Some(imgt) = index.imgt() {
+                self.imgt_calls = Some(imgt_calls::ImgtCalls::open(imgt)?);
+            }
         }
         let heavy = strongest(recombinations, true);
         let light = strongest(recombinations, false);
@@ -81,7 +83,13 @@ impl ReportWriter {
                 .map(|x| seg(index, Some(x.segment)))
                 .unwrap_or_default();
             let unresolved_d = r.chain.has_d() && r.d.is_none();
-            let stage = if unresolved_d { "VjDUnresolved" } else if r.chain.has_d() { "Vdj" } else { "Vj" };
+            let stage = if unresolved_d {
+                "VjDUnresolved"
+            } else if r.chain.has_d() {
+                "Vdj"
+            } else {
+                "Vj"
+            };
             let x = &r.junction;
             let fields = vec![
                 cell.to_string(),
@@ -162,9 +170,17 @@ impl ReportWriter {
                 airr_tf(r.stop_codon, r.productivity_status.is_unknown()),
                 "T".into(),
                 r.chain.to_string(),
-                if imgt_v.is_empty() { seg(index, Some(r.v)) } else { imgt_v.clone() },
+                if imgt_v.is_empty() {
+                    seg(index, Some(r.v))
+                } else {
+                    imgt_v.clone()
+                },
                 seg(index, r.d),
-                if imgt_j.is_empty() { seg(index, Some(r.j)) } else { imgt_j.clone() },
+                if imgt_j.is_empty() {
+                    seg(index, Some(r.j))
+                } else {
+                    imgt_j.clone()
+                },
                 r.constant
                     .as_ref()
                     .map(|q| seg(index, Some(q.segment)))
@@ -173,10 +189,26 @@ impl ReportWriter {
                 String::from_utf8_lossy(&r.airr_junction_aa).into_owned(),
                 dna(&r.cdr3),
                 String::from_utf8_lossy(&r.cdr3_aa).into_owned(),
-                if unresolved_d { String::new() } else { dna(&np1) },
-                if unresolved_d { String::new() } else { dna(&np2) },
-                if unresolved_d { String::new() } else { np1.len().to_string() },
-                if unresolved_d { String::new() } else { np2.len().to_string() },
+                if unresolved_d {
+                    String::new()
+                } else {
+                    dna(&np1)
+                },
+                if unresolved_d {
+                    String::new()
+                } else {
+                    dna(&np2)
+                },
+                if unresolved_d {
+                    String::new()
+                } else {
+                    np1.len().to_string()
+                },
+                if unresolved_d {
+                    String::new()
+                } else {
+                    np2.len().to_string()
+                },
                 cell.to_string(),
                 self.rhapsody
                     .as_ref()
@@ -273,37 +305,79 @@ pub fn format_vdj_run_stats(info: &RunStats, bam: &Path) -> String {
     let mut out = String::new();
     let count = |key: &str| info.get_issue_count(&format!("vdj.input.{key}"));
     let total = count("primary");
-    let fraction = |n: usize| if total == 0 { "NA".to_string() } else {
-        format!("{:.2}%", 100.0 * n as f64 / total as f64)
+    let fraction = |n: usize| {
+        if total == 0 {
+            "NA".to_string()
+        } else {
+            format!("{:.2}%", 100.0 * n as f64 / total as f64)
+        }
     };
     let _ = writeln!(out, "RunStats (VDJ)\n\nCounts");
-    let _ = writeln!(out, "  scope              : {}{}",
-        if count("indexed") > 0 { "indexed receptor regions and unmapped" } else { "sequential BAM" },
-        if count("limited") > 0 { " (record limit requested)" } else { "" });
+    let _ = writeln!(
+        out,
+        "  scope              : {}{}",
+        if count("indexed") > 0 {
+            "indexed receptor regions and unmapped"
+        } else {
+            "sequential BAM"
+        },
+        if count("limited") > 0 {
+            " (record limit requested)"
+        } else {
+            ""
+        }
+    );
     let _ = writeln!(out, "  BAM records visited: {}", count("records"));
-    let _ = writeln!(out, "  total reads        : {total} (primary records visited)");
-    for (label, n) in [("cellular reads", count("cellular")),
+    let _ = writeln!(
+        out,
+        "  total reads        : {total} (primary records visited)"
+    );
+    for (label, n) in [
+        ("cellular reads", count("cellular")),
         ("no cell id", total.saturating_sub(count("cellular"))),
-        ("unmapped", count("unmapped")), ("unique mapped", count("unique")),
-        ("multimapper", count("multi")), ("mapped NH unknown", count("unknown_nh"))] {
+        ("unmapped", count("unmapped")),
+        ("unique mapped", count("unique")),
+        ("multimapper", count("multi")),
+        ("mapped NH unknown", count("unknown_nh")),
+    ] {
         let _ = writeln!(out, "  {label:<19}: {n} ({})", fraction(n));
     }
-    let _ = writeln!(out, "  ok reads           : NA (see accepted evidence records)");
-    let _ = writeln!(out, "  accepted evidence records: {}", info.get_issue_count("vdj.receptor_overlap_records"));
-    for label in ["no gene id", "pcr duplicates", "filtered (unknown)",
-        "  -> bad quality", "  -> too short", "  -> N's", "  -> polyA"] {
+    let _ = writeln!(
+        out,
+        "  ok reads           : NA (see accepted evidence records)"
+    );
+    let _ = writeln!(
+        out,
+        "  accepted evidence records: {}",
+        info.get_issue_count("vdj.receptor_overlap_records")
+    );
+    for label in [
+        "no gene id",
+        "pcr duplicates",
+        "filtered (unknown)",
+        "  -> bad quality",
+        "  -> too short",
+        "  -> N's",
+        "  -> polyA",
+    ] {
         let _ = writeln!(out, "  {label:<19}: NA (not measured as a read filter)");
     }
     // Norn publishes the STAR summary beside the BAM. Its counts refer to
     // the whole mapping job, not the VDJ subset or a --max-reads test.
     if let Some(parent) = bam.parent() {
         if let Ok(log) = std::fs::read_to_string(parent.join("Log.final.out")) {
-            let _ = writeln!(out, "\nSTAR mapping summary (whole job; sibling Log.final.out)");
+            let _ = writeln!(
+                out,
+                "\nSTAR mapping summary (whole job; sibling Log.final.out)"
+            );
             for line in log.lines() {
                 if let Some((key, value)) = line.split_once('|') {
                     let key = key.trim();
-                    if key == "Number of input reads" || key.contains("mapped reads")
-                        || key.contains("mapped to") || key.contains("unmapped:") {
+                    if key == "Number of input reads"
+                        || key.contains("mapped reads")
+                        || key.contains("mapped to")
+                        || key.contains("unmapped:")
+                    {
                         let _ = writeln!(out, "  {key}: {}", value.trim());
                     }
                 }

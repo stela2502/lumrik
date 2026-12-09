@@ -157,22 +157,31 @@ impl TenxWhitelist {
             TenxVersion::FivePrime => &FIVE,
             TenxVersion::MultiomeArcV1 => &ARC,
         };
-        Self { version, hash: Arc::clone(slot.get_or_init(|| Arc::new(OnceLock::new()))) }
+        Self {
+            version,
+            hash: Arc::clone(slot.get_or_init(|| Arc::new(OnceLock::new()))),
+        }
     }
 
     /// A failed optional builtin lookup must not panic (notably legacy 10x v2).
     fn hash(&self) -> Option<&WhitelistHash<16>> {
-        self.hash.get_or_init(|| {
-            let mut decoder = GzDecoder::new(self.version.whitelist_gz());
-            let mut text = String::new();
-            decoder.read_to_string(&mut text).map_err(|e| e.to_string())?;
-            WhitelistHash::<16>::from_text(&text, 1)
-        }).as_ref().ok()
+        self.hash
+            .get_or_init(|| {
+                let mut decoder = GzDecoder::new(self.version.whitelist_gz());
+                let mut text = String::new();
+                decoder
+                    .read_to_string(&mut text)
+                    .map_err(|e| e.to_string())?;
+                WhitelistHash::<16>::from_text(&text, 1)
+            })
+            .as_ref()
+            .ok()
     }
 
     /// True when the builtin index has actually been materialized.
-    pub fn is_loaded(&self) -> bool { self.hash.get().is_some() }
-
+    pub fn is_loaded(&self) -> bool {
+        self.hash.get().is_some()
+    }
 
     pub fn from_gz_bytes(version: TenxVersion, bytes: &'static [u8]) -> PrimerResult<Self> {
         let mut decoder = GzDecoder::new(bytes);
@@ -183,9 +192,7 @@ impl TenxWhitelist {
         })?;
 
         Self::from_text_with_mismatches(version, &text, 1).map_err(|error| {
-            PrimerError::invalid_grammar(format!(
-                "invalid 10x {:?} whitelist: {error}", version
-            ))
+            PrimerError::invalid_grammar(format!("invalid 10x {:?} whitelist: {error}", version))
         })
     }
 
@@ -200,13 +207,19 @@ impl TenxWhitelist {
         max_mismatches: u32,
     ) -> Result<Self, String> {
         let hash = WhitelistHash::<16>::from_text(text, max_mismatches)?;
-        Ok(Self { version, hash: Arc::new(OnceLock::from(Ok(hash))) })
+        Ok(Self {
+            version,
+            hash: Arc::new(OnceLock::from(Ok(hash))),
+        })
     }
 
     pub fn new(version: TenxVersion, cells: Vec<Vec<u8>>) -> Self {
         let hash = WhitelistHash::<16>::from_sequences(&cells, 1)
             .expect("10x whitelist cell must be a unique 16 bp A/C/G/T sequence");
-        Self { version, hash: Arc::new(OnceLock::from(Ok(hash))) }
+        Self {
+            version,
+            hash: Arc::new(OnceLock::from(Ok(hash))),
+        }
     }
 
     pub fn version(&self) -> TenxVersion {
@@ -235,17 +248,23 @@ impl TenxWhitelist {
     /// Returns the minimum Hamming distance, one nearest barcode and the
     /// number of whitelist entries tied at that distance.
     pub fn nearest_cell_exhaustive(&self, observed: &[u8]) -> Option<(usize, Vec<u8>, usize)> {
-        if observed.len() != self.version.cell_len() { return None; }
+        if observed.len() != self.version.cell_len() {
+            return None;
+        }
         let mut best = usize::MAX;
         let mut closest = Vec::new();
         let mut ties = 0;
         for index in 0..self.len() {
-            let Some(candidate) = self.hash()?.sequence(index) else { continue; };
+            let Some(candidate) = self.hash()?.sequence(index) else {
+                continue;
+            };
             let mut distance = 0;
             for (&a, &b) in observed.iter().zip(candidate.iter()) {
                 if !matches!(a, b'A' | b'C' | b'G' | b'T') || a != b {
                     distance += 1;
-                    if distance > best { break; }
+                    if distance > best {
+                        break;
+                    }
                 }
             }
             if distance < best {
@@ -434,9 +453,10 @@ mod optional_whitelist_loading_tests {
     #[test]
     fn incompatible_whitelist_is_an_error_not_a_panic() {
         let invalid = "AAACATACAAAACG\n";
-        assert!(TenxWhitelist::from_text_with_mismatches(
-            TenxVersion::ThreePrimeV2, invalid, 1,
-        ).is_err());
+        assert!(
+            TenxWhitelist::from_text_with_mismatches(TenxVersion::ThreePrimeV2, invalid, 1,)
+                .is_err()
+        );
     }
 
     #[test]
@@ -471,6 +491,9 @@ mod lazy_whitelist_regression {
         let wl = TenxWhitelist::from_text(TenxVersion::ThreePrimeV3, "ACGTACGTACGTACGT\n");
         assert!(wl.is_loaded());
         assert_eq!(wl.index_cell(b"ACGTACGTACGTACGT"), Some(0));
-        assert_eq!(wl.cell_id_to_seq(1).as_deref(), Some(b"ACGTACGTACGTACGT".as_slice()));
+        assert_eq!(
+            wl.cell_id_to_seq(1).as_deref(),
+            Some(b"ACGTACGTACGTACGT".as_slice())
+        );
     }
 }

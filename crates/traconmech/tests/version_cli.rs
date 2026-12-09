@@ -25,4 +25,3 @@ fn check_version(binary: &str, path: &str) {
 fn version_traconmech_0() {
     check_version("traconmech", env!("CARGO_BIN_EXE_traconmech"));
 }
-

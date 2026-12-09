@@ -358,8 +358,10 @@ impl<'a> JobBuilder<'a> {
                     }
                     pos = end;
                 }
-                Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) | Cigar::Del(n) => pos += n as u64,
-                _ => {},
+                Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) | Cigar::Del(n) => {
+                    pos += n as u64
+                }
+                _ => {}
             }
         }
         spliced.finalize();
@@ -380,7 +382,13 @@ mod splice_stress_tests {
         rec.set_cigar(Some(&CigarString(cigar)));
         let read = JobBuilder::record_to_spliced_read(&rec, 0).unwrap();
         let mut coverage = UmiCoverageRange::default();
-        coverage.observe_blocks(&read.blocks.iter().map(|b| (b.start, b.end)).collect::<Vec<_>>());
+        coverage.observe_blocks(
+            &read
+                .blocks
+                .iter()
+                .map(|b| (b.start, b.end))
+                .collect::<Vec<_>>(),
+        );
         for (donor, acceptor) in read.junctions {
             coverage.observe_junction(donor, acceptor);
         }
@@ -391,15 +399,51 @@ mod splice_stress_tests {
     fn splice_stress_imperfect_alignments() {
         use Cigar::*;
         let cases = [
-            ("clean", vec![Match(50), RefSkip(304), Match(50)], vec![(150,454)]),
-            ("left deletion", vec![Match(50), Del(1), RefSkip(304), Match(50)], vec![(151,455)]),
-            ("right deletion", vec![Match(50), RefSkip(304), Del(1), Match(50)], vec![(150,454)]),
-            ("both deletions", vec![Match(50), Del(1), RefSkip(304), Del(2), Match(50)], vec![(151,455)]),
-            ("left insertion", vec![Match(50), Ins(1), RefSkip(304), Match(50)], vec![(150,454)]),
-            ("right insertion", vec![Match(50), RefSkip(304), Ins(2), Match(50)], vec![(150,454)]),
-            ("mismatch", vec![Equal(49), Diff(1), RefSkip(304), Match(50)], vec![(150,454)]),
-            ("clipping", vec![SoftClip(5), Match(50), RefSkip(304), Match(50), SoftClip(5)], vec![(150,454)]),
-            ("microexon", vec![Match(50), RefSkip(304), Match(2), RefSkip(500), Match(50)], vec![(150,454),(456,956)]),
+            (
+                "clean",
+                vec![Match(50), RefSkip(304), Match(50)],
+                vec![(150, 454)],
+            ),
+            (
+                "left deletion",
+                vec![Match(50), Del(1), RefSkip(304), Match(50)],
+                vec![(151, 455)],
+            ),
+            (
+                "right deletion",
+                vec![Match(50), RefSkip(304), Del(1), Match(50)],
+                vec![(150, 454)],
+            ),
+            (
+                "both deletions",
+                vec![Match(50), Del(1), RefSkip(304), Del(2), Match(50)],
+                vec![(151, 455)],
+            ),
+            (
+                "left insertion",
+                vec![Match(50), Ins(1), RefSkip(304), Match(50)],
+                vec![(150, 454)],
+            ),
+            (
+                "right insertion",
+                vec![Match(50), RefSkip(304), Ins(2), Match(50)],
+                vec![(150, 454)],
+            ),
+            (
+                "mismatch",
+                vec![Equal(49), Diff(1), RefSkip(304), Match(50)],
+                vec![(150, 454)],
+            ),
+            (
+                "clipping",
+                vec![SoftClip(5), Match(50), RefSkip(304), Match(50), SoftClip(5)],
+                vec![(150, 454)],
+            ),
+            (
+                "microexon",
+                vec![Match(50), RefSkip(304), Match(2), RefSkip(500), Match(50)],
+                vec![(150, 454), (456, 956)],
+            ),
             ("small deletion", vec![Match(50), Del(2), Match(50)], vec![]),
         ];
         for (name, cigar, expected) in cases {
@@ -417,15 +461,17 @@ mod splice_stress_tests {
         let spliced = evidence(vec![Match(50), Del(1), RefSkip(304), Match(50)], 100);
         a.merge(&spliced);
         a.merge(&spliced);
-        assert_eq!(a.junctions, vec![(151,455)]);
-        assert!(a.bypasses(200,250));
+        assert_eq!(a.junctions, vec![(151, 455)]);
+        assert!(a.bypasses(200, 250));
     }
 
     fn parsed(cigar: Vec<Cigar>, reverse: bool) -> SplicedRead {
         let mut rec = Record::new();
         rec.set_pos(100);
         rec.set_cigar(Some(&CigarString(cigar)));
-        if reverse { rec.set_flags(16); }
+        if reverse {
+            rec.set_flags(16);
+        }
         JobBuilder::record_to_spliced_read(&rec, 0).unwrap()
     }
 
@@ -441,10 +487,26 @@ mod splice_stress_tests {
     fn splice_stress_combined_errors_and_strands() {
         use Cigar::*;
         for reverse in [false, true] {
-            let read = parsed(vec![SoftClip(3), Equal(48), Diff(1), Del(1), Ins(2),
-                RefSkip(304), Ins(1), Del(2), Diff(1), Match(47)], reverse);
+            let read = parsed(
+                vec![
+                    SoftClip(3),
+                    Equal(48),
+                    Diff(1),
+                    Del(1),
+                    Ins(2),
+                    RefSkip(304),
+                    Ins(1),
+                    Del(2),
+                    Diff(1),
+                    Match(47),
+                ],
+                reverse,
+            );
             assert_eq!(read.junctions, vec![(150, 454)]);
-            assert_eq!(read.strand, if reverse { Strand::Minus } else { Strand::Plus });
+            assert_eq!(
+                read.strand,
+                if reverse { Strand::Minus } else { Strand::Plus }
+            );
         }
     }
 
@@ -457,17 +519,42 @@ mod splice_stress_tests {
             let tx = reference(if reverse { Strand::Minus } else { Strand::Plus });
             for left in -5i32..=5 {
                 for right in -5i32..=5 {
-                    let read = parsed(vec![Match((50 + left) as u32),
-                        RefSkip((304 + right - left) as u32), Match((50 - right) as u32)], reverse);
-                    assert_eq!(read.junctions, vec![((150 + left) as u32, (454 + right) as u32)]);
+                    let read = parsed(
+                        vec![
+                            Match((50 + left) as u32),
+                            RefSkip((304 + right - left) as u32),
+                            Match((50 - right) as u32),
+                        ],
+                        reverse,
+                    );
+                    assert_eq!(
+                        read.junctions,
+                        vec![((150 + left) as u32, (454 + right) as u32)]
+                    );
                     let hit = tx.match_spliced_read(&read, MatchOptions::default());
-                    if !matches!(hit.class, MatchClass::Compatible | MatchClass::ExactJunctionChain) {
-                        failures.push(format!("reverse={reverse} left={left} right={right}: {:?}", hit.class));
+                    if !matches!(
+                        hit.class,
+                        MatchClass::Compatible | MatchClass::ExactJunctionChain
+                    ) {
+                        failures.push(format!(
+                            "reverse={reverse} left={left} right={right}: {:?}",
+                            hit.class
+                        ));
                     }
                 }
             }
         }
-        assert!(failures.is_empty(), "{} incompatible placements:\n{}", failures.len(), failures.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
+        assert!(
+            failures.is_empty(),
+            "{} incompatible placements:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 
     #[test]
@@ -478,10 +565,12 @@ mod splice_stress_tests {
         let read = parsed(vec![Match(50), Del(304), Match(50)], false);
         assert!(read.junctions.is_empty(), "D is not raw N evidence");
         let hit = tx.match_spliced_read(&read, MatchOptions::default());
-        assert!(matches!(hit.class, MatchClass::Compatible | MatchClass::ExactJunctionChain));
+        assert!(matches!(
+            hit.class,
+            MatchClass::Compatible | MatchClass::ExactJunctionChain
+        ));
         let unannotated = parsed(vec![Match(30), Del(324), Match(50)], false);
         let hit = tx.match_spliced_read(&unannotated, MatchOptions::default());
         assert!(!matches!(hit.class, MatchClass::ExactJunctionChain));
     }
-
 }

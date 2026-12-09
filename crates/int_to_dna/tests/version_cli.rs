@@ -25,4 +25,3 @@ fn check_version(binary: &str, path: &str) {
 fn version_int_to_dna_0() {
     check_version("int-to-dna", env!("CARGO_BIN_EXE_int-to-dna"));
 }
-

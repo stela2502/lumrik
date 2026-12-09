@@ -1,8 +1,8 @@
 use anyhow::{bail, Context, Result};
-use lumrik_clap::{Parser, ReadableFile, ReadableDir, OutputDir};
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+use lumrik_clap::{OutputDir, Parser, ReadableDir, ReadableFile};
 use rust_htslib::bam::record::Aux;
 use rust_htslib::bam::{self, Read};
 use std::cmp::Ordering;
@@ -158,7 +158,9 @@ fn main() -> Result<()> {
         println!("{}\t{:.0}", feature_names[*row], value);
     }
 
-    cli.out.prepare().with_context(|| format!("creating {}", cli.out.display()))?;
+    cli.out
+        .prepare()
+        .with_context(|| format!("creating {}", cli.out.display()))?;
     let exonic_out = cli.out.join("exonic");
     fs::create_dir_all(&exonic_out)?;
     write_single_cell_mex(

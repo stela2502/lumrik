@@ -279,7 +279,8 @@ pub fn process_chain_work(work: ChainWork<'_>) -> Vec<Recombination> {
 }
 
 pub(crate) fn process_chain_work_report(
-    work: ChainWork<'_>, counts: &mut std::collections::BTreeMap<&'static str, usize>,
+    work: ChainWork<'_>,
+    counts: &mut std::collections::BTreeMap<&'static str, usize>,
 ) -> Vec<Recombination> {
     const MAX_FINAL_RECOMBINATIONS_PER_LOCUS: usize = 2;
     let mut count = |key, n| *counts.entry(key).or_default() += n;
@@ -289,16 +290,29 @@ pub(crate) fn process_chain_work_report(
     let summaries = work.cell.summaries_for_chain(work.chain);
 
     let mut ranked: Vec<_> = summaries.iter().collect();
-    let has = |s: &ReceptorSequenceEvidence, kind| s.segment_ids().any(|id|
-        work.index.segment(id).is_some_and(|seg| seg.chain == work.chain && seg.kind == kind));
-    ranked.sort_by_key(|s| std::cmp::Reverse((
-        has(s, SegmentKind::V) && has(s, SegmentKind::J),
-        s.supporting_umis.len(), s.support_features, s.len(),
-    )));
+    let has = |s: &ReceptorSequenceEvidence, kind| {
+        s.segment_ids().any(|id| {
+            work.index
+                .segment(id)
+                .is_some_and(|seg| seg.chain == work.chain && seg.kind == kind)
+        })
+    };
+    ranked.sort_by_key(|s| {
+        std::cmp::Reverse((
+            has(s, SegmentKind::V) && has(s, SegmentKind::J),
+            s.supporting_umis.len(),
+            s.support_features,
+            s.len(),
+        ))
+    });
     let mut calls = Vec::new();
     for &summary in &ranked {
-        if summary.fallback_only { continue; }
-        if calls.len() >= MAX_FINAL_RECOMBINATIONS_PER_LOCUS { break; }
+        if summary.fallback_only {
+            continue;
+        }
+        if calls.len() >= MAX_FINAL_RECOMBINATIONS_PER_LOCUS {
+            break;
+        }
         if !has(summary, SegmentKind::V) || !has(summary, SegmentKind::J) {
             count("skipped_missing_mapper_vj", 1);
             continue;
@@ -307,16 +321,24 @@ pub(crate) fn process_chain_work_report(
         match identify_summary_result(summary, work.index, work.chain) {
             Ok(mut call) => {
                 count("summaries_reconstructed", 1);
-                if !calls.iter().any(|r: &Recombination| (r.v, r.d, r.j) == (call.v, call.d, call.j)) {
+                if !calls
+                    .iter()
+                    .any(|r: &Recombination| (r.v, r.d, r.j) == (call.v, call.d, call.j))
+                {
                     complete_constant_collector(&mut call, summary, &ranked, work, &mut count);
                     calls.push(call);
-                } else { count("discarded_duplicate_vdj", 1); }
+                } else {
+                    count("discarded_duplicate_vdj", 1);
+                }
             }
             Err(reason) => count(reason, 1),
         }
     }
 
-    count("diagnostic_direct_ns", phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+    count(
+        "diagnostic_direct_ns",
+        phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize,
+    );
     let phase_started = std::time::Instant::now();
     if calls.is_empty() {
         let mut stats = run_stats::RunStats::new(None, 0.0, 0);
@@ -324,11 +346,19 @@ pub(crate) fn process_chain_work_report(
         let mut candidates = Vec::new();
         // First recover mapper-supported connections, without reference discovery.
         for &seed in &originals {
-            if !has(seed, SegmentKind::V) && !has(seed, SegmentKind::J) { continue; }
+            if !has(seed, SegmentKind::V) && !has(seed, SegmentKind::J) {
+                continue;
+            }
             let mut model = seed.clone();
-            let donors: Vec<_> = originals.iter().copied().filter(|d| !std::ptr::eq(*d, seed)).collect();
+            let donors: Vec<_> = originals
+                .iter()
+                .copied()
+                .filter(|d| !std::ptr::eq(*d, seed))
+                .collect();
             model.rescue_extend_from_donors(&donors, work.index, work.min_overlap, &mut stats);
-            let (matched, extended) = work.cell.recruit_remaining_unmapped(&mut model, work.index, work.min_overlap);
+            let (matched, extended) =
+                work.cell
+                    .recruit_remaining_unmapped(&mut model, work.index, work.min_overlap);
             count("fallback_unmapped_matched", matched);
             count("fallback_unmapped_extended", extended);
             count("fallback_assembly_seeds", 1);
@@ -342,18 +372,33 @@ pub(crate) fn process_chain_work_report(
             }
             candidates.push(model);
         }
-        count("diagnostic_assembly_ns", phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+        count(
+            "diagnostic_assembly_ns",
+            phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize,
+        );
         let reference_started = std::time::Instant::now();
-        count("fallback_nw_attempts", stats.get_issue_count("vdj.model_route.final_nw_attempts"));
-        count("fallback_nw_merges", stats.get_issue_count("vdj.model_route.final_nw_merges"));
+        count(
+            "fallback_nw_attempts",
+            stats.get_issue_count("vdj.model_route.final_nw_attempts"),
+        );
+        count(
+            "fallback_nw_merges",
+            stats.get_issue_count("vdj.model_route.final_nw_merges"),
+        );
         // Reference discovery is a last resort, and only for a missing V or J.
         if calls.is_empty() {
             candidates.extend(ranked.iter().copied().filter(|s| !s.fallback_only).cloned());
-            candidates.sort_by_key(|s| std::cmp::Reverse((s.supporting_umis.len(), s.support_features, s.len())));
+            candidates.sort_by_key(|s| {
+                std::cmp::Reverse((s.supporting_umis.len(), s.support_features, s.len()))
+            });
             for model in &candidates {
-                if has(model, SegmentKind::V) == has(model, SegmentKind::J) { continue; }
+                if has(model, SegmentKind::V) == has(model, SegmentKind::J) {
+                    continue;
+                }
                 count("fallback_reference_attempts", 1);
-                if let Ok(mut call) = identify_summary_result_mode(model, work.index, work.chain, true) {
+                if let Ok(mut call) =
+                    identify_summary_result_mode(model, work.index, work.chain, true)
+                {
                     count("fallback_reference_calls", 1);
                     complete_constant_collector(&mut call, model, &ranked, work, &mut count);
                     calls.push(call);
@@ -361,9 +406,18 @@ pub(crate) fn process_chain_work_report(
                 }
             }
         }
-        count("diagnostic_reference_ns", reference_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+        count(
+            "diagnostic_reference_ns",
+            reference_started
+                .elapsed()
+                .as_nanos()
+                .min(usize::MAX as u128) as usize,
+        );
     }
-    count("diagnostic_rescue_ns", phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+    count(
+        "diagnostic_rescue_ns",
+        phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize,
+    );
     let phase_started = std::time::Instant::now();
     // The transient summary count may exceed two because unlinked fragments are
     // intentionally kept apart.  A cell cannot retain two resolved calls for the
@@ -383,54 +437,110 @@ pub(crate) fn process_chain_work_report(
     let before = calls.len();
     calls.truncate(MAX_FINAL_RECOMBINATIONS_PER_LOCUS);
     count("discarded_locus_limit", before - calls.len());
-    count(if calls.is_empty() { "cells_without_call" } else { "cells_with_call" }, 1);
+    count(
+        if calls.is_empty() {
+            "cells_without_call"
+        } else {
+            "cells_with_call"
+        },
+        1,
+    );
 
     rescue_missing_constant_regions(&mut calls, work.cell, work.index, work.chain);
-    count("diagnostic_finalize_ns", phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+    count(
+        "diagnostic_finalize_ns",
+        phase_started.elapsed().as_nanos().min(usize::MAX as u128) as usize,
+    );
     calls
 }
 
 /// Complete an accepted VJ without changing its observed rearrangement.
 fn complete_constant_collector(
-    call: &mut Recombination, seed: &ReceptorSequenceEvidence,
-    donors: &[&ReceptorSequenceEvidence], work: ChainWork<'_>,
+    call: &mut Recombination,
+    seed: &ReceptorSequenceEvidence,
+    donors: &[&ReceptorSequenceEvidence],
+    work: ChainWork<'_>,
     count: &mut impl FnMut(&'static str, usize),
 ) {
-    if call.constant.is_some() { return; }
+    if call.constant.is_some() {
+        return;
+    }
     count("constant_completion_missing", 1);
     let started = std::time::Instant::now();
     let mut stats = run_stats::RunStats::new(None, 0.0, 0);
     let mut best = None;
     let mut ambiguous = false;
     for &donor in donors {
-        if std::ptr::eq(seed, donor) || donor.segment_support(call.j) == 0 { continue; }
-        let constants: Vec<_> = donor.segment_ids().filter(|&id| work.index.segment(id)
-            .is_some_and(|s| s.chain == work.chain && s.kind == SegmentKind::C)).collect();
-        if constants.is_empty() { continue; }
+        if std::ptr::eq(seed, donor) || donor.segment_support(call.j) == 0 {
+            continue;
+        }
+        let constants: Vec<_> = donor
+            .segment_ids()
+            .filter(|&id| {
+                work.index
+                    .segment(id)
+                    .is_some_and(|s| s.chain == work.chain && s.kind == SegmentKind::C)
+            })
+            .collect();
+        if constants.is_empty() {
+            continue;
+        }
         count("constant_completion_donors", 1);
         let mut model = seed.clone();
         if !model.merge_constant_donor(donor, work.index, work.min_overlap, &mut stats, false)
-            && !model.merge_constant_donor(donor, work.index, work.min_overlap, &mut stats, true) { continue; }
-        let (matched, extended) = work.cell.recruit_remaining_unmapped(&mut model, work.index, work.min_overlap);
+            && !model.merge_constant_donor(donor, work.index, work.min_overlap, &mut stats, true)
+        {
+            continue;
+        }
+        let (matched, extended) =
+            work.cell
+                .recruit_remaining_unmapped(&mut model, work.index, work.min_overlap);
         count("constant_unmapped_matched", matched);
         count("constant_unmapped_extended", extended);
         let raw = model.consensus(work.index);
-        let observed = if raw.starts_with(&call.observed_receptor_sequence) { raw }
-            else { reverse_complement(&raw) };
+        let observed = if raw.starts_with(&call.observed_receptor_sequence) {
+            raw
+        } else {
+            reverse_complement(&raw)
+        };
         // Never alter the accepted VJ or its existing downstream sequence.
-        if !observed.starts_with(&call.observed_receptor_sequence) { continue; }
+        if !observed.starts_with(&call.observed_receptor_sequence) {
+            continue;
+        }
         let tail = &observed[call.observed_rearrangement.len()..];
         for id in constants {
-            let Some(segment) = work.index.segment(id) else { continue; };
+            let Some(segment) = work.index.segment(id) else {
+                continue;
+            };
             let aln = local_alignment(tail, &segment.sequence);
-            if aln.score <= 0 || aln.query_end - aln.query_start < work.min_overlap { continue; }
-            let evidence = ConstantRegionEvidence { segment: id,
-                supporting_features: model.segment_support(id), sequence: segment.sequence.clone() };
+            if aln.score <= 0 || aln.query_end - aln.query_start < work.min_overlap {
+                continue;
+            }
+            let evidence = ConstantRegionEvidence {
+                segment: id,
+                supporting_features: model.segment_support(id),
+                sequence: segment.sequence.clone(),
+            };
             match &best {
-                None => best = Some((evidence, observed.clone(), model.support_features, model.supporting_umis.len())),
+                None => {
+                    best = Some((
+                        evidence,
+                        observed.clone(),
+                        model.support_features,
+                        model.supporting_umis.len(),
+                    ))
+                }
                 Some((previous, _, _, _)) if previous.segment != id => ambiguous = true,
-                Some((previous, _, _, _)) if evidence.supporting_features > previous.supporting_features =>
-                    best = Some((evidence, observed.clone(), model.support_features, model.supporting_umis.len())),
+                Some((previous, _, _, _))
+                    if evidence.supporting_features > previous.supporting_features =>
+                {
+                    best = Some((
+                        evidence,
+                        observed.clone(),
+                        model.support_features,
+                        model.supporting_umis.len(),
+                    ))
+                }
                 _ => {}
             }
         }
@@ -443,19 +553,30 @@ fn complete_constant_collector(
             call.supporting_umis = umis.try_into().unwrap_or(u32::MAX);
             count("constant_completion_recovered", 1);
         }
-    } else { count("constant_completion_ambiguous", 1); }
-    count("constant_completion_ns", started.elapsed().as_nanos().min(usize::MAX as u128) as usize);
+    } else {
+        count("constant_completion_ambiguous", 1);
+    }
+    count(
+        "constant_completion_ns",
+        started.elapsed().as_nanos().min(usize::MAX as u128) as usize,
+    );
 }
 
 /// Diagnostic only: replay the same caller on one failed cell, without changing calls.
 pub(crate) fn dump_failed_cell(id: u64, cell: &CellEvidence, index: &VdjIndex, chain: Chain) {
     let summaries = cell.summaries_for_chain(chain);
-    let umis: std::collections::BTreeSet<_> = summaries.iter()
-        .flat_map(|s| s.supporting_umis.iter()).collect();
+    let umis: std::collections::BTreeSet<_> = summaries
+        .iter()
+        .flat_map(|s| s.supporting_umis.iter())
+        .collect();
     eprintln!("VDJ_DEBUG_BEGIN cell_id={id} chain={} VJ_records={} chain_records={} unique_umis={} summaries={}",
         chain.as_str(), cell.reconstruction_records(chain), cell.chain_records(chain), umis.len(), summaries.len());
     let mut imgt_sequences = index.imgt().and_then(|i| match i.open_sequences() {
-        Ok(r) => Some(r), Err(e) => { eprintln!("IMGT open error: {e:#}"); None }
+        Ok(r) => Some(r),
+        Err(e) => {
+            eprintln!("IMGT open error: {e:#}");
+            None
+        }
     });
     let mut ordered: Vec<_> = summaries.iter().enumerate().collect();
     ordered.sort_by_key(|(i, s)| (std::cmp::Reverse(s.support_features), *i));
@@ -463,28 +584,47 @@ pub(crate) fn dump_failed_cell(id: u64, cell: &CellEvidence, index: &VdjIndex, c
         let raw = summary.consensus(index);
         let rc = reverse_complement(&raw);
         let result = identify_summary_result(summary, index, chain);
-        eprintln!("SUMMARY {i} features={} umis={} length={} result={}", summary.support_features,
-            summary.supporting_umis.len(), raw.len(), match &result { Ok(_) => "accepted", Err(reason) => *reason });
+        eprintln!(
+            "SUMMARY {i} features={} umis={} length={} result={}",
+            summary.support_features,
+            summary.supporting_umis.len(),
+            raw.len(),
+            match &result {
+                Ok(_) => "accepted",
+                Err(reason) => *reason,
+            }
+        );
         eprintln!(">summary_{i}\n{}", String::from_utf8_lossy(&raw));
         for (sid, n) in &summary.segment_support {
             if let Some(seg) = index.segment(*sid) {
-                eprintln!("SUPPORT {} {:?} {:?} {}:{}-{} {:?} features={n}", seg.name, seg.kind, sid,
-                    seg.chromosome, seg.start, seg.end, seg.strand);
+                eprintln!(
+                    "SUPPORT {} {:?} {:?} {}:{}-{} {:?} features={n}",
+                    seg.name, seg.kind, sid, seg.chromosome, seg.start, seg.end, seg.strand
+                );
             }
         }
         eprintln!("ANCHORS {:?}", summary.germline_anchors);
         for (orientation, query) in [("forward", raw.as_slice()), ("reverse", rc.as_slice())] {
             match best_vj(query, index, chain, summary) {
                 Ok((v, va, j, ja, score)) => {
-                    eprintln!("ORIENTATION {orientation} score={score} V_end_minus_J_start={}", va.query_end as i64 - ja.query_start as i64);
+                    eprintln!(
+                        "ORIENTATION {orientation} score={score} V_end_minus_J_start={}",
+                        va.query_end as i64 - ja.query_start as i64
+                    );
                     for (label, sid, aln) in [("V", v, va), ("J", j, ja)] {
                         if let Some(seg) = index.segment(sid) {
                             let support = summary.segment_support(sid);
                             let bonus = support.min((i32::MAX / 4) as u32) as i32 * 4;
                             eprintln!("ALIGN {label} {} {:?} {:?} raw_score={} support={} bonus={} ranked_score={}",
                                 seg.name, sid, aln, aln.score, support, bonus, aln.score.saturating_add(bonus));
-                            eprintln!(">reference_{label}\n{}", String::from_utf8_lossy(&seg.sequence));
-                            eprintln!(">query_{label}\n{}", String::from_utf8_lossy(&query[aln.query_start..aln.query_end]));
+                            eprintln!(
+                                ">reference_{label}\n{}",
+                                String::from_utf8_lossy(&seg.sequence)
+                            );
+                            eprintln!(
+                                ">query_{label}\n{}",
+                                String::from_utf8_lossy(&query[aln.query_start..aln.query_end])
+                            );
                         }
                     }
                 }
@@ -495,24 +635,54 @@ pub(crate) fn dump_failed_cell(id: u64, cell: &CellEvidence, index: &VdjIndex, c
         let r = best_vj(&rc, index, chain, summary);
         match (f, r) {
             (Ok(f), Ok(r)) => {
-                let (orientation, chosen) = if f.4 >= r.4 { ("forward", f) } else { ("reverse", r) };
+                let (orientation, chosen) = if f.4 >= r.4 {
+                    ("forward", f)
+                } else {
+                    ("reverse", r)
+                };
                 eprintln!("DIRECT_CHOICE orientation={orientation} score={} V_end={} J_start={} geometry_valid={}",
                     chosen.4, chosen.1.query_end, chosen.3.query_start, chosen.1.query_end <= chosen.3.query_start);
             }
-            (f, r) => eprintln!("DIRECT_CHOICE rejected: forward_ok={} reverse_ok={}", f.is_ok(), r.is_ok()),
+            (f, r) => eprintln!(
+                "DIRECT_CHOICE rejected: forward_ok={} reverse_ok={}",
+                f.is_ok(),
+                r.is_ok()
+            ),
         }
         if let Some(imgt) = index.imgt() {
             let hits = imgt.candidates(&raw);
-            eprintln!("IMGT candidates={} (top 10 per V/D/J/other region class within {})", hits.len(), chain.as_str());
+            eprintln!(
+                "IMGT candidates={} (top 10 per V/D/J/other region class within {})",
+                hits.len(),
+                chain.as_str()
+            );
             for kind in ["V-REGION", "D-REGION", "J-REGION", "other"] {
-                for hit in hits.iter().filter(|h| imgt.region(h.reference_id).is_some_and(|r|
-                    r.locus() == chain.as_str() && (r.region == kind || (kind == "other" && !["V-REGION", "D-REGION", "J-REGION"].contains(&r.region.as_str()))))).take(10) {
+                for hit in hits
+                    .iter()
+                    .filter(|h| {
+                        imgt.region(h.reference_id).is_some_and(|r| {
+                            r.locus() == chain.as_str()
+                                && (r.region == kind
+                                    || (kind == "other"
+                                        && !["V-REGION", "D-REGION", "J-REGION"]
+                                            .contains(&r.region.as_str())))
+                        })
+                    })
+                    .take(10)
+                {
                     if let Some(r) = imgt.region(hit.reference_id) {
-                        eprintln!("IMGT {} {} {} seeds={} accession={}", r.allele, r.region, r.functionality, hit.seed_hits, r.accession);
+                        eprintln!(
+                            "IMGT {} {} {} seeds={} accession={}",
+                            r.allele, r.region, r.functionality, hit.seed_hits, r.accession
+                        );
                         if let Some(reader) = imgt_sequences.as_mut() {
                             match reader.fragment(r.id, 0, r.length) {
                                 Ok(seq) => {
-                                    eprintln!("IMGT_ALIGN forward={:?} reverse={:?}", local_alignment(&raw, &seq), local_alignment(&rc, &seq));
+                                    eprintln!(
+                                        "IMGT_ALIGN forward={:?} reverse={:?}",
+                                        local_alignment(&raw, &seq),
+                                        local_alignment(&rc, &seq)
+                                    );
                                     eprintln!(">imgt_{}\n{}", r.id, String::from_utf8_lossy(&seq));
                                 }
                                 Err(e) => eprintln!("IMGT fragment error: {e:#}"),
@@ -536,13 +706,18 @@ fn identify_summary(
 }
 
 fn identify_summary_result(
-    assembled: &ReceptorSequenceEvidence, index: &VdjIndex, chain: Chain,
+    assembled: &ReceptorSequenceEvidence,
+    index: &VdjIndex,
+    chain: Chain,
 ) -> std::result::Result<Recombination, &'static str> {
     identify_summary_result_mode(assembled, index, chain, false)
 }
 
 fn identify_summary_result_mode(
-    assembled: &ReceptorSequenceEvidence, index: &VdjIndex, chain: Chain, rescue: bool,
+    assembled: &ReceptorSequenceEvidence,
+    index: &VdjIndex,
+    chain: Chain,
+    rescue: bool,
 ) -> std::result::Result<Recombination, &'static str> {
     let raw = assembled.consensus(index);
     if raw.is_empty() {
@@ -558,11 +733,29 @@ fn identify_summary_result_mode(
     let f = caller(&raw, index, chain, assembled);
     let r = caller(&rc, index, chain, assembled);
     let (observed, v_id, v_aln, j_id, j_aln) = match (f, r) {
-        (Ok(f), Ok(r)) => if f.4 >= r.4 { (raw, f.0, f.1, f.2, f.3) } else { (rc, r.0, r.1, r.2, r.3) },
+        (Ok(f), Ok(r)) => {
+            if f.4 >= r.4 {
+                (raw, f.0, f.1, f.2, f.3)
+            } else {
+                (rc, r.0, r.1, r.2, r.3)
+            }
+        }
         (Ok(f), Err(_)) if rescue => (raw, f.0, f.1, f.2, f.3),
         (Err(_), Ok(r)) if rescue => (rc, r.0, r.1, r.2, r.3),
-        (Err(e), _) => return Err(if e == SegmentKind::V { "reject_forward_v" } else { "reject_forward_j" }),
-        (_, Err(e)) => return Err(if e == SegmentKind::V { "reject_reverse_v" } else { "reject_reverse_j" }),
+        (Err(e), _) => {
+            return Err(if e == SegmentKind::V {
+                "reject_forward_v"
+            } else {
+                "reject_forward_j"
+            })
+        }
+        (_, Err(e)) => {
+            return Err(if e == SegmentKind::V {
+                "reject_reverse_v"
+            } else {
+                "reject_reverse_j"
+            })
+        }
     };
     // Overlapping germline annotations are not conflicting observed sequences.
     // For an overlap, require independent mapper nominations and ordered,
@@ -590,12 +783,19 @@ fn identify_summary_result_mode(
     // A productive observed junction does not require an identifiable D.
     // Keep the locus and leave D unresolved rather than rejecting the call.
 
-    let v = &index.segment(v_id).ok_or("reject_missing_reference")?.sequence;
-    let j = &index.segment(j_id).ok_or("reject_missing_reference")?.sequence;
+    let v = &index
+        .segment(v_id)
+        .ok_or("reject_missing_reference")?
+        .sequence;
+    let j = &index
+        .segment(j_id)
+        .ok_or("reject_missing_reference")?
+        .sequence;
     let d = d_id
         .and_then(|id| index.segment(id))
         .map(|s| s.sequence.as_slice());
-    let measured = measure_junction(&observed, v, v_aln, d, d_aln, j, j_aln).ok_or("reject_junction_geometry")?;
+    let measured = measure_junction(&observed, v, v_aln, d, d_aln, j, j_aln)
+        .ok_or("reject_junction_geometry")?;
     let constant = best_constant(&observed, index, chain, j_aln.query_end, assembled);
     let rearr_end = j_aln.query_end.min(observed.len());
     let observed_rearrangement = observed[..rearr_end].to_vec();
@@ -638,7 +838,8 @@ fn identify_summary_result_mode(
         receptor_linkage: ReceptorLinkageSupport::default(),
         stable_id: RecombinationId::placeholder(chain),
     };
-    recomb.stable_id = RecombinationId::from_recombination(&recomb, index).map_err(|_| "reject_identifier")?;
+    recomb.stable_id =
+        RecombinationId::from_recombination(&recomb, index).map_err(|_| "reject_identifier")?;
     Ok(recomb)
 }
 
@@ -659,7 +860,9 @@ pub(crate) fn refresh_recombination_from_observed(
         return false;
     }
     let (d_seq, d_aln) = if let Some(d_id) = recomb.d {
-        if v_aln.query_end > j_aln.query_start { return false; }
+        if v_aln.query_end > j_aln.query_start {
+            return false;
+        }
         let Some(d_seg) = index.segment(d_id) else {
             return false;
         };
@@ -851,42 +1054,82 @@ fn best_vj(
     chain: Chain,
     summary: &ReceptorSequenceEvidence,
 ) -> std::result::Result<(SegmentId, LocalAlignment, SegmentId, LocalAlignment, i32), SegmentKind> {
-    let (v, va) = best_segment(observed, index, chain, SegmentKind::V, None, summary).ok_or(SegmentKind::V)?;
-    let (j, ja) = best_segment(observed, index, chain, SegmentKind::J, None, summary).ok_or(SegmentKind::J)?;
+    let (v, va) = best_segment(observed, index, chain, SegmentKind::V, None, summary)
+        .ok_or(SegmentKind::V)?;
+    let (j, ja) = best_segment(observed, index, chain, SegmentKind::J, None, summary)
+        .ok_or(SegmentKind::J)?;
     Ok((v, va, j, ja, va.score + ja.score))
 }
 
 // Rescue searches J downstream of V, bounded by supported C when present.
 fn best_vj_rescue(
-    observed: &[u8], index: &VdjIndex, chain: Chain, summary: &ReceptorSequenceEvidence,
+    observed: &[u8],
+    index: &VdjIndex,
+    chain: Chain,
+    summary: &ReceptorSequenceEvidence,
 ) -> std::result::Result<(SegmentId, LocalAlignment, SegmentId, LocalAlignment, i32), SegmentKind> {
-    let has = |kind| summary.segment_ids().any(|id| index.segment(id).is_some_and(|s| s.chain == chain && s.kind == kind));
+    let has = |kind| {
+        summary.segment_ids().any(|id| {
+            index
+                .segment(id)
+                .is_some_and(|s| s.chain == chain && s.kind == kind)
+        })
+    };
     let (v, va, j, ja) = if has(SegmentKind::V) && !has(SegmentKind::J) {
-        let (v, va) = best_segment(observed, index, chain, SegmentKind::V, None, summary).ok_or(SegmentKind::V)?;
-        let (j, ja) = discover_segment(observed, index, chain, SegmentKind::J, va.query_end, observed.len()).ok_or(SegmentKind::J)?;
+        let (v, va) = best_segment(observed, index, chain, SegmentKind::V, None, summary)
+            .ok_or(SegmentKind::V)?;
+        let (j, ja) = discover_segment(
+            observed,
+            index,
+            chain,
+            SegmentKind::J,
+            va.query_end,
+            observed.len(),
+        )
+        .ok_or(SegmentKind::J)?;
         (v, va, j, ja)
     } else if has(SegmentKind::J) && !has(SegmentKind::V) {
-        let (j, ja) = best_segment(observed, index, chain, SegmentKind::J, None, summary).ok_or(SegmentKind::J)?;
-        let (v, va) = discover_segment(observed, index, chain, SegmentKind::V, 0, ja.query_start).ok_or(SegmentKind::V)?;
+        let (j, ja) = best_segment(observed, index, chain, SegmentKind::J, None, summary)
+            .ok_or(SegmentKind::J)?;
+        let (v, va) = discover_segment(observed, index, chain, SegmentKind::V, 0, ja.query_start)
+            .ok_or(SegmentKind::V)?;
         (v, va, j, ja)
-    } else { return best_vj(observed, index, chain, summary); };
+    } else {
+        return best_vj(observed, index, chain, summary);
+    };
     let score = va.score + ja.score;
     Ok((v, va, j, ja, score))
 }
 
 // A newly inferred identity needs substantial independent sequence support.
-fn discover_segment(observed: &[u8], index: &VdjIndex, chain: Chain, kind: SegmentKind,
-    start: usize, end: usize) -> Option<(SegmentId, LocalAlignment)> {
+fn discover_segment(
+    observed: &[u8],
+    index: &VdjIndex,
+    chain: Chain,
+    kind: SegmentKind,
+    start: usize,
+    end: usize,
+) -> Option<(SegmentId, LocalAlignment)> {
     let query = observed.get(start..end)?;
-    if query.len() < 24 { return None; }
-    index.segments_for(chain, kind).filter_map(|s| {
-        let mut aln = local_alignment(query, &s.sequence);
-        let span = aln.query_end - aln.query_start;
-        if span < 24 || aln.reference_end - aln.reference_start < 24 || aln.score < span as i32 * 16 / 10 { return None; }
-        aln.query_start += start;
-        aln.query_end += start;
-        Some((s.id, aln))
-    }).max_by_key(|(id, aln)| (aln.score, std::cmp::Reverse(*id)))
+    if query.len() < 24 {
+        return None;
+    }
+    index
+        .segments_for(chain, kind)
+        .filter_map(|s| {
+            let mut aln = local_alignment(query, &s.sequence);
+            let span = aln.query_end - aln.query_start;
+            if span < 24
+                || aln.reference_end - aln.reference_start < 24
+                || aln.score < span as i32 * 16 / 10
+            {
+                return None;
+            }
+            aln.query_start += start;
+            aln.query_end += start;
+            Some((s.id, aln))
+        })
+        .max_by_key(|(id, aln)| (aln.score, std::cmp::Reverse(*id)))
 }
 
 fn best_segment(
@@ -1276,7 +1519,11 @@ fn assess_productivity_in_frame(
     let j_start = j_aln.query_start.min(rearr_end);
     let j_end = j_aln
         .query_end
-        .min(if v_aln.query_end > j_aln.query_start { rearr_end } else { j_start.saturating_add(J_ANCHOR_WINDOW) })
+        .min(if v_aln.query_end > j_aln.query_start {
+            rearr_end
+        } else {
+            j_start.saturating_add(J_ANCHOR_WINDOW)
+        })
         .min(rearr_end);
 
     let mut v_c = None;
@@ -1458,13 +1705,18 @@ mod tests {
             let index = VdjIndex::from_segments(vec![
                 segment("V", SegmentKind::V, 100, v),
                 segment("J", SegmentKind::J, 300, j),
-            ]).unwrap();
+            ])
+            .unwrap();
             let mut evidence = ReceptorSequenceEvidence::default();
             for (i, base) in b"ACGT".iter().enumerate() {
                 evidence.base_counts[i] = observed.iter().map(|x| u32::from(x == base)).collect();
                 evidence.base_max_qual[i] = vec![40; observed.len()];
             }
-            assert_eq!(identify_summary_result(&ReceptorSequenceEvidence::default(), &index, chain).unwrap_err(), "reject_empty_consensus");
+            assert_eq!(
+                identify_summary_result(&ReceptorSequenceEvidence::default(), &index, chain)
+                    .unwrap_err(),
+                "reject_empty_consensus"
+            );
             let r = identify_summary(&evidence, &index, chain).expect("retain unresolved D");
             assert_eq!(r.chain, chain);
             assert!(r.d.is_none());

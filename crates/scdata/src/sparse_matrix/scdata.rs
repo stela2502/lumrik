@@ -6,8 +6,8 @@ use rayon::prelude::*;
 use run_stats::RunStats;
 
 use crate::cell_data::CellData;
-use crate::umi_evidence::UmiEvidence;
 use crate::cell_data::GeneUmiHash;
+use crate::umi_evidence::UmiEvidence;
 use crate::{CellHash, FeatureIndex, MatrixValueType};
 use sprs::{CsMat, TriMat};
 
@@ -173,7 +173,6 @@ impl Scdata<()> {
             value_type,
         }
     }
-
 }
 
 impl<T: UmiEvidence> Scdata<T> {
@@ -184,7 +183,17 @@ impl<T: UmiEvidence> Scdata<T> {
     /// Construct a matrix with an optional per-UMI evidence payload.
     pub fn new_with_evidence(num_threads: usize, value_type: MatrixValueType) -> Self {
         let data = CellHash::<CellData<T>>::new();
-        Self { data, feature_ids_with_data: Vec::new(), total_feature_data_entries: 0, export_cell_ids: Vec::new(), matrix_feature_ids: Vec::new(), matrix_cell_ids: Vec::new(), checked: false, num_threads, value_type }
+        Self {
+            data,
+            feature_ids_with_data: Vec::new(),
+            total_feature_data_entries: 0,
+            export_cell_ids: Vec::new(),
+            matrix_feature_ids: Vec::new(),
+            matrix_cell_ids: Vec::new(),
+            checked: false,
+            num_threads,
+            value_type,
+        }
     }
 
     /// Materialize all stored counts as an `sprs` feature x cell CSR matrix.
@@ -320,7 +329,10 @@ impl<T: UmiEvidence> Scdata<T> {
     /// Rewrite feature IDs in an owned thread-local matrix before merging.
     /// The UMI registry and all per-feature counts are updated together.
     /// The mapping must cover every observed source feature.
-    pub fn remap_feature_ids(&mut self, mapping: &std::collections::HashMap<u64, u64>) -> Result<(), String> {
+    pub fn remap_feature_ids(
+        &mut self,
+        mapping: &std::collections::HashMap<u64, u64>,
+    ) -> Result<(), String> {
         // Validate first: a missing ID must never leave a partially rewritten matrix.
         for cell in self.values() {
             for feature in cell.total_reads.keys() {
@@ -341,22 +353,31 @@ impl<T: UmiEvidence> Scdata<T> {
         for bucket in self.data.iter_mut() {
             for cell in bucket.values_mut() {
                 let seen = std::mem::take(&mut cell.seen);
-                cell.seen = seen.into_iter().fold(std::collections::HashMap::new(), |mut result, (pair, evidence)| {
-                    let new_key = GeneUmiHash(mapping[&pair.0], pair.1);
-                    use std::collections::hash_map::Entry;
-                    match result.entry(new_key) {
-                        Entry::Occupied(mut entry) => entry.get_mut().merge(&evidence),
-                        Entry::Vacant(entry) => { entry.insert(evidence); }
-                    }
-                    result
-                });
+                cell.seen = seen.into_iter().fold(
+                    std::collections::HashMap::new(),
+                    |mut result, (pair, evidence)| {
+                        let new_key = GeneUmiHash(mapping[&pair.0], pair.1);
+                        use std::collections::hash_map::Entry;
+                        match result.entry(new_key) {
+                            Entry::Occupied(mut entry) => entry.get_mut().merge(&evidence),
+                            Entry::Vacant(entry) => {
+                                entry.insert(evidence);
+                            }
+                        }
+                        result
+                    },
+                );
                 cell.total_reads.clear();
                 for pair in cell.seen.keys() {
                     *cell.total_reads.entry(pair.0).or_insert(0.0) += 1.0;
                 }
             }
         }
-        self.matrix_feature_ids = self.matrix_feature_ids.iter().map(|id| mapping.get(id).copied().unwrap_or(*id)).collect();
+        self.matrix_feature_ids = self
+            .matrix_feature_ids
+            .iter()
+            .map(|id| mapping.get(id).copied().unwrap_or(*id))
+            .collect();
         Ok(())
     }
 
@@ -465,11 +486,22 @@ impl<T: UmiEvidence> Scdata<T> {
         }
     }
 
-    pub fn try_insert_evidence(&mut self, name: &u64, data: GeneUmiHash, evidence: T) -> ScdataInsertState {
+    pub fn try_insert_evidence(
+        &mut self,
+        name: &u64,
+        data: GeneUmiHash,
+        evidence: T,
+    ) -> ScdataInsertState {
         let index = self.to_key(name);
         self.invalidate_export_cache();
-        let cell = self.data[index].entry(*name).or_insert_with(|| CellData::<T>::new_with_evidence(*name));
-        if cell.add_evidence(data, evidence) { ScdataInsertState::Inserted } else { ScdataInsertState::Duplicate }
+        let cell = self.data[index]
+            .entry(*name)
+            .or_insert_with(|| CellData::<T>::new_with_evidence(*name));
+        if cell.add_evidence(data, evidence) {
+            ScdataInsertState::Inserted
+        } else {
+            ScdataInsertState::Duplicate
+        }
     }
 
     /// Insert or accumulate a numeric value for one feature/UMI observation.
@@ -721,7 +753,9 @@ impl<T: UmiEvidence> Scdata<T> {
                     .total_reads
                     .retain(|feature_id, _| keep.contains(feature_id));
 
-                cell_data.seen.retain(|gene_umi, _| keep.contains(&gene_umi.0));
+                cell_data
+                    .seen
+                    .retain(|gene_umi, _| keep.contains(&gene_umi.0));
 
                 cell_data
                     .multimapper

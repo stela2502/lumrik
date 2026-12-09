@@ -5,13 +5,13 @@
 //! as genomic blocks (0-based, half-open).
 
 pub mod annotation;
-pub mod exon_catalog;
 pub mod capabilities;
+pub mod exon_catalog;
 pub mod index;
 pub mod model;
 pub mod placement;
-pub mod types;
 pub mod transcript_naming;
+pub mod types;
 
 pub use index::{
     IdNameKeys, SPLICE_INDEX_FORMAT_VERSION, SpliceFeatureIndex, SpliceIndex, SpliceMatch,
@@ -34,6 +34,10 @@ pub use model::{MatchClass, MatchOptions, OverhangClass, PlacementAudit};
 pub use exon_catalog::{ExonMask, GeneExonCatalog, UmiTranscriptMatch};
 
 pub mod transcript_posterior;
-pub use transcript_posterior::{posterior_for_partial_observation, TranscriptPosterior, TranscriptPrior};
+pub use transcript_posterior::{
+    TranscriptPosterior, TranscriptPrior, posterior_for_partial_observation,
+};
 
-pub use transcript_posterior::{posterior_with_snp_evidence, MoleculeSnpEvidence, TranscriptSnpSupport};
+pub use transcript_posterior::{
+    MoleculeSnpEvidence, TranscriptSnpSupport, posterior_with_snp_evidence,
+};

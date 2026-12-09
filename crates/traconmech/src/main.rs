@@ -1,8 +1,8 @@
 mod cluster_profiles;
 mod experiment;
 mod gene_model;
-mod module_plots;
 mod model_umap;
+mod module_plots;
 mod regulatory;
 mod wt_match;
 use anyhow::{Context, Result};
@@ -330,7 +330,11 @@ struct Cli {
 
 // Keep the existing comma-separated internal API while accepting multiple CLI values.
 fn sample_list(values: &[String]) -> Option<String> {
-    if values.is_empty() { None } else { Some(values.join(",")) }
+    if values.is_empty() {
+        None
+    } else {
+        Some(values.join(","))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -349,7 +353,9 @@ fn main() -> Result<()> {
         Mode::InspectResults(args) => {
             return inspect_results(&args);
         }
-        Mode::GeneModel(GeneModelCli { action: GeneModelAction::CreateList(cli) }) => {
+        Mode::GeneModel(GeneModelCli {
+            action: GeneModelAction::CreateList(cli),
+        }) => {
             anyhow::ensure!(!cli.name.trim().is_empty(), "--name must not be empty");
             let data = if cli.data.is_dir() {
                 SingleCellData::from_mtx_dir(&cli.data)?
@@ -357,10 +363,14 @@ fn main() -> Result<()> {
                 SingleCellData::from_h5ad(&cli.data)?
             };
             let design = experiment::resolve(
-                &data, &cli.out, &cli.cluster, &cli.condition,
+                &data,
+                &cli.out,
+                &cli.cluster,
+                &cli.condition,
                 sample_list(&cli.case).as_deref(),
                 sample_list(&cli.control).as_deref(),
-                100, cli.non_interactive,
+                100,
+                cli.non_interactive,
             )?;
             let genes = gene_model::read_gene_list(&cli.gene_list)?;
             let gene_names: Vec<String> = genes.into_keys().collect();
@@ -390,16 +400,23 @@ fn main() -> Result<()> {
                 ai_primer: None,
             })?;
             experiment::record_references(&cli.out)?;
-            let model_path = cli.model.as_ref().map(|p| p.to_path_buf()).unwrap_or_else(|| cli.out.join(format!("{}.model.json", cli.name)));
+            let model_path = cli
+                .model
+                .as_ref()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| cli.out.join(format!("{}.model.json", cli.name)));
             gene_model::create(&data, &cli.cluster, &cli.name, &model_path, &cli.out)?;
-            let modules = gene_model::read_training_modules(&cli.out.join("module_membership.tsv"))?;
+            let modules =
+                gene_model::read_training_modules(&cli.out.join("module_membership.tsv"))?;
             gene_model::score_modules(&data, &modules, &cli.condition, &cli.out)?;
             if cli.data.is_file() {
                 model_umap::write(&data, &cli.data, &cli.out, &cli.cluster)?;
             }
             return Ok(());
         }
-        Mode::GeneModel(GeneModelCli { action: GeneModelAction::Apply(cli) }) => {
+        Mode::GeneModel(GeneModelCli {
+            action: GeneModelAction::Apply(cli),
+        }) => {
             let data = if cli.data.is_dir() {
                 SingleCellData::from_mtx_dir(&cli.data)?
             } else {
@@ -407,22 +424,36 @@ fn main() -> Result<()> {
             };
             // Resolve labels for the NEW grouping; do not rediscover or refit modules.
             let design = experiment::resolve(
-                &data, &cli.out, &cli.cluster, &cli.condition,
+                &data,
+                &cli.out,
+                &cli.cluster,
+                &cli.condition,
                 sample_list(&cli.case).as_deref(),
                 sample_list(&cli.control).as_deref(),
-                100, cli.non_interactive,
+                100,
+                cli.non_interactive,
             )?;
             gene_model::apply(&data, &cli.model, &cli.condition, &cli.out)?;
             gene_model::plot_frozen_modules(
-                &data, &cli.model, &cli.cluster, &cli.condition,
-                &design.cases.join(","), &design.controls.join(","),
-                &cli.out, cli.label_angle, "horizontal",
+                &data,
+                &cli.model,
+                &cli.cluster,
+                &cli.condition,
+                &design.cases.join(","),
+                &design.controls.join(","),
+                &cli.out,
+                cli.label_angle,
+                "horizontal",
             )?;
             if cli.data.is_file() {
                 model_umap::write(&data, &cli.data, &cli.out, &cli.cluster)?;
             }
             experiment::write_reference_audit(
-                &data, &cli.out, &cli.cluster, &cli.condition, &design,
+                &data,
+                &cli.out,
+                &cli.cluster,
+                &cli.condition,
+                &design,
             )?;
             return Ok(());
         }
@@ -473,35 +504,37 @@ fn main() -> Result<()> {
             )?;
             let one_sided = design.cases.is_empty() || design.controls.is_empty();
             if one_sided && !create {
-                eprintln!("[traconmech] WARNING: one condition absent; skipping differential regulatory analysis. Frozen-model scores and available-condition plots will still be generated.");
+                eprintln!(
+                    "[traconmech] WARNING: one condition absent; skipping differential regulatory analysis. Frozen-model scores and available-condition plots will still be generated."
+                );
             } else {
-            regulatory::run(regulatory::Config {
-                gene: cli.investigate_gene.as_deref().unwrap(),
-                candidate_genes: None,
-                index: cli.ommverse.as_deref().unwrap(),
-                data: &data,
-                out: &cli.out,
-                string_info: cli.string_info.as_deref().unwrap(),
-                string_links: cli.string_links.as_deref().unwrap(),
-                cluster: cli.cluster.as_deref().unwrap_or(&cli.group),
-                condition: &cli.condition,
-                cases: &design.cases.join(","),
-                controls: &design.controls.join(","),
-                effect_cluster: true,
-                label_angle: cli.label_angle,
-                count_label_layout: "horizontal",
-                co_variant: &cli.co_variant_clusters,
-                min_score: cli.string_min_score,
-                min_wt_cells: cli.min_wt_cells,
-                ai_development: !cli.no_developmental_ai,
-                ai_model: &cli.model,
-                ai_url: if cli.ai_provider == "openai" {
-                    "openai"
-                } else {
-                    &cli.ollama_url
-                },
-                ai_primer: cli.ai_primer.as_deref(),
-            })?;
+                regulatory::run(regulatory::Config {
+                    gene: cli.investigate_gene.as_deref().unwrap(),
+                    candidate_genes: None,
+                    index: cli.ommverse.as_deref().unwrap(),
+                    data: &data,
+                    out: &cli.out,
+                    string_info: cli.string_info.as_deref().unwrap(),
+                    string_links: cli.string_links.as_deref().unwrap(),
+                    cluster: cli.cluster.as_deref().unwrap_or(&cli.group),
+                    condition: &cli.condition,
+                    cases: &design.cases.join(","),
+                    controls: &design.controls.join(","),
+                    effect_cluster: true,
+                    label_angle: cli.label_angle,
+                    count_label_layout: "horizontal",
+                    co_variant: &cli.co_variant_clusters,
+                    min_score: cli.string_min_score,
+                    min_wt_cells: cli.min_wt_cells,
+                    ai_development: !cli.no_developmental_ai,
+                    ai_model: &cli.model,
+                    ai_url: if cli.ai_provider == "openai" {
+                        "openai"
+                    } else {
+                        &cli.ollama_url
+                    },
+                    ai_primer: cli.ai_primer.as_deref(),
+                })?;
             }
             if !one_sided || create {
                 experiment::record_references(&cli.out)?;
@@ -517,7 +550,12 @@ fn main() -> Result<()> {
             } else {
                 gene_model::apply(&data, &model_path, &cli.condition, &cli.out)?;
                 if input.is_file() {
-                    model_umap::write(&data, input, &cli.out, cli.cluster.as_deref().unwrap_or(&cli.group))?;
+                    model_umap::write(
+                        &data,
+                        input,
+                        &cli.out,
+                        cli.cluster.as_deref().unwrap_or(&cli.group),
+                    )?;
                 }
                 gene_model::plot_frozen_modules(
                     &data,
@@ -678,8 +716,12 @@ fn main() -> Result<()> {
             &cli.out,
             cli.cluster.as_deref().unwrap_or(&cli.group),
             &cli.condition,
-            case_values.as_deref().context("--match-wt-clusters requires --case")?,
-            control_values.as_deref().context("--match-wt-clusters requires --control")?,
+            case_values
+                .as_deref()
+                .context("--match-wt-clusters requires --case")?,
+            control_values
+                .as_deref()
+                .context("--match-wt-clusters requires --control")?,
             cli.target_cluster
                 .as_deref()
                 .context("--match-wt-clusters requires --target-cluster")?,

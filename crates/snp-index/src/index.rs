@@ -354,8 +354,12 @@ impl SnpIndex {
                 continue;
             };
 
-            let Some(snp_quality) = observed.qual else { continue; };
-            if snp_quality < min_baseq { continue; }
+            let Some(snp_quality) = observed.qual else {
+                continue;
+            };
+            if snp_quality < min_baseq {
+                continue;
+            }
             if flank > 0 {
                 let Some(window_start) = locus.pos0.checked_sub(u32::from(flank)) else {
                     continue;
@@ -364,8 +368,14 @@ impl SnpIndex {
                 let mut previous_read_pos = None;
                 let mut valid = true;
                 for pos in window_start..=locus.pos0.saturating_add(u32::from(flank)) {
-                    let Some(base) = read.base_at_ref_pos(pos) else { valid = false; break; };
-                    let Some(quality) = base.qual else { valid = false; break; };
+                    let Some(base) = read.base_at_ref_pos(pos) else {
+                        valid = false;
+                        break;
+                    };
+                    let Some(quality) = base.qual else {
+                        valid = false;
+                        break;
+                    };
                     if quality < min_baseq.max(10)
                         || previous_read_pos.is_some_and(|prev| base.read_pos != prev + 1)
                     {
@@ -373,14 +383,20 @@ impl SnpIndex {
                         break;
                     }
                     previous_read_pos = Some(base.read_pos);
-                    if pos != locus.pos0 { flank_qualities.push(quality); }
+                    if pos != locus.pos0 {
+                        flank_qualities.push(quality);
+                    }
                 }
-                if !valid || flank_qualities.len() != usize::from(flank) * 2 { continue; }
+                if !valid || flank_qualities.len() != usize::from(flank) * 2 {
+                    continue;
+                }
                 flank_qualities.sort_unstable();
                 let mid = flank_qualities.len() / 2;
-                let median = (u16::from(flank_qualities[mid - 1])
-                    + u16::from(flank_qualities[mid])) / 2;
-                if u16::from(snp_quality) + 10 < median { continue; }
+                let median =
+                    (u16::from(flank_qualities[mid - 1]) + u16::from(flank_qualities[mid])) / 2;
+                if u16::from(snp_quality) + 10 < median {
+                    continue;
+                }
             }
 
             out.push(ObservedSnp { locus, observed });
@@ -1020,32 +1036,48 @@ mod tests {
         assert_eq!(index.observed_snps(&read, 10).len(), 1);
     }
 
-
     #[test]
     fn zero_flank_requires_only_snp_base_quality() {
         let index = SnpIndex::new(
-            &["chrA".to_string()], &[1_000],
-            vec![RawSnpRecord::new(0, 100, b'A', b"T", "variant", "rs1")], 100,
-        ).unwrap();
-        let read = AlignedRead::new(0, Strand::Plus, 100,
-            b"T", Some(vec![20]), &[(ReadOpKind::Match, 1)]);
+            &["chrA".to_string()],
+            &[1_000],
+            vec![RawSnpRecord::new(0, 100, b'A', b"T", "variant", "rs1")],
+            100,
+        )
+        .unwrap();
+        let read = AlignedRead::new(
+            0,
+            Strand::Plus,
+            100,
+            b"T",
+            Some(vec![20]),
+            &[(ReadOpKind::Match, 1)],
+        );
         assert_eq!(index.observed_snps_with_flank(&read, 20, 0).len(), 1);
         assert_eq!(index.observed_snps_with_flank(&read, 21, 0).len(), 0);
         assert_eq!(index.observed_snps_with_flank(&read, 20, 5).len(), 0);
-        let low = AlignedRead::new(0, Strand::Plus, 100,
-            b"T", Some(vec![19]), &[(ReadOpKind::Match, 1)]);
+        let low = AlignedRead::new(
+            0,
+            Strand::Plus,
+            100,
+            b"T",
+            Some(vec![19]),
+            &[(ReadOpKind::Match, 1)],
+        );
         assert_eq!(index.observed_snps_with_flank(&low, 20, 0).len(), 0);
     }
 
     #[test]
     fn observed_snps_requires_complete_high_quality_context() {
         let index = SnpIndex::new(
-            &["chrA".to_string()], &[1_000],
-            vec![RawSnpRecord::new(0, 100, b'A', b"T", "variant", "rs1")], 100,
-        ).unwrap();
+            &["chrA".to_string()],
+            &[1_000],
+            vec![RawSnpRecord::new(0, 100, b'A', b"T", "variant", "rs1")],
+            100,
+        )
+        .unwrap();
         let check = |qualities: Option<Vec<u8>>, ops: &[(ReadOpKind, u32)]| {
-            let read = AlignedRead::new(0, Strand::Plus, 95,
-                b"GGGGGAGGGGG", qualities, ops);
+            let read = AlignedRead::new(0, Strand::Plus, 95, b"GGGGGAGGGGG", qualities, ops);
             index.observed_snps(&read, 5).len()
         };
         assert_eq!(check(Some(vec![30; 11]), &[(ReadOpKind::Match, 11)]), 1);
@@ -1059,10 +1091,28 @@ mod tests {
         let mut acceptable_snp = vec![30; 11];
         acceptable_snp[5] = 20;
         assert_eq!(check(Some(acceptable_snp), &[(ReadOpKind::Match, 11)]), 1);
-        assert_eq!(check(Some(vec![30; 11]), &[(ReadOpKind::Match, 5),
-            (ReadOpKind::Del, 1), (ReadOpKind::Match, 6)]), 0);
-        assert_eq!(check(Some(vec![30; 11]), &[(ReadOpKind::Match, 5),
-            (ReadOpKind::Ins, 1), (ReadOpKind::Match, 5)]), 0);
+        assert_eq!(
+            check(
+                Some(vec![30; 11]),
+                &[
+                    (ReadOpKind::Match, 5),
+                    (ReadOpKind::Del, 1),
+                    (ReadOpKind::Match, 6)
+                ]
+            ),
+            0
+        );
+        assert_eq!(
+            check(
+                Some(vec![30; 11]),
+                &[
+                    (ReadOpKind::Match, 5),
+                    (ReadOpKind::Ins, 1),
+                    (ReadOpKind::Match, 5)
+                ]
+            ),
+            0
+        );
     }
     #[test]
     fn constructor_rejects_bad_inputs() {
@@ -1086,18 +1136,24 @@ mod tests {
         // Two variants in a synthetic chromosome, separated sufficiently that
         // each has an independent 5+1+5 reference-aligned context.
         let index = SnpIndex::new(
-            &["chr17".to_string()], &[1_000],
+            &["chr17".to_string()],
+            &[1_000],
             vec![
                 RawSnpRecord::new(0, 100, b'A', b"G", "TP53_ref", "ref"),
                 RawSnpRecord::new(0, 120, b'C', b"T", "TP53_alt", "alt"),
             ],
             100,
-        ).unwrap();
+        )
+        .unwrap();
         let mut seq = vec![b'G'; 41];
-        seq[5] = b'A';  // reference at position 100
+        seq[5] = b'A'; // reference at position 100
         seq[25] = b'T'; // alternate at position 120
         let read = AlignedRead::new(
-            0, Strand::Plus, 95, &seq, Some(vec![30; 41]),
+            0,
+            Strand::Plus,
+            95,
+            &seq,
+            Some(vec![30; 41]),
             &[(ReadOpKind::Match, 41)],
         );
         let (ref_ids, alt_ids, other_ids) = index.get_ref_alt_other_ids_for_read(&read, 10);
@@ -1109,40 +1165,70 @@ mod tests {
     #[test]
     fn constructed_tp53_rejects_bad_snp_context() {
         let index = SnpIndex::new(
-            &["chr17".to_string()], &[1_000],
+            &["chr17".to_string()],
+            &[1_000],
             vec![RawSnpRecord::new(0, 100, b'A', b"T", "TP53", "variant")],
             100,
-        ).unwrap();
-        let count = |start: u32, seq: &[u8], qualities: Option<Vec<u8>>,
-                     ops: &[(ReadOpKind, u32)]| {
-            let read = AlignedRead::new(0, Strand::Plus, start, seq, qualities, ops);
-            index.observed_snps(&read, 10).len()
-        };
+        )
+        .unwrap();
+        let count =
+            |start: u32, seq: &[u8], qualities: Option<Vec<u8>>, ops: &[(ReadOpKind, u32)]| {
+                let read = AlignedRead::new(0, Strand::Plus, start, seq, qualities, ops);
+                index.observed_snps(&read, 10).len()
+            };
         let seq = b"GGGGGAGGGGG";
-        assert_eq!(count(95, seq, Some(vec![30; 11]), &[(Match, 11)]), 1,
-            "complete Q30 window must pass");
-        assert_eq!(count(96, &seq[..10], Some(vec![30; 10]), &[(Match, 10)]), 0,
-            "four upstream bases must not suffice");
-        assert_eq!(count(95, &seq[..10], Some(vec![30; 10]), &[(Match, 10)]), 0,
-            "four downstream bases must not suffice");
+        assert_eq!(
+            count(95, seq, Some(vec![30; 11]), &[(Match, 11)]),
+            1,
+            "complete Q30 window must pass"
+        );
+        assert_eq!(
+            count(96, &seq[..10], Some(vec![30; 10]), &[(Match, 10)]),
+            0,
+            "four upstream bases must not suffice"
+        );
+        assert_eq!(
+            count(95, &seq[..10], Some(vec![30; 10]), &[(Match, 10)]),
+            0,
+            "four downstream bases must not suffice"
+        );
         let mut low_flank = vec![30; 11];
         low_flank[2] = 9;
-        assert_eq!(count(95, seq, Some(low_flank), &[(Match, 11)]), 0,
-            "a single Q9 flank must reject the SNP");
+        assert_eq!(
+            count(95, seq, Some(low_flank), &[(Match, 11)]),
+            0,
+            "a single Q9 flank must reject the SNP"
+        );
         let mut low_snp = vec![35; 11];
         low_snp[5] = 15;
-        assert_eq!(count(95, seq, Some(low_snp), &[(Match, 11)]), 0,
-            "SNP Q15 versus flank median Q35 must reject");
+        assert_eq!(
+            count(95, seq, Some(low_snp), &[(Match, 11)]),
+            0,
+            "SNP Q15 versus flank median Q35 must reject"
+        );
         let mut borderline = vec![30; 11];
         borderline[5] = 20;
-        assert_eq!(count(95, seq, Some(borderline), &[(Match, 11)]), 1,
-            "SNP Q20 versus flank median Q30 must pass");
-        assert_eq!(count(95, seq, None, &[(Match, 11)]), 0,
-            "missing quality must reject");
-        assert_eq!(count(95, seq, Some(vec![30; 11]), &[(Match, 5), (Ins, 1), (Match, 5)]), 0,
-            "insertion interrupting the context must reject");
+        assert_eq!(
+            count(95, seq, Some(borderline), &[(Match, 11)]),
+            1,
+            "SNP Q20 versus flank median Q30 must pass"
+        );
+        assert_eq!(
+            count(95, seq, None, &[(Match, 11)]),
+            0,
+            "missing quality must reject"
+        );
+        assert_eq!(
+            count(
+                95,
+                seq,
+                Some(vec![30; 11]),
+                &[(Match, 5), (Ins, 1), (Match, 5)]
+            ),
+            0,
+            "insertion interrupting the context must reject"
+        );
     }
-
 }
 
 impl fmt::Display for SnpIndex {

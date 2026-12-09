@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
-use lumrik_clap::{ReadableFile, ReadableDir, OutputDir};
+use lumrik_clap::{OutputDir, ReadableDir, ReadableFile};
 use sc_vdj::{DecodedNumericRecombinationId, DecodedRecombinationId, RecombinationId, VdjIndex};
 use std::fs;
 use std::io::{self, BufRead};

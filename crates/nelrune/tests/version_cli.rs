@@ -23,7 +23,10 @@ fn check_version(binary: &str, path: &str) {
 
 #[test]
 fn version_convert_feature_observations_0() {
-    check_version("convert-feature-observations", env!("CARGO_BIN_EXE_convert-feature-observations"));
+    check_version(
+        "convert-feature-observations",
+        env!("CARGO_BIN_EXE_convert-feature-observations"),
+    );
 }
 
 #[test]
@@ -38,6 +41,8 @@ fn version_nelrune_2() {
 
 #[test]
 fn version_nelrune_reference_map_3() {
-    check_version("nelrune-reference-map", env!("CARGO_BIN_EXE_nelrune-reference-map"));
+    check_version(
+        "nelrune-reference-map",
+        env!("CARGO_BIN_EXE_nelrune-reference-map"),
+    );
 }
-

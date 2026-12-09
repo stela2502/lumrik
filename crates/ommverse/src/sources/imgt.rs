@@ -6,8 +6,16 @@ const BASE: &str = "https://www.imgt.org/download/GENE-DB";
 const FILES: &[(&str, &str, &str)] = &[
     ("imgt_release", "RELEASE", "text"),
     ("imgt_documentation", "README.txt", "text"),
-    ("imgt_gene_list", "IMGTGENEDB-GeneList", "semicolon-separated"),
-    ("imgt_germline_nt", "IMGTGENEDB-ReferenceSequences.fasta-nt-WithoutGaps-F+ORF+allP", "fasta"),
+    (
+        "imgt_gene_list",
+        "IMGTGENEDB-GeneList",
+        "semicolon-separated",
+    ),
+    (
+        "imgt_germline_nt",
+        "IMGTGENEDB-ReferenceSequences.fasta-nt-WithoutGaps-F+ORF+allP",
+        "fasta",
+    ),
 ];
 
 pub(super) fn fetch(cache_root: &Path) -> (Vec<ResourceSpec>, Vec<String>) {
@@ -19,10 +27,17 @@ pub(super) fn fetch(cache_root: &Path) -> (Vec<ResourceSpec>, Vec<String>) {
         let path = root.join(name);
         let url = format!("{BASE}/{}", name.replace('+', "%2B"));
         let mut resource = ResourceSpec {
-            kind: kind.into(), source: "IMGT/GENE-DB".into(),
-            release: None, format: Some(format.into()),
+            kind: kind.into(),
+            source: "IMGT/GENE-DB".into(),
+            release: None,
+            format: Some(format.into()),
             file: Some(Path::new("..").join("IMGT").join("GENE-DB").join(name)),
-            providers: vec![ProviderSpec { name: "IMGT".into(), url: url.clone(), priority: 10, adapter: None }],
+            providers: vec![ProviderSpec {
+                name: "IMGT".into(),
+                url: url.clone(),
+                priority: 10,
+                adapter: None,
+            }],
             resolved: None,
         };
         match download(&url, &path) {

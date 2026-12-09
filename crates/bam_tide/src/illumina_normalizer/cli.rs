@@ -1,6 +1,6 @@
 use clap::{Parser, ValueEnum};
 use fast_tag_mapper::FastMapperCli;
-use lumrik_clap::{ReadableFile, OutputFile};
+use lumrik_clap::{OutputFile, ReadableFile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum PrimerRead {

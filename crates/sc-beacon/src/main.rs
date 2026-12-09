@@ -1,7 +1,6 @@
-
 use anyhow::{Context, Result};
 use clap::Parser;
-use lumrik_clap::{ReadableDir, OutputDir};
+use lumrik_clap::{OutputDir, ReadableDir};
 use scdata::{MexFeatureIndex, load_mtx_feature_matrix, read_mtx_cell_ids};
 
 mod cli;
@@ -45,7 +44,9 @@ struct Cli {
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
-    cli.out.prepare().with_context(|| format!("creating {}", cli.out.display()))?;
+    cli.out
+        .prepare()
+        .with_context(|| format!("creating {}", cli.out.display()))?;
 
     if let Some(threads) = cli.threads {
         rayon::ThreadPoolBuilder::new()

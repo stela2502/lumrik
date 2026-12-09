@@ -35,4 +35,3 @@ fn version_clonomap_batch_1() {
 fn version_tree_viewer_2() {
     check_version("tree_viewer", env!("CARGO_BIN_EXE_tree_viewer"));
 }
-

@@ -25,10 +25,19 @@ impl GeneExonCatalog {
         }
         boundaries.sort_unstable();
         boundaries.dedup();
-        let units = boundaries.windows(2).filter_map(|pair| {
-            let unit = RefBlock { start: pair[0], end: pair[1] };
-            intervals.iter().any(|exon| exon.contains(unit)).then_some(unit)
-        }).collect();
+        let units = boundaries
+            .windows(2)
+            .filter_map(|pair| {
+                let unit = RefBlock {
+                    start: pair[0],
+                    end: pair[1],
+                };
+                intervals
+                    .iter()
+                    .any(|exon| exon.contains(unit))
+                    .then_some(unit)
+            })
+            .collect();
         Self { units }
     }
     /// Interleaved evidence: even bits are exon units; odd bits are the
@@ -44,11 +53,18 @@ impl GeneExonCatalog {
     pub fn mask_for_blocks(&self, blocks: &[RefBlock]) -> ExonMask {
         let mut mask = ExonMask::empty(self.units.len().saturating_mul(2).saturating_sub(1));
         for (i, unit) in self.units.iter().enumerate() {
-            if blocks.iter().any(|block| block.overlaps(*unit)) { mask.set(2 * i); }
+            if blocks.iter().any(|block| block.overlaps(*unit)) {
+                mask.set(2 * i);
+            }
             if let Some(next) = self.units.get(i + 1) {
                 if unit.end < next.start {
-                    let gap = RefBlock { start: unit.end, end: next.start };
-                    if blocks.iter().any(|block| block.overlaps(gap)) { mask.set(2 * i + 1); }
+                    let gap = RefBlock {
+                        start: unit.end,
+                        end: next.start,
+                    };
+                    if blocks.iter().any(|block| block.overlaps(gap)) {
+                        mask.set(2 * i + 1);
+                    }
                 }
             }
         }
@@ -112,7 +128,8 @@ impl GeneExonCatalog {
 fn mask_bit(mask: &ExonMask, bit: usize) -> bool {
     match mask {
         ExonMask::Small(value) => bit < 64 && (value & (1u64 << bit)) != 0,
-        ExonMask::Large(words) => words.get(bit / 64)
+        ExonMask::Large(words) => words
+            .get(bit / 64)
             .is_some_and(|value| value & (1u64 << (bit % 64)) != 0),
     }
 }
@@ -122,59 +139,100 @@ mod tests {
     use super::*;
     #[test]
     fn classify_intronic_and_reference_and_novel() {
-        let catalog = GeneExonCatalog { units: vec![
-            RefBlock::new(10, 20), RefBlock::new(30, 40), RefBlock::new(50, 60),
-        ] };
+        let catalog = GeneExonCatalog {
+            units: vec![
+                RefBlock::new(10, 20),
+                RefBlock::new(30, 40),
+                RefBlock::new(50, 60),
+            ],
+        };
         let mut tx = Transcript::new(7, 0, "T7", 0, crate::Strand::Plus);
         tx.add_exon(RefBlock::new(10, 20));
         tx.add_exon(RefBlock::new(30, 40));
         tx.add_exon(RefBlock::new(50, 60));
-        assert_eq!(catalog.resolve_umi(&ExonMask::Small(0b00100), [&tx]), UmiTranscriptMatch::Reference(7));
-        assert_eq!(catalog.resolve_umi(&ExonMask::Small(0b00010), [&tx]), UmiTranscriptMatch::Intronic);
-        assert_eq!(catalog.resolve_umi(&ExonMask::Small(0b10001), [&tx]), UmiTranscriptMatch::Novel(ExonMask::Small(0b10001)));
+        assert_eq!(
+            catalog.resolve_umi(&ExonMask::Small(0b00100), [&tx]),
+            UmiTranscriptMatch::Reference(7)
+        );
+        assert_eq!(
+            catalog.resolve_umi(&ExonMask::Small(0b00010), [&tx]),
+            UmiTranscriptMatch::Intronic
+        );
+        assert_eq!(
+            catalog.resolve_umi(&ExonMask::Small(0b10001), [&tx]),
+            UmiTranscriptMatch::Novel(ExonMask::Small(0b10001))
+        );
     }
     #[test]
     fn missing_terminal_exons_are_not_novel() {
-        let catalog = GeneExonCatalog { units: vec![
-            RefBlock::new(10, 20), RefBlock::new(30, 40),
-            RefBlock::new(50, 60), RefBlock::new(70, 80),
-        ] };
+        let catalog = GeneExonCatalog {
+            units: vec![
+                RefBlock::new(10, 20),
+                RefBlock::new(30, 40),
+                RefBlock::new(50, 60),
+                RefBlock::new(70, 80),
+            ],
+        };
         let mut tx = Transcript::new(7, 0, "T7", 0, crate::Strand::Minus);
-        for unit in &catalog.units { tx.add_exon(*unit); }
+        for unit in &catalog.units {
+            tx.add_exon(*unit);
+        }
         let observed = catalog.mask_for_blocks(&catalog.units[1..]);
-        assert_eq!(catalog.resolve_umi(&observed, [&tx]), UmiTranscriptMatch::Reference(7));
+        assert_eq!(
+            catalog.resolve_umi(&observed, [&tx]),
+            UmiTranscriptMatch::Reference(7)
+        );
     }
     #[test]
     fn internal_missing_exon_is_novel_without_exact_reference() {
-        let catalog = GeneExonCatalog { units: vec![
-            RefBlock::new(10, 20), RefBlock::new(30, 40),
-            RefBlock::new(50, 60), RefBlock::new(70, 80),
-        ] };
+        let catalog = GeneExonCatalog {
+            units: vec![
+                RefBlock::new(10, 20),
+                RefBlock::new(30, 40),
+                RefBlock::new(50, 60),
+                RefBlock::new(70, 80),
+            ],
+        };
         let mut tx = Transcript::new(7, 0, "T7", 0, crate::Strand::Plus);
-        for unit in &catalog.units { tx.add_exon(*unit); }
-        let observed = catalog.mask_for_blocks(&[
-            catalog.units[0], catalog.units[2], catalog.units[3]
-        ]);
-        assert_eq!(catalog.resolve_umi(&observed, [&tx]), UmiTranscriptMatch::Novel(observed));
+        for unit in &catalog.units {
+            tx.add_exon(*unit);
+        }
+        let observed =
+            catalog.mask_for_blocks(&[catalog.units[0], catalog.units[2], catalog.units[3]]);
+        assert_eq!(
+            catalog.resolve_umi(&observed, [&tx]),
+            UmiTranscriptMatch::Novel(observed)
+        );
     }
     #[test]
     fn combine_disjoint_observations() {
-        let catalog = GeneExonCatalog { units: vec![
-            RefBlock::new(10, 20), RefBlock::new(20, 30),
-            RefBlock::new(50, 60), RefBlock::new(80, 90),
-        ] };
+        let catalog = GeneExonCatalog {
+            units: vec![
+                RefBlock::new(10, 20),
+                RefBlock::new(20, 30),
+                RefBlock::new(50, 60),
+                RefBlock::new(80, 90),
+            ],
+        };
         let mut a = catalog.mask_for_blocks(&[RefBlock::new(10, 19)]);
         let b = catalog.mask_for_blocks(&[RefBlock::new(80, 90)]);
         a.merge(&b);
         assert_eq!(a, ExonMask::Small(0b1000001));
         assert!(GeneExonCatalog::compatible(&ExonMask::Small(0b1010101), &a));
-        assert!(!GeneExonCatalog::compatible(&ExonMask::Small(0b0010101), &a));
+        assert!(!GeneExonCatalog::compatible(
+            &ExonMask::Small(0b0010101),
+            &a
+        ));
     }
     #[test]
     fn interleaved_intron_evidence_and_holes() {
-        let catalog = GeneExonCatalog { units: vec![
-            RefBlock::new(10, 20), RefBlock::new(30, 40), RefBlock::new(50, 60),
-        ] };
+        let catalog = GeneExonCatalog {
+            units: vec![
+                RefBlock::new(10, 20),
+                RefBlock::new(30, 40),
+                RefBlock::new(50, 60),
+            ],
+        };
         let exon_only = catalog.mask_for_blocks(&[RefBlock::new(10, 20), RefBlock::new(50, 60)]);
         assert_eq!(exon_only, ExonMask::Small(0b10001));
         let retained = catalog.mask_for_blocks(&[RefBlock::new(20, 30)]);
@@ -185,7 +243,9 @@ mod tests {
     }
     #[test]
     fn more_than_64_units_preserved() {
-        let catalog = GeneExonCatalog { units: (0..100).map(|i| RefBlock::new(i*2, i*2+1)).collect() };
+        let catalog = GeneExonCatalog {
+            units: (0..100).map(|i| RefBlock::new(i * 2, i * 2 + 1)).collect(),
+        };
         let mut a = catalog.mask_for_blocks(&[RefBlock::new(0, 1)]);
         a.merge(&catalog.mask_for_blocks(&[RefBlock::new(198, 199)]));
         assert_eq!(a.count_ones(), 2);
@@ -223,10 +283,14 @@ mod partial_flank_skip_regression {
         }
         reference.finalize();
         let catalog = GeneExonCatalog::from_transcripts([&reference]);
-        let mut read = SplicedRead::new(0, Strand::Minus, vec![
-            RefBlock::new(140, 150), // only 10/50 bp of exon 4
-            RefBlock::new(300, 350), // exon 2
-        ]);
+        let mut read = SplicedRead::new(
+            0,
+            Strand::Minus,
+            vec![
+                RefBlock::new(140, 150), // only 10/50 bp of exon 4
+                RefBlock::new(300, 350), // exon 2
+            ],
+        );
         read.finalize();
         let observed = catalog.observed_mask(&read);
         assert_eq!(
