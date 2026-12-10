@@ -11,32 +11,17 @@ use std::collections::BTreeSet;
 /// retain A/C/G/T counts and maximum qualities per position, plus compact
 /// germline segment support/placement metadata.  No read-level sequence history
 /// is kept after a successful merge.
+pub type GermlineAnchor = int_to_dna::assembly::GermlineAnchor<SegmentId>;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReceptorSequenceEvidence {
-    pub base_counts: [Vec<u32>; 4],
-    pub base_max_qual: [Vec<u8>; 4],
-    /// (segment id, number of contributing BAM features nominating it).
-    pub segment_support: Vec<(SegmentId, u32)>,
-    /// Placement of germline segment coordinate 0 in summary coordinates.
-    /// Missing placements are simply omitted; the segment can still be used as
-    /// a merge/indexing identity and for downstream support scoring.
-    pub germline_anchors: Vec<GermlineAnchor>,
-    pub support_features: u32,
-    /// Unique corrected molecule barcodes contributing to this assembled receptor.
-    pub supporting_umis: BTreeSet<Vec<u8>>,
-    /// Packed current best sequence. Kept in lock-step with the A/C/G/T
-    /// evidence so hot-path matching and the later rediscovery pass do not
-    /// have to rebuild a sequence representation from the count vectors.
-    /// `None` means the current consensus contains an unobserved/ambiguous N.
-    packed_consensus: Option<IntToDna>,
-    overlap_seeds: Vec<(usize, u16)>,
-    pub(crate) fallback_only: bool,
+    pub assembly: int_to_dna::assembly::EmergingSequence<SegmentId>,
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GermlineAnchor {
-    pub segment_id: SegmentId,
-    pub summary_start: isize,
+impl std::ops::Deref for ReceptorSequenceEvidence {
+    type Target = int_to_dna::assembly::EmergingSequence<SegmentId>;
+    fn deref(&self) -> &Self::Target { &self.assembly }
+}
+impl std::ops::DerefMut for ReceptorSequenceEvidence {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.assembly }
 }
 
 /// A shared segment has one coordinate-zero placement. Conflicting offsets
@@ -125,6 +110,7 @@ impl PendingPackedRead {
     fn into_summary(self, index: &VdjIndex) -> ReceptorSequenceEvidence {
         let n = self.packed.size;
         let mut out = ReceptorSequenceEvidence {
+            assembly: int_to_dna::assembly::EmergingSequence {
             base_counts: std::array::from_fn(|_| vec![0; n]),
             base_max_qual: std::array::from_fn(|_| vec![0; n]),
             segment_support: Vec::with_capacity(self.segment_ids.len()),
@@ -133,7 +119,8 @@ impl PendingPackedRead {
             supporting_umis: self.umi.into_iter().collect(),
             packed_consensus: Some(self.packed.clone()),
             overlap_seeds: self.packed.overlap_seeds(),
-            fallback_only: false,
+            origins: Vec::new(),
+            },
         };
         for pos in 0..n {
             let byte = self.packed.u8_encoded[pos >> 2];
@@ -150,6 +137,15 @@ impl PendingPackedRead {
 }
 
 impl ReceptorSequenceEvidence {
+    fn add_origins(&mut self, feature: &BamFeatureEvidence, start: usize, len: usize) {
+        for mapping in &feature.mappings {
+            let a = &mapping.alignment;
+            let origin = int_to_dna::assembly::GenomicOrigin { tid: a.tid, reverse: a.is_reverse,
+                blocks: a.ref_blocks.clone(), assembled: start..start + len };
+            if !self.assembly.origins.contains(&origin) { self.assembly.origins.push(origin); }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.base_counts.iter().map(Vec::len).max().unwrap_or(0)
     }
@@ -308,6 +304,7 @@ impl ReceptorSequenceEvidence {
         }
 
         let mut out = Self {
+            assembly: int_to_dna::assembly::EmergingSequence {
             base_counts: std::array::from_fn(|_| vec![0; bases.len()]),
             base_max_qual: std::array::from_fn(|_| vec![0; bases.len()]),
             segment_support: Vec::with_capacity(segment_ids.len()),
@@ -316,7 +313,8 @@ impl ReceptorSequenceEvidence {
             supporting_umis: BTreeSet::new(),
             packed_consensus: None,
             overlap_seeds: Vec::new(),
-            fallback_only: false,
+            origins: Vec::new(),
+            },
         };
         for (i, &base) in bases.iter().enumerate() {
             let Some(k) = base_index(base) else { continue };
@@ -348,6 +346,12 @@ impl ReceptorSequenceEvidence {
     }
 
     #[inline]
+    pub(super) fn correct_insertion_errors(&mut self, index: &VdjIndex) -> usize {
+        let removed = self.assembly.correct_insertion_errors();
+        if removed > 0 { self.refresh_packed_consensus(index); }
+        removed
+    }
+
     fn refresh_packed_consensus(&mut self, index: &VdjIndex) {
         let consensus = self.consensus(index);
         self.packed_consensus = if consensus.contains(&b'N') { None } else { IntToDna::try_new(&consensus).ok() };
@@ -378,11 +382,6 @@ impl ReceptorSequenceEvidence {
             }
         }
         false
-    }
-
-    pub(crate) fn merge_constant_donor(&mut self, donor: &Self, index: &VdjIndex,
-        min_overlap: usize, stats: &mut RunStats, allow_nw: bool) -> bool {
-        self.try_consume(donor, index, min_overlap, stats, allow_nw)
     }
 
     fn try_consume(
@@ -464,82 +463,7 @@ impl ReceptorSequenceEvidence {
         verified_overlap(&pa, &pb, 0, min_overlap)
     }
 
-    fn merge_aligned(&mut self, other: &Self, columns: &[(Option<usize>, Option<usize>)]) {
-        // Build a new coordinate system from the gapped alignment.  Columns
-        // containing only `self` or only `other` become real collector
-        // positions; terminal unaligned sequence is included by the overlap
-        // aligner as one-sided columns.
-        let n = columns.len();
-        let mut counts: [Vec<u32>; 4] = std::array::from_fn(|_| vec![0; n]);
-        let mut quals: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0; n]);
-        let mut self_to_new = vec![None; self.len()];
-        let mut other_to_new = vec![None; other.len()];
-
-        for (dst, &(ai, bi)) in columns.iter().enumerate() {
-            if let Some(i) = ai {
-                self_to_new[i] = Some(dst);
-                for base in 0..4 {
-                    counts[base][dst] = counts[base][dst]
-                        .saturating_add(self.base_counts[base].get(i).copied().unwrap_or(0));
-                    quals[base][dst] =
-                        quals[base][dst].max(self.base_max_qual[base].get(i).copied().unwrap_or(0));
-                }
-            }
-            if let Some(i) = bi {
-                other_to_new[i] = Some(dst);
-                for base in 0..4 {
-                    counts[base][dst] = counts[base][dst]
-                        .saturating_add(other.base_counts[base].get(i).copied().unwrap_or(0));
-                    quals[base][dst] = quals[base][dst]
-                        .max(other.base_max_qual[base].get(i).copied().unwrap_or(0));
-                }
-            }
-        }
-
-        self.base_counts = counts;
-        self.base_max_qual = quals;
-
-        for anchor in &mut self.germline_anchors {
-            if anchor.summary_start >= 0 {
-                let old = anchor.summary_start as usize;
-                if let Some(Some(new)) = self_to_new.get(old) {
-                    anchor.summary_start = *new as isize;
-                }
-            } else {
-                // Preserve the coordinate relation for anchors starting before
-                // the observed summary.  The alignment cannot insert columns
-                // before self position zero without representing them as
-                // one-sided terminal columns, so shift by self(0)'s new start.
-                let shift = self_to_new.first().and_then(|x| *x).unwrap_or(0) as isize;
-                anchor.summary_start += shift;
-            }
-        }
-        for anchor in &other.germline_anchors {
-            let mapped = if anchor.summary_start >= 0 {
-                other_to_new
-                    .get(anchor.summary_start as usize)
-                    .and_then(|x| *x)
-                    .map(|x| x as isize)
-            } else {
-                let shift = other_to_new.first().and_then(|x| *x).unwrap_or(0) as isize;
-                Some(anchor.summary_start + shift)
-            };
-            if let Some(summary_start) = mapped {
-                let shifted = GermlineAnchor {
-                    segment_id: anchor.segment_id,
-                    summary_start,
-                };
-                if !self.germline_anchors.contains(&shifted) {
-                    self.germline_anchors.push(shifted);
-                }
-            }
-        }
-        for &(id, n) in &other.segment_support {
-            add_segment_support(&mut self.segment_support, id, n);
-        }
-        self.support_features = self.support_features.saturating_add(other.support_features);
-        merge_umis(&mut self.supporting_umis, &other.supporting_umis);
-    }
+    fn merge_aligned(&mut self, other: &Self, columns: &[(Option<usize>, Option<usize>)]) { self.assembly.merge_aligned(&other.assembly, columns); }
 
     fn trace_split_dump(&self, label: &str, index: &VdjIndex) {
         let seq = self.consensus(index);
@@ -583,28 +507,29 @@ impl ReceptorSequenceEvidence {
     fn merge_packed_at(&mut self, other: &PendingPackedRead, offset: isize, index: &VdjIndex) {
         let prepend = (-offset).max(0) as usize;
         if prepend > 0 {
-            for v in &mut self.base_counts {
+            for v in &mut self.assembly.base_counts {
                 let mut x = vec![0; prepend];
                 x.extend_from_slice(v);
                 *v = x;
             }
-            for v in &mut self.base_max_qual {
+            for v in &mut self.assembly.base_max_qual {
                 let mut x = vec![0; prepend];
                 x.extend_from_slice(v);
                 *v = x;
             }
-            for anchor in &mut self.germline_anchors {
+            for anchor in &mut self.assembly.germline_anchors {
                 anchor.summary_start += prepend as isize;
             }
         }
+        for origin in &mut self.assembly.origins { origin.assembled.start += prepend; origin.assembled.end += prepend; }
         let start = if offset < 0 { 0 } else { offset as usize };
         let need = start + other.packed.size;
-        for v in &mut self.base_counts {
+        for v in &mut self.assembly.base_counts {
             if v.len() < need {
                 v.resize(need, 0);
             }
         }
-        for v in &mut self.base_max_qual {
+        for v in &mut self.assembly.base_max_qual {
             if v.len() < need {
                 v.resize(need, 0);
             }
@@ -613,25 +538,25 @@ impl ReceptorSequenceEvidence {
             let byte = other.packed.u8_encoded[pos >> 2];
             let base = ((byte >> ((pos & 3) * 2)) & 0b11) as usize;
             let dst = start + pos;
-            self.base_counts[base][dst] = self.base_counts[base][dst].saturating_add(1);
-            self.base_max_qual[base][dst] =
-                self.base_max_qual[base][dst].max(other.qualities.get(pos).copied().unwrap_or(0));
+            self.assembly.base_counts[base][dst] = self.assembly.base_counts[base][dst].saturating_add(1);
+            self.assembly.base_max_qual[base][dst] =
+                self.assembly.base_max_qual[base][dst].max(other.qualities.get(pos).copied().unwrap_or(0));
         }
         for &id in &other.segment_ids {
-            add_segment_support(&mut self.segment_support, id, 1);
+            add_segment_support(&mut self.assembly.segment_support, id, 1);
         }
         for anchor in &other.germline_anchors {
             let shifted = GermlineAnchor {
                 segment_id: anchor.segment_id,
                 summary_start: anchor.summary_start + start as isize,
             };
-            if !self.germline_anchors.contains(&shifted) {
-                self.germline_anchors.push(shifted);
+            if !self.assembly.germline_anchors.contains(&shifted) {
+                self.assembly.germline_anchors.push(shifted);
             }
         }
-        self.support_features = self.support_features.saturating_add(1);
+        self.assembly.support_features = self.assembly.support_features.saturating_add(1);
         if let Some(umi) = &other.umi {
-            insert_umi(&mut self.supporting_umis, umi);
+            insert_umi(&mut self.assembly.supporting_umis, umi);
         }
         self.refresh_packed_consensus(index);
     }
@@ -639,8 +564,10 @@ impl ReceptorSequenceEvidence {
     /// Return a verified ungapped placement, without germline discovery.
     pub(super) fn complete_supported(&self, index: &VdjIndex) -> bool {
         use crate::index::SegmentKind;
-        [SegmentKind::V, SegmentKind::J, SegmentKind::C].iter().all(|&kind|
-            self.segment_ids().any(|id| self.segment_support(id) >= 1 && index.segment(id).is_some_and(|s| s.kind == kind)))
+        let Some(chain) = self.segment_ids().find_map(|id| index.segment(id).map(|s| s.chain)) else { return false; };
+        if ![SegmentKind::V, SegmentKind::J, SegmentKind::C].iter().all(|&kind|
+            self.segment_ids().any(|id| self.segment_support(id) >= 1 && index.segment(id).is_some_and(|s| s.kind == kind))) { return false; }
+        crate::recombination::supported_complete_summary(self, index, chain)
     }
 
     pub(super) fn unmapped_offset(&self, read: &IntToDna, seeds: &[(usize, u16)], min_overlap: usize) -> Option<isize> {
@@ -675,60 +602,7 @@ impl ReceptorSequenceEvidence {
         Some((offset, matches))
     }
 
-    fn merge_at(&mut self, other: &Self, offset: isize) {
-        let prepend = (-offset).max(0) as usize;
-        if prepend > 0 {
-            for v in &mut self.base_counts {
-                let mut x = vec![0; prepend];
-                x.extend_from_slice(v);
-                *v = x;
-            }
-            for v in &mut self.base_max_qual {
-                let mut x = vec![0; prepend];
-                x.extend_from_slice(v);
-                *v = x;
-            }
-            for a in &mut self.germline_anchors {
-                a.summary_start += prepend as isize;
-            }
-        }
-        let start = if offset < 0 { 0 } else { offset as usize };
-        let need = start + other.len();
-        for v in &mut self.base_counts {
-            if v.len() < need {
-                v.resize(need, 0);
-            }
-        }
-        for v in &mut self.base_max_qual {
-            if v.len() < need {
-                v.resize(need, 0);
-            }
-        }
-
-        for b in 0..4 {
-            for i in 0..other.base_counts[b].len() {
-                let dst = start + i;
-                self.base_counts[b][dst] =
-                    self.base_counts[b][dst].saturating_add(other.base_counts[b][i]);
-                self.base_max_qual[b][dst] =
-                    self.base_max_qual[b][dst].max(other.base_max_qual[b][i]);
-            }
-        }
-        for &(id, n) in &other.segment_support {
-            add_segment_support(&mut self.segment_support, id, n);
-        }
-        for anchor in &other.germline_anchors {
-            let shifted = GermlineAnchor {
-                segment_id: anchor.segment_id,
-                summary_start: anchor.summary_start + start as isize,
-            };
-            if !self.germline_anchors.contains(&shifted) {
-                self.germline_anchors.push(shifted);
-            }
-        }
-        self.support_features = self.support_features.saturating_add(other.support_features);
-        merge_umis(&mut self.supporting_umis, &other.supporting_umis);
-    }
+    fn merge_at(&mut self, other: &Self, offset: isize) { self.assembly.merge_at(&other.assembly, offset); }
 }
 
 /// One independent unit of expensive receptor work.  The caller intentionally
@@ -849,21 +723,6 @@ pub(crate) fn merge_completed_models(
 
 /// Rank mapped collectors and rescue at most two independent hypotheses.
 /// The remaining collectors are donors, never independent merge targets.
-
-fn trace_seed(id: usize, s: &ReceptorSequenceEvidence, index: &VdjIndex) {
-    let locus = s.segment_ids().find_map(|id| index.segment(id)).map(|s| s.chain.as_str()).unwrap_or("unknown");
-    let segments = s.segment_support.iter().map(|(id, n)| {
-        index.segment(*id).map(|s| format!("{:?}:{}:{n}", s.kind, s.name)).unwrap_or_else(|| format!("{id:?}:{n}"))
-    }).collect::<Vec<_>>().join(",");
-    eprintln!("VDJ_SEEDS\t{id}\t{locus}\t{segments}\t{}\t{}\t{}\t{}\t{:?}", s.supporting_umis.len(), s.support_features, s.len(), String::from_utf8_lossy(&s.consensus(index)), s.germline_anchors);
-}
-
-fn trace_merge(target: usize, donor: usize, result: &str, reason: &str, offset: Option<isize>, overlap: Option<usize>, model: Option<&ReceptorSequenceEvidence>, index: &VdjIndex) {
-    let off = offset.map(|v| v.to_string()).unwrap_or_default();
-    let bp = overlap.map(|v| v.to_string()).unwrap_or_default();
-    let (len, umis, seq) = model.map(|s| (s.len().to_string(), s.supporting_umis.len().to_string(), String::from_utf8_lossy(&s.consensus(index)).into_owned())).unwrap_or_default();
-    eprintln!("VDJ_MERGE\t{target}\t{donor}\t{result}\t{reason}\t{off}\t{bp}\t{len}\t{umis}\t{seq}");
-}
 pub(crate) fn consolidate_final_models(
     summaries: &mut Vec<ReceptorSequenceEvidence>,
     index: &VdjIndex,
@@ -871,13 +730,29 @@ pub(crate) fn consolidate_final_models(
     stats: &mut RunStats,
 ) {
     if summaries.is_empty() { return; }
-    let trace = std::env::var_os("SC_VDJ_TRACE_CONSOLIDATION").is_some();
-    let mut ids = Vec::new();
-    if trace {
-        eprintln!("VDJ_SEEDS\tid\tlocus\tsegments(kind:name:features)\tumis\tfeatures\tlength\tsequence\tanchors");
-        eprintln!("VDJ_MERGE\ttarget\tdonor\tresult\treason\toffset\toverlap_bp\tlength\tumis\tsequence");
-        eprintln!("VDJ_SELECTION\tid\tdecision\treason");
+    if summaries.len() < 10 {
+        stats.report("vdj.selection.small_loci");
+        stats.report_n("vdj.selection.collectors", summaries.len());
+        summaries.sort_by_key(|s| std::cmp::Reverse(s.support_features));
+        // Bounded by the small locus size; retain every surviving collector.
+        for allow_nw in [false, true] {
+            let mut i = 0;
+            while i < summaries.len() {
+                let before = summaries.len();
+                collapse_from(summaries, i, index, min_overlap, stats, allow_nw);
+                if summaries.len() < before {
+                    stats.report_n("vdj.selection.small_loci_merges", before - summaries.len());
+                    i = 0;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        summaries.sort_by_key(|s| std::cmp::Reverse(s.support_features));
+        stats.report_n("vdj.selection.selected", summaries.len());
+        return;
     }
+    stats.report("vdj.selection.large_loci");
     use crate::index::SegmentKind;
     let best = |s: &ReceptorSequenceEvidence, kind| s.segment_ids()
         .filter(|&id| index.segment(id).is_some_and(|seg| seg.kind == kind))
@@ -892,18 +767,12 @@ pub(crate) fn consolidate_final_models(
         let c = best(s, SegmentKind::C);
         (v.is_some() && j.is_some() && c.is_some(),
          v.is_some() && j.is_some(), v.is_some(), j.is_some(),
-         s.supporting_umis.len(), s.support_features, s.len())
+         s.support_features, s.supporting_umis.len())
     };
     let mut donors = std::mem::take(summaries);
     donors.sort_by_key(|s| std::cmp::Reverse(rank(s)));
-    if trace {
-        ids.extend(0..donors.len());
-        for (id, model) in donors.iter().enumerate() { trace_seed(id, model, index); }
-    }
     stats.report_n("vdj.selection.collectors", donors.len());
-    let original = donors.clone();
-    let mut fallback = None;
-    while summaries.len() < 2 {
+    for _ in 0..2 {
         let eligible = |s: &ReceptorSequenceEvidence| {
             let (v, j) = signature(s);
             v.is_some() && summaries.iter().all(|chosen| {
@@ -913,23 +782,13 @@ pub(crate) fn consolidate_final_models(
         };
         let Some(pos) = donors.iter().position(eligible) else { break; };
         let mut model = donors.remove(pos);
-        let target_id = if trace { ids.remove(pos) } else { 0 };
-        if trace { eprintln!("VDJ_SELECTION\t{target_id}\tselected\tranked_seed"); }
         if model.complete_supported(index) {
-            if trace { eprintln!("VDJ_SELECTION\t{target_id}\tstop_extension\talready_complete"); }
             stats.report("vdj.selection.complete_untouched");
         } else {
             // One bounded pass; only extending, verified placements may change a seed.
-            for (di, donor) in donors.iter().enumerate() {
-                let donor_id = if trace { ids[di] } else { 0 };
-                if model.has_hard_segment_conflict(donor, index) {
-                    if trace { trace_merge(target_id, donor_id, "rejected", "segment_conflict", None, None, None, index); }
-                    continue;
-                }
-                let (Some(a), Some(b)) = (model.packed_consensus(), donor.packed_consensus()) else {
-                    if trace { trace_merge(target_id, donor_id, "rejected", "missing_packed_consensus", None, None, None, index); }
-                    continue;
-                };
+            for donor in &donors {
+                if model.has_hard_segment_conflict(donor, index) { continue; }
+                let (Some(a), Some(b)) = (model.packed_consensus(), donor.packed_consensus()) else { continue; };
                 let shared = model.germline_anchors.iter().flat_map(|x| donor.germline_anchors.iter()
                     .filter(move |y| x.segment_id == y.segment_id).map(move |y| x.summary_start - y.summary_start));
                 let offsets: Vec<_> = shared.collect();
@@ -939,71 +798,19 @@ pub(crate) fn consolidate_final_models(
                 } else {
                     unique_offset(offsets.into_iter()).filter(|&off| verified_overlap(a, b, off, min_overlap))
                 };
-                let Some(off) = offset else {
-                    if trace { trace_merge(target_id, donor_id, "rejected", "no_unique_verified_offset", None, None, None, index); }
-                    continue;
-                };
-                let overlap = if trace { Some(a.size.saturating_sub(off.max(0) as usize).min(b.size.saturating_sub(if off < 0 { off.unsigned_abs() } else { 0 }))) } else { None };
-                if off >= 0 && off as usize + b.size <= a.size {
-                    if trace { trace_merge(target_id, donor_id, "rejected", "contained", Some(off), overlap, None, index); }
-                    continue;
-                }
+                let Some(off) = offset else { continue; };
+                if off >= 0 && off as usize + b.size <= a.size { continue; }
                 model.merge_at(donor, off);
                 model.refresh_packed_consensus(index);
                 stats.report("vdj.selection.donor_extensions");
-                if trace { trace_merge(target_id, donor_id, "merged", "verified_overlap", Some(off), overlap, Some(&model), index); }
-                if model.complete_supported(index) {
-                    if trace { eprintln!("VDJ_SELECTION\t{target_id}\tstop_extension\tcomplete_after_merge"); }
-                    break;
-                }
+                if model.complete_supported(index) { break; }
             }
         }
-        let (v, j) = signature(&model);
-        if v.is_some() && j.is_some() {
-            summaries.push(model);
-        } else if fallback.is_none() {
-            fallback = Some(model);
-        }
-        // A supported receptor takes precedence over further weak seed searches.
-        if !summaries.is_empty() && !donors.iter().any(|s| {
-            let (v, j) = signature(s);
-            v.is_some() && j.is_some()
-        }) { break; }
-    }
-    if summaries.is_empty() {
-        if let Some(model) = fallback { summaries.push(model); }
+        summaries.push(model);
     }
     stats.report_n("vdj.selection.selected", summaries.len());
     stats.report_n("vdj.selection.unselected_collectors", donors.len());
-    if trace { for id in ids { eprintln!("VDJ_SELECTION\t{id}\tdiscarded\tnot_selected_as_seed"); } }
-    // Keep the original evidence for conditional rescue, not direct annotation.
-    for mut donor in original {
-        donor.fallback_only = true;
-        summaries.push(donor);
-    }
-}
-
-impl ReceptorSequenceEvidence {
-    /// Extend a ranked rescue seed, never a complete model, with compatible donors.
-    pub(crate) fn rescue_extend_from_donors(&mut self, donors: &[&Self], index: &VdjIndex,
-        min_overlap: usize, stats: &mut RunStats) {
-        if self.complete_supported(index) { return; }
-        let mut used = vec![false; donors.len()];
-        for allow_nw in [false, true] {
-            loop {
-                let mut changed = false;
-                for (i, donor) in donors.iter().enumerate() {
-                    if used[i] || self.complete_supported(index) { continue; }
-                    if self.has_hard_segment_conflict(donor, index) { continue; }
-                    if self.try_consume(donor, index, min_overlap, stats, allow_nw) {
-                        used[i] = true;
-                        changed = true;
-                    }
-                }
-                if !changed || self.complete_supported(index) { break; }
-            }
-        }
-    }
+    // Donors are not independent reconstruction targets.
 }
 
 fn insert_umi(umis: &mut BTreeSet<Vec<u8>>, umi: &[u8]) {
@@ -1102,18 +909,21 @@ fn consume_chain_features(
                         continue;
                     }
                     model.merge_packed_at(&read, offset, index);
+                    model.add_origins(feature, offset.max(0) as usize, part.bases.len());
                     stats.report("vdj.model_route.direct_read_admissions");
                     crate::cell_report::event(feature.id, "assembly", "YES_direct_admission", || chain.as_str().into());
                 } else {
                     crate::cell_report::event(feature.id, "assembly", "YES_new_collector", || chain.as_str().into());
-                    let incoming = read.into_summary(index);
+                    let mut incoming = read.into_summary(index);
+                    incoming.add_origins(feature, 0, part.bases.len());
                     trace_new_summary_split("direct admission", &incoming, summaries, index);
                     summaries.push(incoming);
                     stats.report("vdj.model_route.new_summaries");
                 }
             } else {
                 // Preserve ambiguous observations without lossy 2-bit encoding.
-                let incoming = ReceptorSequenceEvidence::from_part(part, &segment_ids, reverse, index, min_overlap, feature.umi.as_deref());
+                let mut incoming = ReceptorSequenceEvidence::from_part(part, &segment_ids, reverse, index, min_overlap, feature.umi.as_deref());
+                incoming.add_origins(feature, 0, part.bases.len());
                 merge_completed_models(summaries, vec![incoming], index, min_overlap, stats, false);
                 stats.report("vdj.model_route.unpackable_fallbacks");
             }
@@ -1150,22 +960,15 @@ fn collapse_from(
     min_overlap: usize,
     stats: &mut RunStats,
     allow_nw: bool,
-    mut trace_ids: Option<&mut Vec<usize>>,
 ) {
     loop {
-        if summaries[target].complete_supported(index) {
-            if let Some(ids) = trace_ids.as_ref() { eprintln!("VDJ_SELECTION\t{}\tstop_extension\talready_complete", ids[target]); }
-            break;
-        }
+        if summaries[target].complete_supported(index) { break; }
         let mut merged = false;
         for other in 0..summaries.len() {
-            if other == target { continue; }
-            if summaries[other].complete_supported(index) {
-                if let Some(ids) = trace_ids.as_ref() { trace_merge(ids[target], ids[other], "skipped", "donor_complete", None, None, None, index); }
+            if other == target || summaries[other].complete_supported(index) {
                 continue;
             }
             if summaries[target].has_hard_segment_conflict(&summaries[other], index) {
-                if let Some(ids) = trace_ids.as_ref() { trace_merge(ids[target], ids[other], "rejected", "segment_conflict", None, None, None, index); }
                 continue;
             }
 
@@ -1177,15 +980,9 @@ fn collapse_from(
                 (&mut right[0], &left[other])
             };
             if !model.try_consume(candidate, index, min_overlap, stats, allow_nw) {
-                if let Some(ids) = trace_ids.as_ref() { trace_merge(ids[target], ids[other], "rejected", if allow_nw { "packed_or_nw_failed" } else { "packed_failed" }, None, None, None, index); }
                 continue;
             }
 
-            if let Some(ids) = trace_ids.as_mut() {
-                trace_merge(ids[target], ids[other], "merged", if allow_nw { "packed_or_nw" } else { "packed" }, None, None, Some(model), index);
-                eprintln!("VDJ_SELECTION\t{}\tconsumed\tmerged_into_{}", ids[other], ids[target]);
-                ids.swap_remove(other);
-            }
             summaries.swap_remove(other);
             if other < summaries.len() && target == summaries.len() {
                 // target was the last element and got moved into `other` by

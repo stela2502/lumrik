@@ -10,3 +10,5 @@ pub use two_bit::TwoBitReader;
 
 #[cfg(feature = "alignment")]
 pub use alignment::{AlignmentConfig, AlignmentResult, ExactOverlap};
+
+pub mod assembly;

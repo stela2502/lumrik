@@ -485,20 +485,3 @@ The compact recombination ID uses version 4 for this case only; existing
 version 1–3 IDs remain readable and resolved calls retain version 3 encoding.
 The lossy V-to-J structural ID remains compatible with existing grouping.
 This does not infer a D gene or recover unobserved junction sequence.
-
-## Diagnostic environment variables
-
-Diagnostics are disabled by default. Unset the variable to disable it; setting
-an assembly trace variable to `0` still enables it (presence-based switches).
-Use a small BAM fixture: assembly traces can be very verbose.
-
-| Variable | Value | Output (stderr) |
-| --- | --- | --- |
-| `SC_VDJ_TRACE_SUMMARY_SPLITS` | `1` | Incoming summary and existing models when a new summary is created after rejection. |
-| `SC_VDJ_TRACE_OVERLAPS` | `1` | Sequence overlap layouts, offsets and matching bases at instrumented overlap sites. |
-| `SC_VDJ_TRACE_CONSOLIDATION` | `1` | Initial collectors, merge decisions and final selection, with IDs local to each consolidation invocation. |
-| `LUMRIK_VDJ_DEBUG_FAILED` | `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` | Replay direct identification for the failed cell with most reconstruction records in the chosen locus; sequences, both orientations, selected alignments, scores, geometry and available IMGT candidates. `1` retains the historical IGH default. |
-
-The failed-cell diagnostic is a replay, not an exhaustive trace of all cells
-or all alignment candidates. It runs after call selection and adds diagnostic
-work only when enabled. Alignment coordinates are zero-based, end-exclusive.

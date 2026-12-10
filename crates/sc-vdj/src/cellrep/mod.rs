@@ -228,7 +228,7 @@ pub struct CellEvidenceStats {
 #[derive(Debug, Clone, Default)]
 pub struct CellEvidence {
     summaries: HashMap<Chain, Vec<ReceptorSequenceEvidence>>,
-    unmapped: Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>,
+    unknown: HashMap<Chain, Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>,
     fragment_link_support: HashMap<FragmentLinkSignature, u32>,
     stats: CellEvidenceStats,
 }
@@ -322,6 +322,12 @@ impl CellEvidenceVdj {
 
         // Phase 2: build a completely independent model tree from only reads that
         // add molecule territory. No historical depth/saturation analysis is used.
+        let mut loci = HashMap::<(Chain, &str), (u32, u32)>::new();
+        for seg in &index.segments {
+            let span = loci.entry((seg.chain, seg.chromosome.as_str())).or_insert((seg.start, seg.end));
+            span.0 = span.0.min(seg.start);
+            span.1 = span.1.max(seg.end);
+        }
         let model_build_started = Instant::now();
         let empty_context = CellHash::<()>::new();
         let (batch_models, mut batch_stats) = reduced_batch.par_map_owned_with_stats(
@@ -331,9 +337,9 @@ impl CellEvidenceVdj {
                 for (cell_id, raw_cell) in raw_bucket {
                     let mut cell = CellEvidence::default();
                     let features: Vec<BamFeatureEvidence> = raw_cell.records.into_iter()
-                        .filter_map(|raw| interpret_raw_feature(raw, contig_names, index))
+                        .filter_map(|raw| interpret_raw_feature(raw, contig_names, index, &loci, &mut cell))
                         .collect();
-                    if features.is_empty() { continue; }
+                    if features.is_empty() && cell.unknown.is_empty() { continue; }
                     let feature_refs: Vec<_> = features.iter().collect();
                     cell.consume_compact_metadata(&feature_refs, index);
 
@@ -538,7 +544,7 @@ impl CellEvidenceVdj {
                 }
                 order.sort_by_key(|&(_, _, umis, support)| (std::cmp::Reverse(umis), std::cmp::Reverse(support)));
                 let mut matched_cell = false;
-                if order.is_empty() { stats.report_n("vdj.unmapped.no_active_candidate", reads.len()); cell.unmapped = reads; continue; }
+                if order.is_empty() { stats.report_n("vdj.unmapped.no_active_candidate", reads.len()); continue; }
                 for (id, part, umi) in reads {
                     let part = part.trim_unreliable_ends().unwrap_or(part);
                     if part.bases.len() < min_overlap.max(24) { stats.report("vdj.unmapped.rejected"); continue; }
@@ -573,7 +579,6 @@ impl CellEvidenceVdj {
                         crate::cell_report::event(id, "unmapped_refinement", "YES", || chain.as_str().into());
                     } else {
                         stats.report("vdj.unmapped.rejected");
-                        cell.unmapped.push((id, part, umi));
                     }
                 }
                 if matched_cell { stats.report("vdj.unmapped.cells"); }
@@ -617,6 +622,23 @@ impl CellEvidenceVdj {
         run_stats.merge(&stats);
     }
 
+    pub(crate) fn correct_insertion_errors(&mut self, index: &VdjIndex, stats: &mut RunStats) {
+        for bucket in self.cells.buckets_mut().iter_mut() {
+            for cell in bucket.values_mut() {
+                for summaries in cell.summaries.values_mut() {
+                    for summary in summaries {
+                        stats.report("vdj.insertion_correction.examined");
+                        let removed = summary.correct_insertion_errors(index);
+                        if removed > 0 {
+                            stats.report("vdj.insertion_correction.corrected");
+                            stats.report_n("vdj.insertion_correction.bases", removed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn get(&self, cell_id: &u64) -> Option<&CellEvidence> {
         self.cells.get_cell(cell_id)
     }
@@ -651,36 +673,8 @@ impl CellEvidence {
         self.summaries.get(&chain).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// Revisit unplaced reads after a model grows; each read contributes at most once per model.
-    pub(crate) fn recruit_remaining_unmapped(&self, model: &mut ReceptorSequenceEvidence,
-        index: &VdjIndex, min_overlap: usize) -> (usize, usize) {
-        use int_to_dna::IntToDna;
-        let mut used = vec![false; self.unmapped.len()];
-        let (mut matched, mut extended) = (0, 0);
-        loop {
-            let mut grew = false;
-            for (i, (_, part, umi)) in self.unmapped.iter().enumerate() {
-                if used[i] { continue; }
-                let trimmed = part.trim_unreliable_ends();
-                let part = trimmed.as_ref().unwrap_or(part);
-                if part.bases.len() < min_overlap.max(24) { used[i] = true; continue; }
-                for rev in [false, true] {
-                    let bases = if rev { crate::index::reverse_complement(&part.bases) } else { part.bases.clone() };
-                    let Ok(packed) = IntToDna::try_new(&bases) else { continue; };
-                    let Some(off) = model.unmapped_offset(&packed, &packed.overlap_seeds(), min_overlap) else { continue; };
-                    let mut qualities = part.qualities.clone();
-                    if rev { qualities.reverse(); }
-                    let growth = model.admit_unmapped(packed, qualities, umi.clone(), off, index);
-                    used[i] = true;
-                    matched += 1;
-                    extended += usize::from(growth);
-                    grew |= growth;
-                    break;
-                }
-            }
-            if !grew { break; }
-        }
-        (matched, extended)
+    pub(crate) fn unknown_for_chain(&self, chain: Chain) -> &[(EvidenceId, SequencePart, Option<Vec<u8>>)] {
+        self.unknown.get(&chain).map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn summary_count(&self) -> usize {
@@ -768,6 +762,9 @@ impl CellEvidence {
         min_overlap: usize,
         stats: &mut RunStats,
     ) {
+        for (chain, reads) in delta.unknown.drain() {
+            self.unknown.entry(chain).or_default().extend(reads);
+        }
         for (chain, batch_summaries) in delta.summaries.drain() {
             let summaries = self.summaries.entry(chain).or_default();
             merge_completed_models(summaries, batch_summaries, index, min_overlap, stats, true);
@@ -931,6 +928,8 @@ fn interpret_raw_feature(
     raw: RawBamFeatureEvidence,
     contig_names: &[String],
     index: &VdjIndex,
+    loci: &HashMap<(Chain, &str), (u32, u32)>,
+    cell: &mut CellEvidence,
 ) -> Option<BamFeatureEvidence> {
     let chr = contig_names.get(raw.tid as usize)?;
     let blocks = aligned_blocks_from_cigar(raw.pos, &raw.cigar);
@@ -943,6 +942,12 @@ fn interpret_raw_feature(
         .map(|segment| segment.chain)
         .collect();
     if segment_ids.is_empty() && intronic_constant_segments.is_empty() {
+        for chain in Chain::ALL {
+            if loci.get(&(chain, chr.as_str())).is_some_and(|&(a,b)| blocks.iter().any(|&(x,y)| x < b && a < y)) {
+                cell.unknown.entry(chain).or_default().push((raw.id, SequencePart::new(raw.bases.clone(), raw.qualities.clone()), raw.umi.clone()));
+                crate::cell_report::event(raw.id, "unknown_pool", "RETAINED", || format!("chain={chain}"));
+            }
+        }
         crate::cell_report::event(raw.id, "segment_gate", "NO", || format!("no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
         return None;
     }
