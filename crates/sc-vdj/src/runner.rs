@@ -599,6 +599,12 @@ impl VdjRunner {
             progress(unmapped_rescue.progress(bam_records, allowed_cell_records, n, timing.bam_read), &self.evidence, &self.index);
         }
 
+        {
+            let started = Instant::now();
+            self.evidence.correct_insertion_errors(&self.index, run_stats);
+            timing.evidence_processing += started.elapsed();
+        }
+
         self.flush_id = self.flush_id.wrapping_add(1);
         for (key, value) in [
             ("records", bam_records), ("primary", primary),

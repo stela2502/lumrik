@@ -622,6 +622,23 @@ impl CellEvidenceVdj {
         run_stats.merge(&stats);
     }
 
+    pub(crate) fn correct_insertion_errors(&mut self, index: &VdjIndex, stats: &mut RunStats) {
+        for bucket in self.cells.buckets_mut().iter_mut() {
+            for cell in bucket.values_mut() {
+                for summaries in cell.summaries.values_mut() {
+                    for summary in summaries {
+                        stats.report("vdj.insertion_correction.examined");
+                        let removed = summary.correct_insertion_errors(index);
+                        if removed > 0 {
+                            stats.report("vdj.insertion_correction.corrected");
+                            stats.report_n("vdj.insertion_correction.bases", removed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn get(&self, cell_id: &u64) -> Option<&CellEvidence> {
         self.cells.get_cell(cell_id)
     }

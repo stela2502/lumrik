@@ -142,6 +142,7 @@ pub struct VdjIndex {
     precise_exon_blocks: bool,
     recognition: Option<RecognitionIndex>,
     imgt: Option<ImgtIndex>,
+    sequence_mappers: HashMap<(Chain, SegmentKind), fast_tag_mapper::MultiHitMapper>,
 }
 
 impl VdjIndex {
@@ -182,6 +183,7 @@ impl VdjIndex {
             precise_exon_blocks,
             recognition: None,
             imgt: None,
+            sequence_mappers: HashMap::new(),
         };
         out.rebuild_lookups();
         Ok(out)
@@ -189,6 +191,7 @@ impl VdjIndex {
     fn rebuild_lookups(&mut self) {
         self.by_chromosome.clear();
         self.local_ordinals.clear();
+        self.sequence_mappers.clear();
         for s in &self.segments {
             self.by_chromosome
                 .entry(s.chromosome.clone())
@@ -198,6 +201,14 @@ impl VdjIndex {
                 .entry((s.chain, s.kind))
                 .or_default()
                 .push(s.id);
+        }
+        for (&key, ids) in &self.local_ordinals {
+            let mut builder = fast_tag_mapper::MultiHitBuilder::new(12)
+                .expect("valid VDJ seed length");
+            for &id in ids {
+                builder.add_reference(u64::from(id), &self.segments[id as usize].sequence);
+            }
+            self.sequence_mappers.insert(key, builder.build());
         }
         for ids in self.by_chromosome.values_mut() {
             ids.sort_by_key(|id| {
@@ -242,6 +253,20 @@ impl VdjIndex {
         }
         x
     }
+    /// Sequence candidates in the existing genomic SegmentId namespace.
+    /// Keep all ties at the shortlist boundary; weak hits trigger legacy search.
+    pub(crate) fn sequence_candidates(&self, chain: Chain, kind: SegmentKind, query: &[u8]) -> Vec<SegmentId> {
+        let Some(mapper) = self.sequence_mappers.get(&(chain, kind)) else {
+            return Vec::new();
+        };
+        let hits = mapper.candidates(query);
+        let Some(best) = hits.first() else { return Vec::new(); };
+        if best.seed_hits < 4 { return Vec::new(); }
+        let cutoff = hits.get(7).map_or(4, |hit| hit.seed_hits.max(4));
+        hits.into_iter().take_while(|hit| hit.seed_hits >= cutoff)
+            .map(|hit| hit.reference_id as SegmentId).collect()
+    }
+
     pub fn segments_for(
         &self,
         chain: Chain,

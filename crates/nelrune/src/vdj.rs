@@ -924,6 +924,7 @@ fn final_receptor_summary(
     use std::fmt::Write as _;
     let mut out = String::new();
     let mut rows = [[0usize; 6]; 7]; // cells, calls, productive, unproductive, unknown, missing C
+    let mut status_counts = std::collections::BTreeMap::<(usize, &str), usize>::new();
     let mut unique_cells = 0;
     let mut productive_cells = 0;
     let mut pairs = [0usize; 3];
@@ -935,6 +936,7 @@ fn final_receptor_summary(
             let i = chain_slot(r.chain);
             present[i] = true;
             rows[i][1] += 1;
+            *status_counts.entry((i, r.productivity_status.as_str())).or_default() += 1;
             if r.productive {
                 rows[i][2] += 1;
                 productive[i] = true;
@@ -972,6 +974,9 @@ fn final_receptor_summary(
         ("NW attempts", "vdj.model_route.final_nw_attempts"),
         ("NW merges", "vdj.model_route.final_nw_merges"),
         ("Constant calls rescued", "vdj.receptor_rediscovery_constant_calls"),
+        ("Insertion correction examined", "vdj.insertion_correction.examined"),
+        ("Insertion correction corrected", "vdj.insertion_correction.corrected"),
+        ("Insertion bases removed", "vdj.insertion_correction.bases"),
     ] {
         let _ = writeln!(out, "{label:<34} {:>12}", metric(key));
     }
@@ -1069,6 +1074,14 @@ fn final_receptor_summary(
         "Total {:>8} {:>7} {:>12} {:>14} {:>9} {:>11}",
         "-", total[1], total[2], total[3], total[4], total[5]
     );
+    let _ = writeln!(out, "\n== Productivity status breakdown ==");
+    for chain in Chain::ALL {
+        for (&(slot, status), &n) in &status_counts {
+            if slot == chain_slot(chain) {
+                let _ = writeln!(out, "{:<5} {:<40} {:>8}", chain.as_str(), status, n);
+            }
+        }
+    }
     let _ = writeln!(
         out,
         "Unique cells with receptors: {unique_cells} / {} evidence cells",
