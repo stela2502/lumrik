@@ -915,7 +915,186 @@ fn write_static_report(path: &Path, state: &VdjRunStatus) -> Result<()> {
     Ok(())
 }
 
+/// Report final output objects, not intermediate candidate counts.
+fn final_receptor_summary(
+    calls: &[(u64, Vec<sc_vdj::recombination::Recombination>)],
+    stats: &RunStats,
+    elapsed: Duration,
+) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let mut rows = [[0usize; 6]; 7]; // cells, calls, productive, unproductive, unknown, missing C
+    let mut unique_cells = 0;
+    let mut productive_cells = 0;
+    let mut pairs = [0usize; 3];
+    for (_, receptors) in calls {
+        unique_cells += usize::from(!receptors.is_empty());
+        let mut present = [false; 7];
+        let mut productive = [false; 7];
+        for r in receptors {
+            let i = chain_slot(r.chain);
+            present[i] = true;
+            rows[i][1] += 1;
+            if r.productive {
+                rows[i][2] += 1;
+                productive[i] = true;
+            } else if r.productivity_status.is_unknown() {
+                rows[i][4] += 1;
+            } else {
+                rows[i][3] += 1;
+            }
+            rows[i][5] += usize::from(r.constant.is_none());
+        }
+        for i in 0..7 {
+            rows[i][0] += usize::from(present[i]);
+        }
+        productive_cells += usize::from(productive.iter().any(|&p| p));
+        pairs[0] += usize::from(productive[0] && productive[1]);
+        pairs[1] += usize::from(productive[0] && productive[2]);
+        pairs[2] += usize::from(productive[3] && productive[4]);
+    }
+    let count = |chain: Chain, key: &str| {
+        stats.get_issue_count(&format!(
+            "vdj.reconstruction.{}.{key}",
+            chain.as_str().to_ascii_lowercase()
+        ))
+    };
+    let metric = |key: &str| stats.get_issue_count(key);
+    let _ = writeln!(out, "\n== Evidence collection ==");
+    for (label, key) in [
+        ("BAM records", "vdj.input.records"),
+        ("Primary reads", "vdj.input.primary"),
+        ("Accepted evidence records", "vdj.receptor_overlap_records"),
+        ("Evidence cells", "vdj.cells_with_evidence"),
+        ("Initial collectors", "vdj.selection.collectors"),
+        ("Selected collectors", "vdj.selection.selected"),
+        ("Packed search merges", "vdj.model_route.packed_search_merges"),
+        ("NW attempts", "vdj.model_route.final_nw_attempts"),
+        ("NW merges", "vdj.model_route.final_nw_merges"),
+        ("Constant calls rescued", "vdj.receptor_rediscovery_constant_calls"),
+    ] {
+        let _ = writeln!(out, "{label:<34} {:>12}", metric(key));
+    }
+    let _ = writeln!(out, "\n== Unmapped recruitment ==");
+    for key in ["matched", "contained", "extended", "rejected", "ambiguous", "cells"] {
+        let _ = writeln!(out, "{key:<34} {:>12}", metric(&format!("vdj.unmapped.{key}")));
+    }
+    let _ = writeln!(out, "{:<34} {:>12}", "Candidates", metric("vdj.unmapped_candidates"));
+    let _ = writeln!(out, "\n== Reconstruction strategy (before final selection) ==");
+    let _ = writeln!(out, "Locus    Cells tried   Attempted   Reconstructed   Skipped   VJ rejected");
+    for chain in Chain::ALL {
+        let _ = writeln!(out, "{:<5} {:>12} {:>11} {:>15} {:>9} {:>13}",
+            chain.as_str(), count(chain, "cells_attempted"),
+            count(chain, "summaries_attempted"), count(chain, "summaries_reconstructed"),
+            count(chain, "summaries_skipped_after_productive"),
+            count(chain, "reject_vj_overlap") + count(chain, "reject_unsupported_vj_connection"));
+    }
+    let _ = writeln!(out, "\n== Productive candidate ranks (before final selection) ==");
+    let _ = writeln!(out, "Locus       1       2       3       4       5      6+   Early stops");
+    for chain in Chain::ALL {
+        let _ = writeln!(out, "{:<5} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>13}",
+            chain.as_str(), count(chain, "productive_rank_1"), count(chain, "productive_rank_2"),
+            count(chain, "productive_rank_3"), count(chain, "productive_rank_4"),
+            count(chain, "productive_rank_5"), count(chain, "productive_rank_6_plus"),
+            count(chain, "productive_early_stop"));
+    }
+    let _ = writeln!(
+        out,
+        "\n== Processing performance ==\nStage                              Wall seconds"
+    );
+    for (label, key) in [
+        ("Index loading/building", "vdj.index_load_or_build"),
+        ("Evidence collection", "vdj.initial_evidence_collection"),
+        ("  Model construction (included)", "vdj.batch.model_build"),
+        ("  Model merging (included)", "vdj.batch.model_merge"),
+        ("Recombination calling", "vdj.recombination_calling"),
+        ("Receptor rediscovery", "vdj.receptor_rediscovery"),
+        ("Output writing", "vdj.output_write"),
+    ] {
+        let _ = writeln!(
+            out,
+            "{label:<34} {:>12.3}",
+            stats.timer_duration(key).as_secs_f64()
+        );
+    }
+    let _ = writeln!(
+        out,
+        "{:<34} {:>12.3}",
+        "Overall (through output)",
+        elapsed.as_secs_f64()
+    );
+    let _ = writeln!(
+        out,
+        "\nReconstruction work (summed worker elapsed seconds; not CPU or wall time):"
+    );
+    for (label, key) in [
+        ("Direct identification", "diagnostic_direct_ns"),
+        ("Legacy sequence rescue", "diagnostic_rescue_ns"),
+        (
+            "Final selection / constant rescue",
+            "diagnostic_finalize_ns",
+        ),
+    ] {
+        let seconds: f64 = Chain::ALL
+            .into_iter()
+            .map(|chain| count(chain, key) as f64 / 1e9)
+            .sum();
+        let _ = writeln!(out, "{label:<34} {seconds:>12.3}");
+    }
+    let _ = writeln!(out, "\n== Final receptor reconstruction summary ==");
+    let _ = writeln!(
+        out,
+        "Locus    Cells   Calls   Productive   Unproductive   Unknown   Missing C"
+    );
+    let mut total = [0usize; 6];
+    for chain in Chain::ALL {
+        let r = rows[chain_slot(chain)];
+        for i in 0..6 {
+            total[i] += r[i];
+        }
+        let _ = writeln!(
+            out,
+            "{:<5} {:>8} {:>7} {:>12} {:>14} {:>9} {:>11}",
+            chain.as_str(),
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4],
+            r[5]
+        );
+    }
+    let _ = writeln!(
+        out,
+        "Total {:>8} {:>7} {:>12} {:>14} {:>9} {:>11}",
+        "-", total[1], total[2], total[3], total[4], total[5]
+    );
+    let _ = writeln!(
+        out,
+        "Unique cells with receptors: {unique_cells} / {} evidence cells",
+        stats.get_issue_count("vdj.cells_with_evidence")
+    );
+    let _ = writeln!(
+        out,
+        "Unique cells with productive receptors: {productive_cells}"
+    );
+    let _ = writeln!(
+        out,
+        "Productive paired cells: IGH+IGK {} | IGH+IGL {} | TRA+TRB {} (categories may overlap)",
+        pairs[0], pairs[1], pairs[2]
+    );
+    if total[1] > 0 {
+        let _ = writeln!(
+            out,
+            "Productive fraction: {:.2}%",
+            100.0 * total[2] as f64 / total[1] as f64
+        );
+    }
+    out
+}
+
 pub fn run() -> Result<()> {
+    let report_started = Instant::now();
     let c = Cli::parse_from(std::iter::once("vdj".to_string()).chain(std::env::args().skip(2)));
     let status = Arc::new(RwLock::new(VdjRunStatus::new(c.threads.max(1))));
     update_status(&status, |state| {
@@ -1226,7 +1405,8 @@ pub fn run() -> Result<()> {
     for (chain, count) in &by_chain {
         run_stats.report_n(format!("vdj.calls.{}", chain.to_ascii_lowercase()), *count);
     }
-    let report = format_vdj_run_stats(&run_stats, &c.bam);
+    let summary = final_receptor_summary(&calls, &run_stats, report_started.elapsed());
+    let report = format!("{}\n{summary}", format_vdj_run_stats(&run_stats, &c.bam));
     std::fs::write(c.out.join("vdj-mapping-info.txt"), &report)?;
 
     finish_status(&status, "finished — receptors reconstructed");
@@ -1250,7 +1430,8 @@ pub fn run() -> Result<()> {
     writeln!(run_log, "constant calls rescued: {}", rescan.rescued)?;
     run_log.flush()?;
 
-    eprintln!("{report}");
+    eprintln!("{summary}");
+    eprintln!("Full counters: {}", c.out.join("vdj-mapping-info.txt").display());
     eprintln!(
         "nelrune-vdj: {n} receptor-overlapping BAM records; {} evidence cell(s); {nr} recombination(s); {} constant call(s) added by CDR3/constant remapping; outputs in {}",
         runner.evidence.cell_count(),
