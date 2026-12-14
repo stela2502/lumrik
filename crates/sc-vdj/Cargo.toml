@@ -6,6 +6,7 @@ license = "AGPL-3.0-or-later"
 description = "Clean single-cell V(D)J reconstruction for Lumrik/Nelrune"
 
 [dependencies]
+reference_curator = { path = "../reference_curator" }
 imgt = { path = "../imgt" }
 degenerate-index = { path = "../degenerate-index" }
 bincode = "1"

@@ -733,7 +733,7 @@ impl VdjRunner {
                         index: &self.index,
                         chain,
                         min_overlap: self.config.min_sequence_overlap,
-                    }, &mut counts);
+                    }, Some(cell_id), self.cell_names.get(&cell_id).map(String::as_str), &mut counts);
                     counters.push((chain, counts));
                     calls
                 })

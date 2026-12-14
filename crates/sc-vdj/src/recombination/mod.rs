@@ -7,6 +7,9 @@ use onehot_dna::OneHotSequence;
 
 mod constant_region_linkage;
 mod identifier;
+mod reconstruction_profile;
+mod collector_trace;
+use reconstruction_profile as prof;
 mod recombination_evidence_rescan;
 pub use identifier::{
     DecodedNumericRecombinationId, DecodedRecombinationId, ReceptorRole, RecombinationId,
@@ -33,6 +36,7 @@ pub struct LocalAlignment {
 
 /// Select the alignment engine once per process. No implicit gapped fallback.
 pub fn local_alignment(query: &[u8], reference: &[u8]) -> LocalAlignment {
+    let _timer = prof::timer("local_alignment");
     if use_smith_waterman() {
         smith_waterman_alignment(query, reference)
     } else {
@@ -48,9 +52,12 @@ fn use_smith_waterman() -> bool {
 /// Resolve candidate geometry from packed seeds before falling back to alignment.
 fn reference_alignment(query: &[u8], reference: &[u8], _id: SegmentId,
     _summary: &ReceptorSequenceEvidence, _window_start: usize, _forward: bool) -> LocalAlignment {
+    let _timer = prof::timer("reference_alignment");
     if let Some(aln) = packed_boundary(query, reference) {
+        prof::add("packed_hit", 1);
         return aln;
     }
+    prof::add("packed_fallback", 1);
     local_alignment(query, reference)
 }
 
@@ -380,11 +387,11 @@ pub struct ChainWork<'a> {
 /// Perform all summary collapsing and recombination identification for exactly
 /// one cell/locus work unit.
 pub fn process_chain_work(work: ChainWork<'_>) -> Vec<Recombination> {
-    process_chain_work_report(work, &mut std::collections::BTreeMap::new())
+    process_chain_work_report(work, None, None, &mut std::collections::BTreeMap::new())
 }
 
 pub(crate) fn process_chain_work_report(
-    work: ChainWork<'_>, counts: &mut std::collections::BTreeMap<&'static str, usize>,
+    work: ChainWork<'_>, cell_id: Option<u64>, cell_name: Option<&str>, counts: &mut std::collections::BTreeMap<&'static str, usize>,
 ) -> Vec<Recombination> {
     const MAX_FINAL_RECOMBINATIONS_PER_LOCUS: usize = 2;
     let mut count = |key, n| *counts.entry(key).or_default() += n;
@@ -405,11 +412,22 @@ pub(crate) fn process_chain_work_report(
         std::cmp::Reverse(s.support_features),
     ));
     count("summaries_available", ranked.len());
+    let trace = collector_trace::enabled(work.chain, cell_id, cell_name);
+    let engine = trace.then(|| work.index.annotation_index(crate::index::AnnotationReference::Combined));
     let mut calls = Vec::new();
     let mut stopped_early = false;
     for (rank, summary) in ranked.iter().enumerate() {
         count("summaries_attempted", 1);
-        match identify_summary_result(summary, work.index, work.chain) {
+        let profile = prof::begin(cell_id);
+        if trace { collector_trace::begin(); }
+        let result = identify_summary_result(summary, work.index, work.chain);
+        if let Some(engine) = &engine {
+            collector_trace::report(work, cell_id, cell_name, rank + 1, ranked.len(), summary, engine, &result);
+        }
+        if let Some(start) = profile {
+            prof::finish(start, cell_id.unwrap(), rank + 1, summary, work.index, work.chain, &result);
+        }
+        match result {
             Ok(call) => {
                 count("summaries_reconstructed", 1);
                 let productive = call.productive;
@@ -556,6 +574,31 @@ fn identify_summary_result(
     identify_summary_result_mode(assembled, index, chain, false)
 }
 
+/// Process-wide orientation experiment, configured before starting VDJ workers.
+/// Library callers retain the historical bidirectional behaviour unless configured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ReconstructionOrientation {
+    Both = 0,
+    Forward = 1,
+    Reverse = 2,
+}
+
+static RECONSTRUCTION_ORIENTATION: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(ReconstructionOrientation::Both as u8);
+
+pub fn set_reconstruction_orientation(mode: ReconstructionOrientation) {
+    RECONSTRUCTION_ORIENTATION.store(mode as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn reconstruction_orientation() -> ReconstructionOrientation {
+    match RECONSTRUCTION_ORIENTATION.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => ReconstructionOrientation::Forward,
+        2 => ReconstructionOrientation::Reverse,
+        _ => ReconstructionOrientation::Both,
+    }
+}
+
 /// A complete seed needs a real junction and a supported downstream C alignment.
 pub(crate) fn supported_complete_summary(assembled: &ReceptorSequenceEvidence, index: &VdjIndex, chain: Chain) -> bool {
     let Ok(call) = identify_summary_result(assembled, index, chain) else { return false; };
@@ -571,7 +614,7 @@ pub(crate) fn supported_complete_summary(assembled: &ReceptorSequenceEvidence, i
 fn identify_summary_result_mode(
     assembled: &ReceptorSequenceEvidence, index: &VdjIndex, chain: Chain, rescue: bool,
 ) -> std::result::Result<Recombination, &'static str> {
-    let raw = assembled.consensus(index);
+    let raw = { let _timer = prof::timer("consensus"); assembled.consensus(index) };
     if raw.is_empty() {
         return Err("reject_empty_consensus");
     }
@@ -580,16 +623,35 @@ fn identify_summary_result_mode(
     // summary itself is normally already transcript-oriented from mapper
     // geometry, but retaining this check makes the caller robust to ambiguous
     // or synthetic evidence.
-    let rc = reverse_complement(&raw);
     let caller = if rescue { best_vj_rescue } else { best_vj };
-    let f = caller(&raw, index, chain, assembled, true);
-    let r = caller(&rc, index, chain, assembled, false);
-    let (observed, v_id, v_aln, j_id, j_aln, forward) = match (f, r) {
-        (Ok(f), Ok(r)) => if f.4 >= r.4 { (raw, f.0, f.1, f.2, f.3, true) } else { (rc, r.0, r.1, r.2, r.3, false) },
-        (Ok(f), Err(_)) if rescue => (raw, f.0, f.1, f.2, f.3, true),
-        (Err(_), Ok(r)) if rescue => (rc, r.0, r.1, r.2, r.3, false),
-        (Err(e), _) => return Err(if e == SegmentKind::V { "reject_forward_v" } else { "reject_forward_j" }),
-        (_, Err(e)) => return Err(if e == SegmentKind::V { "reject_reverse_v" } else { "reject_reverse_j" }),
+    let (observed, v_id, v_aln, j_id, j_aln, forward) = match reconstruction_orientation() {
+        ReconstructionOrientation::Forward => {
+            let f = { let _timer = prof::timer("forward_vj"); caller(&raw, index, chain, assembled, true) };
+            prof::add(if f.is_ok() { "forward_ok" } else { "forward_failed" }, 1);
+            let f = f.map_err(|e| if e == SegmentKind::V { "reject_forward_v" } else { "reject_forward_j" })?;
+            (raw, f.0, f.1, f.2, f.3, true)
+        }
+        ReconstructionOrientation::Reverse => {
+            let rc = reverse_complement(&raw);
+            let r = { let _timer = prof::timer("reverse_vj"); caller(&rc, index, chain, assembled, false) };
+            prof::add(if r.is_ok() { "reverse_ok" } else { "reverse_failed" }, 1);
+            let r = r.map_err(|e| if e == SegmentKind::V { "reject_reverse_v" } else { "reject_reverse_j" })?;
+            (rc, r.0, r.1, r.2, r.3, false)
+        }
+        ReconstructionOrientation::Both => {
+            let rc = reverse_complement(&raw);
+            let f = { let _timer = prof::timer("forward_vj"); caller(&raw, index, chain, assembled, true) };
+            let r = { let _timer = prof::timer("reverse_vj"); caller(&rc, index, chain, assembled, false) };
+            prof::add(if f.is_ok() { "forward_ok" } else { "forward_failed" }, 1);
+            prof::add(if r.is_ok() { "reverse_ok" } else { "reverse_failed" }, 1);
+            match (f, r) {
+                (Ok(f), Ok(r)) => if f.4 >= r.4 { (raw, f.0, f.1, f.2, f.3, true) } else { (rc, r.0, r.1, r.2, r.3, false) },
+                (Ok(f), Err(_)) if rescue => (raw, f.0, f.1, f.2, f.3, true),
+                (Err(_), Ok(r)) if rescue => (rc, r.0, r.1, r.2, r.3, false),
+                (Err(e), _) => return Err(if e == SegmentKind::V { "reject_forward_v" } else { "reject_forward_j" }),
+                (_, Err(e)) => return Err(if e == SegmentKind::V { "reject_reverse_v" } else { "reject_reverse_j" }),
+            }
+        }
     };
     // Overlapping germline annotations are not conflicting observed sequences.
     // For an overlap, require independent mapper nominations and ordered,
@@ -599,6 +661,7 @@ fn identify_summary_result_mode(
             || assembled.segment_support(v_id) == 0
             || assembled.segment_support(j_id) == 0)
     {
+        collector_trace::event(|| format!("V/J overlap rejected: V={v_aln:?} J={j_aln:?} ordered={} V_support={} J_support={}", ordered_vj(v_aln,j_aln), assembled.segment_support(v_id), assembled.segment_support(j_id)));
         return Err("reject_unsupported_vj_connection");
     }
 
@@ -622,6 +685,7 @@ fn identify_summary_result_mode(
     let d = d_id
         .and_then(|id| index.segment(id))
         .map(|s| s.sequence.as_slice());
+    collector_trace::event(|| format!("Selected geometry: V={v_aln:?} D={d_aln:?} J={j_aln:?}"));
     let measured = measure_junction(&observed, v, v_aln, d, d_aln, j, j_aln).ok_or("reject_junction_geometry")?;
     let constant = best_constant(&observed, index, chain, j_aln.query_end, assembled, forward);
     let rearr_end = j_aln.query_end.min(observed.len());
@@ -908,6 +972,11 @@ fn best_segment(
     window: Option<(usize, usize)>,
     summary: &ReceptorSequenceEvidence, forward: bool,
 ) -> Option<(SegmentId, LocalAlignment)> {
+    let _timer = prof::timer(match (kind, forward) {
+        (SegmentKind::V, true) => "forward_v", (SegmentKind::V, false) => "reverse_v",
+        (SegmentKind::J, true) => "forward_j", (SegmentKind::J, false) => "reverse_j",
+        _ => "other_segment",
+    });
     let (a, b) = window.unwrap_or((0, observed.len()));
     if a >= b || b > observed.len() {
         return None;
@@ -947,36 +1016,44 @@ fn best_segment(
     // Opt-in comparison: retain mapper nominations and add sequence candidates.
     // Explicit exhaustive mode remains an independent control.
     if !exhaustive_v {
-        let mut candidates = index.sequence_candidates(chain, kind, q);
+        let mut candidates = { let _timer = prof::timer("sequence_candidates"); index.sequence_candidates(chain, kind, q) };
+        prof::add("sequence_candidate_count", candidates.len() as u64);
         if !candidates.is_empty() {
             candidates.extend(nominated.iter().copied());
             candidates.sort_unstable();
             candidates.dedup();
+            prof::add("union_candidate_count", candidates.len() as u64);
             let best = candidates.into_iter().filter_map(score_one)
                 .max_by_key(|(id, _, score)| (*score, std::cmp::Reverse(*id)));
             if let Some((id, aln, _)) = best {
                 let span = aln.query_end.saturating_sub(aln.query_start);
+                collector_trace::event(|| format!("{kind:?} seed winner {} {aln:?}: span={span}, required span>=24 and score*5>=span*8; pass={}", index.segment(id).map(|s|s.name.as_str()).unwrap_or("?"), span >= 24 && i64::from(aln.score)*5 >= span as i64*8));
                 if span >= 24 && i64::from(aln.score) * 5 >= span as i64 * 8 {
+                    prof::add("seed_path_accepted", 1);
                     return Some((id, aln));
                 }
             }
         }
     }
-    if !exhaustive_v && !nominated.is_empty() {
+    let fallback = if !exhaustive_v && !nominated.is_empty() {
+        prof::add("nominated_fallback", 1);
         nominated
             .into_iter()
             .filter_map(score_one)
             .max_by_key(|(id, _, score)| (*score, std::cmp::Reverse(*id)))
             .map(|(id, aln, _)| (id, aln))
-            .filter(|(_, a)| a.score > 0)
+            
     } else {
+        prof::add("all_reference_fallback", 1);
         index
             .segments_for(chain, kind)
             .filter_map(|s| score_one(s.id))
             .max_by_key(|(id, _, score)| (*score, std::cmp::Reverse(*id)))
             .map(|(id, aln, _)| (id, aln))
-            .filter(|(_, a)| a.score > 0)
-    }
+            
+    } ;
+    collector_trace::event(|| format!("{kind:?} fallback winner={fallback:?}; required score>0"));
+    fallback.filter(|(_, a)| a.score > 0)
 }
 
 fn best_d_bounded(
@@ -987,6 +1064,7 @@ fn best_d_bounded(
     b: usize,
     summary: &ReceptorSequenceEvidence,
 ) -> (Option<SegmentId>, Option<LocalAlignment>) {
+    let _timer = prof::timer("bounded_d");
     if a >= b || b > observed.len() {
         return (None, None);
     }
@@ -1037,6 +1115,7 @@ fn best_constant(
     j_end: usize,
     summary: &ReceptorSequenceEvidence, forward: bool,
 ) -> Option<ConstantRegionEvidence> {
+    let _timer = prof::timer("constant");
     let nominated: Vec<_> = summary
         .segment_ids()
         .filter(|id| {

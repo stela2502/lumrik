@@ -535,7 +535,7 @@ impl CellEvidenceVdj {
                 let mut order = Vec::new();
                 for chain in Chain::ALL {
                     if let Some(models) = cell.summaries.get(&chain) {
-                        for (i, model) in models.iter().take(2).enumerate() {
+                        for (i, model) in models.iter().enumerate() {
                             if !model.complete_supported(index) {
                                 order.push((chain, i, model.supporting_umis.len(), model.support_features));
                             }

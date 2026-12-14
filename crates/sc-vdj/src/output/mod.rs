@@ -24,10 +24,10 @@ impl ReportWriter {
         fs::create_dir_all(dir)?;
 
         let mut calls = writer(dir.join("vdj_calls.tsv"))?;
-        writeln!(calls, "cell\trustody_cell_id\trecombination_id\tchain\tstage\tv\td\tj\tc\tproductivity_status\tsupport_umis\tsupport_features\treceptor_rediscovery_reads\tjunction_support_reads\tjunction_spanning_reads\tjunction_conflicting_reads\tjunction_refined_bases\tconstant_link_fragments\tconstant_spanning_reads\tconstant_link_call\tv_del_3\tp_v3_len\tp_v3\tn1_len\tn1\tp_d5_len\tp_d5\td_del_5\td_retained_len\td_retained\td_del_3\tp_d3_len\tp_d3\tn2_len\tn2\tp_j5_len\tp_j5\tj_del_5\tpn_alternative\tobserved_rearrangement\tnaive_recombination\tobserved_receptor_sequence")?;
+        writeln!(calls, "cell\trustody_cell_id\trecombination_id\tchain\tstage\tv\td\tj\tc\tproductivity_status\tsupport_umis\tsupport_features\treceptor_rediscovery_reads\tjunction_support_reads\tjunction_spanning_reads\tjunction_conflicting_reads\tjunction_refined_bases\tconstant_link_fragments\tconstant_spanning_reads\tconstant_link_call\tv_del_3\tp_v3_len\tp_v3\tn1_len\tn1\tp_d5_len\tp_d5\td_del_5\td_retained_len\td_retained\td_del_3\tp_d3_len\tp_d3\tn2_len\tn2\tp_j5_len\tp_j5\tj_del_5\tpn_alternative\tobserved_rearrangement\tnaive_recombination\tobserved_receptor_sequence\tpost_j_fragment\tvj_genomic_distance_bp")?;
 
         let mut airr = writer(dir.join("airr_rearrangements.tsv"))?;
-        writeln!(airr, "sequence_id\tsequence\tsequence_aa\tproductive\tvj_in_frame\tstop_codon\tcomplete_vdj\tlocus\tv_call\td_call\tj_call\tc_call\tjunction\tjunction_aa\tcdr3\tcdr3_aa\tnp1\tnp2\tnp1_length\tnp2_length\tcell_id\tlumrik_rustody_cell_id\tlumrik_productivity_status\tlumrik_recombination_id\tlumrik_supporting_umis\tlumrik_supporting_features\tlumrik_receptor_rediscovery_reads\tlumrik_junction_support_reads\tlumrik_junction_spanning_reads\tlumrik_junction_conflicting_reads\tlumrik_junction_refined_bases\tlumrik_constant_link_fragments\tlumrik_constant_spanning_reads\tlumrik_constant_link_call\tlumrik_v_cys_anchor\tlumrik_j_anchor\tlumrik_structural_id\tlumrik_naive_recombination\tlumrik_observed_rearrangement\tlumrik_genomic_v_call\tlumrik_genomic_j_call\tlumrik_imgt_v_call\tlumrik_imgt_j_call")?;
+        writeln!(airr, "sequence_id\tsequence\tsequence_aa\tproductive\tvj_in_frame\tstop_codon\tcomplete_vdj\tlocus\tv_call\td_call\tj_call\tc_call\tjunction\tjunction_aa\tcdr3\tcdr3_aa\tnp1\tnp2\tnp1_length\tnp2_length\tcell_id\tlumrik_rustody_cell_id\tlumrik_productivity_status\tlumrik_recombination_id\tlumrik_supporting_umis\tlumrik_supporting_features\tlumrik_receptor_rediscovery_reads\tlumrik_junction_support_reads\tlumrik_junction_spanning_reads\tlumrik_junction_conflicting_reads\tlumrik_junction_refined_bases\tlumrik_constant_link_fragments\tlumrik_constant_spanning_reads\tlumrik_constant_link_call\tlumrik_v_cys_anchor\tlumrik_j_anchor\tlumrik_structural_id\tlumrik_genomic_v_call\tlumrik_genomic_j_call\tlumrik_imgt_v_call\tlumrik_imgt_j_call\tlumrik_vj_genomic_distance_bp")?;
 
         let mut receptors = writer(dir.join("vdj_receptors.tsv"))?;
         writeln!(receptors, "cell\theavy_recombination_id\tlight_recombination_id\theavy_chain\theavy_v\theavy_d\theavy_j\theavy_c\theavy_support_features\theavy_receptor_rediscovery_reads\theavy_constant_link_fragments\theavy_constant_spanning_reads\theavy_naive_recombination\tlight_chain\tlight_v\tlight_j\tlight_c\tlight_support_features\tlight_receptor_rediscovery_reads\tlight_constant_link_fragments\tlight_constant_spanning_reads\tlight_naive_recombination")?;
@@ -83,7 +83,12 @@ impl ReportWriter {
             let unresolved_d = r.chain.has_d() && r.d.is_none();
             let stage = if unresolved_d { "VjDUnresolved" } else if r.chain.has_d() { "Vdj" } else { "Vj" };
             let x = &r.junction;
-            let fields = vec![
+            let v_genomic = index.segment(r.v);
+            let j_genomic = index.segment(r.j);
+            let distance = v_genomic.zip(j_genomic)
+                .and_then(|(v, j)| genomic_vj_distance(v, j))
+                .map(|bp| ((u64::from(bp) + 5_000) / 10_000 * 10_000).to_string()).unwrap_or_default();
+            let mut fields = vec![
                 cell.to_string(),
                 self.rhapsody
                     .as_ref()
@@ -133,7 +138,9 @@ impl ReportWriter {
                 dna(&r.observed_rearrangement),
                 dna(&r.naive_recombination),
                 dna(&r.observed_receptor_sequence),
+                dna(r.observed_receptor_sequence.get(r.observed_rearrangement.len()..).unwrap_or_default()),
             ];
+            fields.push(distance.clone());
             writeln!(self.calls, "{}", fields.join("\t"))?;
 
             let np1 = if r.chain.has_d() {
@@ -146,7 +153,7 @@ impl ReportWriter {
             } else {
                 Vec::new()
             };
-            let sequence_aa = airr_sequence_aa(&r.observed_receptor_sequence, &r.airr_junction);
+            let sequence_aa = airr_sequence_aa(&r.observed_rearrangement, &r.airr_junction);
             let v_cys_anchor = matches!(r.airr_junction_aa.first(), Some(&b'C'));
             let j_anchor = matches!(r.airr_junction_aa.last(), Some(&b'W') | Some(&b'F'));
             let (imgt_v, imgt_j) = match &mut self.imgt_calls {
@@ -155,7 +162,7 @@ impl ReportWriter {
             };
             let airr = vec![
                 format!("{}|{}", cell, r.stable_id),
-                dna(&r.observed_receptor_sequence),
+                dna(&r.observed_rearrangement),
                 sequence_aa,
                 airr_tf(r.productive, r.productivity_status.is_unknown()),
                 airr_tf(r.in_frame, r.productivity_status.is_unknown()),
@@ -201,12 +208,11 @@ impl ReportWriter {
                 airr_bool(v_cys_anchor),
                 airr_bool(j_anchor),
                 crate::airr::structural_id(&r.stable_id, &r.chain.to_string()).unwrap_or_default(),
-                dna(&r.naive_recombination),
-                dna(&r.observed_rearrangement),
                 seg(index, Some(r.v)),
                 seg(index, Some(r.j)),
                 imgt_v,
                 imgt_j,
+                distance,
             ];
             writeln!(self.airr, "{}", airr.join("\t"))?;
 
@@ -399,6 +405,20 @@ fn seg(index: &VdjIndex, id: Option<crate::SegmentId>) -> String {
         .map(|x| x.name.clone())
         .unwrap_or_default()
 }
+/// Reference-inferred distance between the V 3' and J 5' boundaries.
+/// Absolute distance also supports inversional rearrangements.
+fn genomic_vj_distance(v: &crate::VdjSegment, j: &crate::VdjSegment) -> Option<u32> {
+    use crate::{SegmentKind, Strand};
+    if v.kind != SegmentKind::V || j.kind != SegmentKind::J
+        || v.chain != j.chain || v.chromosome != j.chromosome
+        || v.start >= v.end || j.start >= j.end {
+        return None;
+    }
+    let v3 = match v.strand { Strand::Plus => v.end, Strand::Minus => v.start };
+    let j5 = match j.strand { Strand::Plus => j.start, Strand::Minus => j.end };
+    Some(v3.abs_diff(j5))
+}
+
 fn dna(x: &[u8]) -> String {
     String::from_utf8_lossy(x).into_owned()
 }
@@ -471,4 +491,31 @@ fn fasta_token(x: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod genomic_vj_distance_tests {
+    use super::*;
+    use crate::{Chain, SegmentKind, Strand, VdjSegment};
+
+    fn segment(kind: SegmentKind, start: u32, end: u32, strand: Strand) -> VdjSegment {
+        VdjSegment { id: 0, name: String::new(), transcript_id: String::new(),
+            gene_id: String::new(), chain: Chain::Igh, kind, chromosome: "chr14".into(),
+            start, end, strand, exon_blocks: vec![(start, end)], coding_start: None,
+            sequence: Vec::new() }
+    }
+
+    #[test]
+    fn distance_uses_transcription_boundaries() {
+        let mut v = segment(SegmentKind::V, 100, 200, Strand::Plus);
+        let mut j = segment(SegmentKind::J, 1200, 1250, Strand::Plus);
+        assert_eq!(genomic_vj_distance(&v, &j), Some(1000));
+        v.strand = Strand::Minus;
+        assert_eq!(genomic_vj_distance(&v, &j), Some(1100));
+        v.start = 1200; v.end = 1250;
+        j.start = 100; j.end = 200; j.strand = Strand::Minus;
+        assert_eq!(genomic_vj_distance(&v, &j), Some(1000));
+        j.chromosome = "chr2".into();
+        assert_eq!(genomic_vj_distance(&v, &j), None);
+    }
 }

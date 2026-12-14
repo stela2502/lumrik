@@ -8,6 +8,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 mod format;
+pub mod annotation;
+pub use annotation::{AnnotationIndex, AnnotationReference, ReceptorAnnotation, SegmentMatch, UnknownV};
 mod germline;
 pub use germline::ImgtIndex;
 mod recognition;

@@ -51,6 +51,9 @@ struct Cli {
     exonic: Option<PathBuf>,
     #[arg(long)]
     write_sequences: bool,
+    /// Reconstruct only the reverse complement of the transcript-oriented collector.
+    #[arg(long)]
+    reverse_orientation: bool,
     /// Stop the initial evidence-collection BAM pass after approximately this many
     /// records, finishing the current physical query before reconstruction.
     /// Later confirmation/rescan passes still scan the full BAM.
@@ -971,8 +974,8 @@ fn final_receptor_summary(
         ("Initial collectors", "vdj.selection.collectors"),
         ("Selected collectors", "vdj.selection.selected"),
         ("Packed search merges", "vdj.model_route.packed_search_merges"),
-        ("NW attempts", "vdj.model_route.final_nw_attempts"),
-        ("NW merges", "vdj.model_route.final_nw_merges"),
+        ("Homopolymer attempts", "vdj.model_route.final_homopolymer_attempts"),
+        ("Homopolymer merges", "vdj.model_route.final_homopolymer_merges"),
         ("Constant calls rescued", "vdj.receptor_rediscovery_constant_calls"),
         ("Insertion correction examined", "vdj.insertion_correction.examined"),
         ("Insertion correction corrected", "vdj.insertion_correction.corrected"),
@@ -1109,6 +1112,14 @@ fn final_receptor_summary(
 pub fn run() -> Result<()> {
     let report_started = Instant::now();
     let c = Cli::parse_from(std::iter::once("vdj".to_string()).chain(std::env::args().skip(2)));
+    use sc_vdj::recombination::{ReconstructionOrientation, set_reconstruction_orientation};
+    let orientation = if c.reverse_orientation {
+        ReconstructionOrientation::Reverse
+    } else {
+        ReconstructionOrientation::Forward
+    };
+    set_reconstruction_orientation(orientation);
+    eprintln!("[nelrune vdj] reconstruction orientation: {orientation:?} only");
     let status = Arc::new(RwLock::new(VdjRunStatus::new(c.threads.max(1))));
     update_status(&status, |state| {
         state.bam_path = c.bam.display().to_string();

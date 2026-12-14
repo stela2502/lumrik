@@ -399,25 +399,54 @@ impl ReceptorSequenceEvidence {
             return false;
         }
 
-        if let Some(offset) = self.verified_model_offset(other, min_overlap) {
-            stats.report("vdj.model_route.packed_search_merges");
-            self.merge_at(other, offset);
-            self.refresh_packed_consensus(index);
-            return true;
-        }
-
-        if allow_nw && self.shares_segment(other) {
-            stats.report("vdj.model_route.final_nw_attempts");
-            if let Some(aln) = needleman_wunsch_overlap(&self.consensus(index), &other.consensus(index), min_overlap) {
-                if !self.aligned_anchors_agree(other, &aln.columns, index, min_overlap) {
+        let placement = self.packed_consensus().zip(other.packed_consensus()).and_then(|(a, b)| {
+            let mut offsets: Vec<_> = self.germline_anchors.iter().flat_map(|x| other.germline_anchors.iter()
+                .filter(move |y| x.segment_id == y.segment_id)
+                .map(move |y| x.summary_start - y.summary_start)).collect();
+            let anchored = !offsets.is_empty();
+            if anchored {
+                offsets.sort_unstable();
+                offsets.dedup();
+            } else if self.shares_segment(other) {
+                offsets = a.overlap_offsets_with_seeds(b, min_overlap.max(24), &self.overlap_seeds, &other.overlap_seeds);
+            }
+            let mut ordinary = offsets.iter().copied().filter(|&off| verified_overlap(a, b, off, min_overlap));
+            if !anchored || offsets.len() == 1 {
+                if let Some(off) = ordinary.next() {
+                    return if ordinary.next().is_none() { Some((off, None)) } else { None };
+                }
+            }
+            if !allow_nw || !self.shares_segment(other) { return None; }
+            stats.report("vdj.model_route.final_homopolymer_attempts");
+            // A single indel can shift a downstream anchor or seed by one base.
+            let mut candidates = Vec::with_capacity(offsets.len() * 3);
+            for off in offsets { candidates.extend([off - 1, off, off + 1]); }
+            candidates.sort_unstable();
+            candidates.dedup();
+            let mut result = None;
+            for off in candidates {
+                if let Some(indel) = a.single_homopolymer_overlap(b, off, min_overlap) {
+                    if result.is_some() { return None; }
+                    result = Some((off, Some(indel)));
+                }
+            }
+            result
+        });
+        if let Some((offset, indel)) = placement {
+            if let Some((prefix, skip_a)) = indel {
+                let columns = homopolymer_columns(self.len(), other.len(), offset, prefix, skip_a);
+                if !self.aligned_anchors_agree(other, &columns, index, min_overlap) {
                     stats.report("vdj.model_route.try_consume_rejections");
                     return false;
                 }
-                self.merge_aligned(other, &aln.columns);
-                self.refresh_packed_consensus(index);
-                stats.report("vdj.model_route.final_nw_merges");
-                return true;
+                self.merge_aligned(other, &columns);
+                stats.report("vdj.model_route.final_homopolymer_merges");
+            } else {
+                self.merge_at(other, offset);
+                stats.report("vdj.model_route.packed_search_merges");
             }
+            self.refresh_packed_consensus(index);
+            return true;
         }
         stats.report("vdj.model_route.try_consume_rejections");
         false
@@ -823,6 +852,18 @@ fn merge_umis(dst: &mut BTreeSet<Vec<u8>>, src: &BTreeSet<Vec<u8>>) {
     }
 }
 
+/// BAM SEQ and QUAL are already in reference-alignment order (including
+/// soft clips). FLAG 0x10 describes the original sequencing orientation,
+/// not an additional transformation to apply to stored SEQ.
+fn transcript_flip(feature: &BamFeatureEvidence, index: &VdjIndex, chain: Chain) -> Option<bool> {
+    let mut strands = feature.mappings.iter().filter_map(|m| {
+        let segment = index.segment(m.segment_id)?;
+        (segment.chain == chain).then_some(segment.strand)
+    });
+    let first = strands.next()?;
+    strands.all(|strand| strand == first).then_some(matches!(first, crate::index::Strand::Minus))
+}
+
 fn consume_chain_features(
     summaries: &mut Vec<ReceptorSequenceEvidence>,
     features: &[&BamFeatureEvidence],
@@ -859,17 +900,17 @@ fn consume_chain_features(
             continue;
         }
 
-        let reverse = feature
-            .mappings
-            .iter()
-            .filter_map(|m| {
-                let s = index.segment(m.segment_id)?;
-                (s.chain == chain).then_some(
-                    m.alignment.is_reverse ^ matches!(s.strand, crate::index::Strand::Minus),
-                )
-            })
-            .reduce(|a, b| if a == b { a } else { false })
-            .unwrap_or(false);
+        let reverse = match transcript_flip(feature, index, chain) {
+            Some(reverse) => reverse,
+            None => {
+                // Conflicting transcript strands cannot establish a unique
+                // orientation. Preserve the evidence with the historical
+                // no-flip fallback and expose the ambiguity in run counters.
+                stats.report("vdj.orientation.ambiguous_strand");
+                false
+            }
+        };
+        stats.report(if reverse { "vdj.orientation.minus" } else { "vdj.orientation.plus_or_ambiguous" });
 
         for part in [&feature.sequence.r1, &feature.sequence.r2]
             .into_iter()
@@ -1020,136 +1061,37 @@ fn base_from_index(i: usize) -> u8 {
     [b'A', b'C', b'G', b'T'][i.min(3)]
 }
 
-#[allow(dead_code)]
-#[derive(Debug)]
-struct OverlapAlignment {
-    columns: Vec<(Option<usize>, Option<usize>)>,
+fn homopolymer_columns(a: usize, b: usize, off: isize, prefix: usize, skip_a: bool) -> Vec<(Option<usize>, Option<usize>)> {
+    let (i0, j0) = (off.max(0) as usize, if off < 0 { off.unsigned_abs() } else { 0 });
+    let (i, j) = (i0 + prefix, j0 + prefix);
+    let (x, y) = (i + usize::from(skip_a), j + usize::from(!skip_a));
+    let n = (a - x).min(b - y);
+    let mut columns = Vec::with_capacity(a.max(b) + off.unsigned_abs() + 1);
+    columns.extend((0..i0).map(|k| (Some(k), None)));
+    columns.extend((0..j0).map(|k| (None, Some(k))));
+    columns.extend((i0..i).zip(j0..j).map(|(u,v)| (Some(u), Some(v))));
+    columns.push(if skip_a { (Some(i), None) } else { (None, Some(j)) });
+    columns.extend((x..x+n).zip(y..y+n).map(|(u,v)| (Some(u), Some(v))));
+    columns.extend((x+n..a).map(|k| (Some(k), None)));
+    columns.extend((y+n..b).map(|k| (None, Some(k))));
+    columns
 }
 
-/// Indel-aware overlap alignment used only as a rescue after the packed,
-/// ungapped fast path failed.  This is Needleman-Wunsch with free terminal
-/// gaps: choose the best endpoint on the last row/column, then traceback to an
-/// edge.  We require >=90% identity among aligned A/C/G/T pairs and at least
-/// `max(min_overlap, 24)` informative aligned bases.
-#[allow(dead_code)] // Not used by receptor assembly.
-fn needleman_wunsch_overlap(a: &[u8], b: &[u8], min_overlap: usize) -> Option<OverlapAlignment> {
-    if a.is_empty() || b.is_empty() {
-        return None;
-    }
-    let n = a.len();
-    let m = b.len();
-    let width = m + 1;
-    let mut score = vec![0i32; (n + 1) * width];
-    let mut trace = vec![0u8; (n + 1) * width]; // 1 diag, 2 up, 3 left
-
-    // Free leading terminal gaps: first row/column stay zero.
-    for i in 1..=n {
-        for j in 1..=m {
-            let x = a[i - 1].to_ascii_uppercase();
-            let y = b[j - 1].to_ascii_uppercase();
-            let pair = if x == y && matches!(x, b'A' | b'C' | b'G' | b'T') {
-                3
-            } else {
-                -3
-            };
-            let diag = score[(i - 1) * width + (j - 1)] + pair;
-            let up = score[(i - 1) * width + j] - 4;
-            let left = score[i * width + (j - 1)] - 4;
-            let (best, dir) = if diag >= up && diag >= left {
-                (diag, 1)
-            } else if up >= left {
-                (up, 2)
-            } else {
-                (left, 3)
-            };
-            score[i * width + j] = best;
-            trace[i * width + j] = dir;
+#[cfg(test)]
+mod restricted_indel_tests {
+    use super::*;
+    #[test]
+    fn accepts_one_homopolymer_base_but_not_two_or_nonrepeat() {
+        let left = b"CGTACGATCGTAGCTAGTCGATCGTACGTC";
+        let right = b"GCTAGCTACGATCGTACGTAGCTAGTCGATCG";
+        let make = |run: &[u8]| [left.as_slice(), run, right.as_slice()].concat();
+        let a = IntToDna::try_new(make(b"AAA")).unwrap();
+        for (run, expected) in [(b"AAAA".as_slice(), true), (b"AAAAA".as_slice(), false), (b"AAAT".as_slice(), false), (b"AAA".as_slice(), false)] {
+            let b = IntToDna::try_new(make(run)).unwrap();
+            assert_eq!(a.single_homopolymer_overlap(&b, 0, 24).is_some(), expected);
+            assert_eq!(b.single_homopolymer_overlap(&a, 0, 24).is_some(), expected);
         }
     }
-
-    // Free trailing terminal gaps: end on whichever last-row/last-column cell
-    // has the best score.
-    let mut end = (n, m);
-    let mut best = i32::MIN;
-    for j in 1..=m {
-        let s = score[n * width + j];
-        if s > best {
-            best = s;
-            end = (n, j);
-        }
-    }
-    for i in 1..=n {
-        let s = score[i * width + m];
-        if s > best {
-            best = s;
-            end = (i, m);
-        }
-    }
-
-    let (mut i, mut j) = end;
-    let mut core = Vec::<(Option<usize>, Option<usize>)>::new();
-    let mut informative = 0usize;
-    let mut matches = 0usize;
-    let mut indel_bases = 0usize;
-    while i > 0 && j > 0 {
-        match trace[i * width + j] {
-            1 => {
-                let ai = i - 1;
-                let bj = j - 1;
-                let x = a[ai].to_ascii_uppercase();
-                let y = b[bj].to_ascii_uppercase();
-                if matches!(x, b'A' | b'C' | b'G' | b'T') && matches!(y, b'A' | b'C' | b'G' | b'T')
-                {
-                    informative += 1;
-                    if x == y {
-                        matches += 1;
-                    }
-                }
-                core.push((Some(ai), Some(bj)));
-                i -= 1;
-                j -= 1;
-            }
-            2 => {
-                core.push((Some(i - 1), None));
-                indel_bases += 1;
-                i -= 1;
-            }
-            3 => {
-                core.push((None, Some(j - 1)));
-                indel_bases += 1;
-                j -= 1;
-            }
-            _ => break,
-        }
-    }
-    let start_i = i;
-    let start_j = j;
-    core.reverse();
-
-    let required = min_overlap.max(24);
-    let compared = informative + indel_bases;
-    if compared < required || matches * 100 < compared * 90 {
-        return None;
-    }
-
-    let mut columns = Vec::with_capacity(n + m);
-    // At most one side has an unaligned leading terminal prefix at traceback
-    // termination.  Preserve it as one-sided evidence.
-    for ai in 0..start_i {
-        columns.push((Some(ai), None));
-    }
-    for bj in 0..start_j {
-        columns.push((None, Some(bj)));
-    }
-    columns.extend(core);
-    for ai in end.0..n {
-        columns.push((Some(ai), None));
-    }
-    for bj in end.1..m {
-        columns.push((None, Some(bj)));
-    }
-
-    Some(OverlapAlignment { columns })
 }
 
 fn trace_overlap_placement(
@@ -1329,6 +1271,40 @@ pub(super) fn fast_anchor_offset(reference: &[u8], query: &[u8], seed_len: usize
 #[cfg(test)]
 mod direct_assembly_tests {
     use super::*;
+
+    #[test]
+    fn bam_reference_order_is_normalized_independently_of_read_flag() {
+        use crate::index::{SegmentKind, Strand, VdjSegment};
+        use crate::cellrep::{AlignmentGeometry, BamFeatureSequenceParts, EvidenceId, MapperEvidence};
+        let transcript = b"ACGTTGCAACCTGATCGTACCGATGCTAGCATGGA";
+        let qualities: Vec<u8> = (0..transcript.len()).map(|i| 30 + (i % 10) as u8).collect();
+        for strand in [Strand::Plus, Strand::Minus] {
+            let index = VdjIndex::from_segments(vec![VdjSegment {
+                id: 0, name: "IGHVtest".into(), transcript_id: "tx".into(),
+                gene_id: "gene".into(), chain: Chain::Igh, kind: SegmentKind::V,
+                chromosome: "chr1".into(), start: 100, end: 100 + transcript.len() as u32,
+                strand, exon_blocks: vec![(100, 100 + transcript.len() as u32)],
+                coding_start: None, sequence: transcript.to_vec(),
+            }]).unwrap();
+            let mut stored = SequencePart::new(transcript.to_vec(), qualities.clone());
+            if strand == Strand::Minus {
+                stored.bases = crate::index::reverse_complement(&stored.bases);
+                stored.qualities.reverse();
+            }
+            for is_reverse in [false, true] {
+                let feature = BamFeatureEvidence {
+                    id: EvidenceId { flush: 0, entry: 0 }, umi: None,
+                    sequence: BamFeatureSequenceParts { r1: Some(stored.clone()), r2: None },
+                    mappings: vec![MapperEvidence { segment_id: 0, alignment: AlignmentGeometry { is_reverse, ..Default::default() } }],
+                    intronic_constant_segments: vec![],
+                };
+                let flip = transcript_flip(&feature, &index, Chain::Igh).unwrap();
+                let read = PendingPackedRead::from_part(&stored, &[0], flip, &index, 12, None).unwrap();
+                assert_eq!(read.qualities, qualities);
+                assert_eq!(read.into_summary(&index).consensus(&index), transcript);
+            }
+        }
+    }
 
     #[test]
     fn conflicting_offsets_and_ambiguous_placements_are_rejected() {

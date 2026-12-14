@@ -3306,6 +3306,7 @@ dependencies = [
  "lumrik_clap",
  "onehot_dna",
  "rayon",
+ "reference_curator",
  "run_stats",
  "rust-htslib",
  "sc_primer",

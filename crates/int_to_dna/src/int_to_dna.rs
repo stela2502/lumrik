@@ -421,6 +421,44 @@ impl IntToDna {
         Some((n, mismatches))
     }
 
+    /// Exact common prefix of two packed suffixes, excluding padding.
+    fn packed_common_prefix(&self, other: &Self, a: usize, b: usize) -> usize {
+        let n = (self.size - a).min(other.size - b);
+        let mut i = 0;
+        while i + 8 <= n {
+            let diff = self.packed_u16_at(a + i).unwrap() ^ other.packed_u16_at(b + i).unwrap();
+            if diff != 0 { return i + diff.trailing_zeros() as usize / 2; }
+            i += 8;
+        }
+        while i < n && self.overlap_base(a + i) == other.overlap_base(b + i) { i += 1; }
+        i
+    }
+
+    /// One extra homopolymer base, with exact flanks. Returns the paired
+    /// prefix length and which sequence contains the extra base.
+    /// Rejects ambiguous skip directions; never decodes or allocates.
+    pub fn single_homopolymer_overlap(&self, other: &Self, offset: isize, min_overlap: usize) -> Option<(usize, bool)> {
+        let (a, b, n) = self.overlap_bounds(other, offset)?;
+        let required = min_overlap.max(60);
+        if n < required { return None; }
+        let prefix = self.packed_common_prefix(other, a, b);
+        if prefix < 20 || prefix == n { return None; }
+        let (i, j) = (a + prefix, b + prefix);
+        let mut result = None;
+        for skip_a in [true, false] {
+            let (long, pos) = if skip_a { (self, i) } else { (other, j) };
+            let base = long.overlap_base(pos);
+            if base != long.overlap_base(pos - 1) || base != long.overlap_base(pos - 2) { continue; }
+            let (x, y) = (i + usize::from(skip_a), j + usize::from(!skip_a));
+            let suffix = (self.size - x).min(other.size - y);
+            if suffix < 20 || prefix + suffix < required { continue; }
+            if self.packed_common_prefix(other, x, y) != suffix { continue; }
+            if result.is_some() { return None; }
+            result = Some((prefix, skip_a));
+        }
+        result
+    }
+
     /// Find a possible offset discontinuity, not a gapped alignment. Require
     /// two ordered exact runs of at least 12 bases, with nearby endpoints on
     /// both sequences. Returns the net shift; never authorizes a merge.

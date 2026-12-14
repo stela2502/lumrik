@@ -142,3 +142,67 @@ method/cutoff, retained cells, and cells not called.
 This version does not add a second summary hierarchy. `RunProgress` owns only
 live orchestration state; `RunStats` remains the source of truth for
 normalization/quantification counters and report strings.
+
+## V(D)J reconstruction profiling
+
+Set `SC_VDJ_RECONSTRUCTION_PROFILE` to a writable TSV output path to enable
+optional per-candidate reconstruction diagnostics. Leave it unset for normal
+production runs. This setting does not change candidate selection or receptor
+calling decisions.
+
+```bash
+SC_VDJ_RECONSTRUCTION_PROFILE="$PWD/reconstruction-profile.tsv" \
+  nelrune vdj --bam sample.bam --index reference.vdj.idx \
+  --out vdj_out --threads 8 --write-sequences
+
+gzip reconstruction-profile.tsv
+```
+
+The profile contains one row per direct reconstruction attempt, before final
+call selection. Failed attempts are included. The file is overwritten on the
+first profiled attempt; use a separate path for each run. Parallel execution
+means row order is not guaranteed. Use `(cell_id, locus, rank)` as the attempt
+key; rank is one-based within the existing locus ranking.
+
+Columns include collector length, independent UMI count (`umis`), supporting
+features, germline anchors, nominated V/D/J/C segment counts and their summed
+support, reconstruction result (including rejection reason), productivity,
+stable receptor ID for successful calls, and total elapsed nanoseconds.
+Stage-specific `_count` and `_ns` columns measure consensus construction,
+forward/reverse V/J evaluation, bounded D and constant identification,
+sequence candidate lookup, reference and local alignment, packed alignment
+hits/fallbacks, orientation outcomes, candidate counts and fallback paths.
+Counter-only metrics have zero timing values.
+
+Stage timings are inclusive and overlap: do not sum them to estimate total
+runtime. Profiling adds overhead, including synchronized TSV output, so use
+unprofiled runs for production performance comparisons. This diagnostic covers
+direct reconstruction attempts, not every alignment elsewhere in the pipeline
+or final receptor selection. Compare the profile with the final AIRR output
+when evaluating whether a proposed optimization preserves biological results.
+
+## V(D)J orientation experiment
+
+`nelrune vdj` evaluates only the forward (normally transcript-oriented)
+collector consensus by default. Pass `--reverse-orientation` to evaluate
+only its reverse complement instead. Neither mode falls back to the other
+orientation. Use separate output and `SC_VDJ_RECONSTRUCTION_PROFILE` paths
+for comparisons. The unused orientation's direct reconstruction profile
+counters remain zero. Explicit failed-cell debug dumps may still inspect both
+orientations for diagnostics. The historical bidirectional library default
+is retained for callers that do not configure an orientation.
+
+This experiment changes orientation selection, not the downstream V/J
+connection validation. Receptor calls may differ from the historical
+bidirectional caller; compare against an exhaustive baseline before using
+the experiment for production.
+
+### BAM orientation normalization
+
+Mapped BAM SEQ/QUAL are stored in reference-alignment order. Collector
+assembly converts them to transcript order using the indexed segment strand,
+independently of FLAG 0x10. Minus-strand segments reverse-complement the full
+sequence (including soft clips) and reverse quality order. Unmapped evidence
+continues to be recruited by sequence overlap. Conflicting segment strands
+retain the unflipped sequence and increment `vdj.orientation.ambiguous_strand`;
+inspect that counter before interpreting single-orientation results.

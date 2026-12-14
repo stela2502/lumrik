@@ -104,7 +104,11 @@ fn one_cell_fixture_writes_expected_airr_calls() {
     // catches regressions in the biological caller independently of AIRR
     // serialization.
     let rich = fs::read_to_string(out.join("vdj_calls.tsv")).expect("read vdj_calls.tsv");
-    let (_header, rich_rows) = tsv_rows(&rich);
+    let (header, rich_rows) = tsv_rows(&rich);
+    assert!(
+        header.contains(&"vj_genomic_distance_bp"),
+        "vdj_calls.tsv missing genomic V-J distance column; header: {header:?}"
+    );
     assert_eq!(
         rich_rows.len(),
         3,
@@ -201,6 +205,12 @@ fn one_cell_fixture_writes_expected_airr_calls() {
             "missing sequence_id for {chain}"
         );
         assert!(!row["sequence"].is_empty(), "missing sequence for {chain}");
+        let rich = rich_rows.iter().find(|r| r["chain"] == chain).unwrap();
+        assert_eq!(row["sequence"], rich["observed_rearrangement"]);
+        assert_eq!(format!("{}{}", rich["observed_rearrangement"], rich["post_j_fragment"]), rich["observed_receptor_sequence"]);
+        assert!(!airr_header.contains(&"lumrik_naive_recombination"));
+        assert!(!airr_header.contains(&"lumrik_observed_rearrangement"));
+
 
         // AIRR sequence/junction amino-acid annotations are only meaningful
         // when the conserved V and J anchors establish a receptor frame.
