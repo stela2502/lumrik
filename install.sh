@@ -11,3 +11,4 @@ cargo install --path crates/snp-index --force
 cargo install --path crates/sc-beacon --force
 cargo install --path crates/nelrune --force
 cargo install --path crates/sc-vdj --force
+cargo install --path crates/sc-simulate --force

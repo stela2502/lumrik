@@ -1,0 +1,18 @@
+[package]
+name = "sc-simulate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { workspace = true }
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+gtf_splice_index = { path = "../gtf_splice_index" }
+int-to-dna = { path = "../int_to_dna" }
+lumrik_clap = { path = "../lumrik_clap" }
+ommverse = { path = "../ommverse" }
+rust-htslib = { workspace = true }
+sc_primer = { path = "../sc_primer" }

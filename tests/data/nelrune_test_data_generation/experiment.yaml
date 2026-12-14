@@ -1,5 +1,5 @@
 # Reproducible synthetic ONT experiment. Paths are relative to this YAML.
-# Run: cargo run -r -p nelrune -- materialize-norn-test-data --config tests/data/nelrune_test_data_generation/experiment.yaml --out tests/data/nelrune_test_data
+# Run: cargo run -r -p sc-simulate -- --config tests/data/nelrune_test_data_generation/experiment.yaml --out tests/data/nelrune_test_data
 reference:
   fasta: genome.fa.gz
   gtf: genes.gtf.gz

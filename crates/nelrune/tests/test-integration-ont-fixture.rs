@@ -199,8 +199,8 @@ fn ont_reference_backed_star_and_minimap2_recover_molecules() {
     if out.exists() { fs::remove_dir_all(&out).unwrap(); }
     fs::create_dir_all(&out).unwrap();
     let binary = env!("CARGO_BIN_EXE_nelrune");
-    run("generate", Command::new(binary).args(["materialize-norn-test-data", "--config"])
-        .arg(source.join("experiment.yaml")).arg("--out").arg(&out), &out);
+    sc_simulate::generate_ont(&source.join("experiment.yaml"), &out, false)
+        .expect("generate ONT fixture");
     assert_eq!(count_distinct_truth_molecules(&out.join("expected_reads.tsv")), 4,
         "fixture must contain four distinct cell/UMI pairs");
 
@@ -278,9 +278,8 @@ fn ont_single_long_read_recovers_all_stacked_10x_cassettes() {
     if out.exists() { fs::remove_dir_all(&out).unwrap(); }
     fs::create_dir_all(&out).unwrap();
     let binary = env!("CARGO_BIN_EXE_nelrune");
-    run("generate", Command::new(binary)
-        .args(["materialize-norn-test-data", "--config"])
-        .arg(source.join("experiment.yaml")).arg("--out").arg(&out), &out);
+    sc_simulate::generate_ont(&source.join("experiment.yaml"), &out, false)
+        .expect("generate ONT fixture");
     assert_eq!(count_distinct_truth_molecules(&out.join("expected_reads.tsv")), 4);
 
     // Every original fixture FASTQ record is stacked, in order, into ONE

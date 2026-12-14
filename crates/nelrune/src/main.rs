@@ -1,5 +1,4 @@
 mod bam_quant;
-mod materialize_norn_test_data;
 mod prepare_fastqs;
 mod quant;
 mod vdj;
@@ -32,7 +31,6 @@ use nelrune::progress::RunProgress;
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("prepare-fastqs") => return prepare_fastqs::run(),
-        Some("materialize-norn-test-data") => return materialize_norn_test_data::run(),
         Some("quant") => return quant::run(),
         Some("bam-quant") => return bam_quant::run(),
         Some("vdj") => return vdj::run(),

@@ -26,6 +26,7 @@ members = [
     "crates/sc-analysis",
     "crates/nelrune", 
     "crates/sc-vdj",
+    "crates/sc-simulate",
     "crates/sc-te",
     "crates/data_table",
     "crates/clonomap_family",

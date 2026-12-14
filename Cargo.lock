@@ -2275,10 +2275,10 @@ dependencies = [
  "run_stats",
  "rust-htslib",
  "sc-mapper",
+ "sc-simulate",
  "sc-vdj",
  "sc_primer",
  "scdata",
- "serde",
  "serde_yaml",
  "snp-index",
  "sprs",
@@ -3268,6 +3268,23 @@ dependencies = [
 [[package]]
 name = "sc-regnet"
 version = "1.4.0"
+
+[[package]]
+name = "sc-simulate"
+version = "1.4.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "gtf_splice_index",
+ "int-to-dna",
+ "lumrik_clap",
+ "ommverse",
+ "rust-htslib",
+ "sc_primer",
+ "serde",
+ "serde_yaml",
+]
 
 [[package]]
 name = "sc-te"

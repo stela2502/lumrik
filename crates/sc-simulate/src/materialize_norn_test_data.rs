@@ -3,8 +3,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
-#[path = "ont_fixture.rs"]
-mod ont_fixture;
+use crate::ont_fixture;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
@@ -23,7 +22,7 @@ const LOCUS_SPACER: usize = 101;
 #[derive(Parser, Debug)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
 #[command(
-    name = "nelrune materialize-norn-test-data",
+    name = "sc-simulate",
     about = "Materialize the tiny real-biological Norn end-to-end fixture"
 )]
 struct Args {
@@ -51,13 +50,27 @@ struct Args {
     #[arg(long)]
     config: Option<PathBuf>,
 
+    /// Generate a mixed human B/T paired-end experiment from Ommverse and IMGT.
+    #[arg(long, conflicts_with_all = ["config", "vdj_bam", "verify"])]
+    dream: bool,
+    /// Override the IMGT germline FASTA resolved from the Ommverse source manifest.
+    #[arg(long, requires = "dream")]
+    imgt: Option<PathBuf>,
+    /// Number of cells in each of the two populations.
+    #[arg(long, default_value_t = 100)]
+    cells_per_type: usize,
+
     /// Verify an existing generated experiment without rewriting it.
     #[arg(long, requires = "config")]
     verify: bool,
 }
 
-pub fn run() -> Result<()> {
-    let args = Args::parse_from(std::env::args().skip(1));
+pub(crate) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
+    let args = Args::parse_from(args);
+    if args.dream {
+        let index = args.ommverse_index.as_ref().context("--dream requires --ommverse-index")?;
+        return crate::dream::generate(index.as_path(), &args.out, args.imgt.as_deref(), args.cells_per_type);
+    }
     if let Some(config) = &args.config {
         return ont_fixture::execute(config, &args.out, args.verify);
     }
@@ -304,7 +317,7 @@ fn six_base_umi(mut n: usize) -> Vec<u8> {
     out
 }
 
-fn write_pair(
+pub(crate) fn write_pair(
     r1: &mut impl Write,
     r2: &mut impl Write,
     ordinal: usize,

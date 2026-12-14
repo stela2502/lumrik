@@ -13,8 +13,6 @@ anyhow = "1"
 clap = { workspace = true }
 rayon = "1"
 flate2 = "1"
-serde = { version = "1", features = ["derive"] }
-serde_yaml = "0.9"
 
 bam_tide = { path = "../bam_tide" }
 gtf_splice_index = { path = "../gtf_splice_index" }
@@ -31,7 +29,9 @@ sprs = "=0.11.1"
 int-to-dna = { path = "../int_to_dna" }
 
 [dev-dependencies]
+sc-simulate = { path = "../sc-simulate" }
 tempfile = "3"
 flate2 = "1"
 scdata = { path = "../scdata" }
 snp-index = { path = "../snp-index" }
+serde_yaml = "0.9.34"
