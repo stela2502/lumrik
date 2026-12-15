@@ -27,11 +27,6 @@ fn version_convert_feature_observations_0() {
 }
 
 #[test]
-fn version_mex_compare_1() {
-    check_version("mex-compare", env!("CARGO_BIN_EXE_mex-compare"));
-}
-
-#[test]
 fn version_nelrune_2() {
     check_version("nelrune", env!("CARGO_BIN_EXE_nelrune"));
 }

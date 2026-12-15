@@ -26,8 +26,3 @@ fn version_bd_fast_map_0() {
     check_version("bd-fast-map", env!("CARGO_BIN_EXE_bd-fast-map"));
 }
 
-#[test]
-fn version_fast_tag_stress_1() {
-    check_version("fast-tag-stress", env!("CARGO_BIN_EXE_fast-tag-stress"));
-}
-

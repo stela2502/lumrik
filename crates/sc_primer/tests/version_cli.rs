@@ -22,26 +22,6 @@ fn check_version(binary: &str, path: &str) {
 }
 
 #[test]
-fn version_bd_linker_survey_0() {
-    check_version("bd-linker-survey", env!("CARGO_BIN_EXE_bd-linker-survey"));
-}
-
-#[test]
-fn version_identify_primers_1() {
-    check_version("identify_primers", env!("CARGO_BIN_EXE_identify_primers"));
-}
-
-#[test]
-fn version_primer_diagnostics_2() {
-    check_version("primer-diagnostics", env!("CARGO_BIN_EXE_primer-diagnostics"));
-}
-
-#[test]
-fn version_primer_stress_3() {
-    check_version("primer-stress", env!("CARGO_BIN_EXE_primer-stress"));
-}
-
-#[test]
 fn version_sc_cell_id_convert_4() {
     check_version("sc-cell-id-convert", env!("CARGO_BIN_EXE_sc-cell-id-convert"));
 }

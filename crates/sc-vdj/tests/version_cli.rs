@@ -22,28 +22,8 @@ fn check_version(binary: &str, path: &str) {
 }
 
 #[test]
-fn version_compare_to_airr_bd_0() {
-    check_version("compare-to-airr-bd", env!("CARGO_BIN_EXE_compare-to-airr-bd"));
-}
-
-#[test]
-fn version_create_test_vdj_index_1() {
-    check_version("create-test-vdj-index", env!("CARGO_BIN_EXE_create-test-vdj-index"));
-}
-
-#[test]
-fn version_vdj_decode_2() {
-    check_version("vdj-decode", env!("CARGO_BIN_EXE_vdj-decode"));
-}
-
-#[test]
 fn version_vdj_index_3() {
     check_version("vdj-index", env!("CARGO_BIN_EXE_vdj-index"));
-}
-
-#[test]
-fn version_vdj_rich_cell_4() {
-    check_version("vdj-rich-cell", env!("CARGO_BIN_EXE_vdj-rich-cell"));
 }
 
 #[test]
@@ -52,7 +32,3 @@ fn version_vdj_summary_5() {
 }
 
 
-#[test]
-fn version_vdj_annotate() {
-    check_version("vdj-annotate", env!("CARGO_BIN_EXE_vdj-annotate"));
-}

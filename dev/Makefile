@@ -83,6 +83,20 @@ lumrik_tar_file:
 
 MUSL_TRIPLE := x86_64-unknown-linux-musl
 MUSL_TARGET := target/$(MUSL_TRIPLE)/release
+INDIGO_MOUNT := $(HOME)/indigo
+INDIGO_BIN := $(HOME)/indigo_home/bin
+
+.PHONY: install-binaries
+
+install-binaries:
+	@set -eu; \
+	cd "$(PROJECT_DIR)"; \
+	echo "Building $(PROJECT) native release binaries"; \
+	artifacts=$$(mktemp); \
+	trap 'rm -f "$$artifacts"' EXIT; \
+	cargo build --release --workspace --bins --locked --message-format=json-render-diagnostics > "$$artifacts"; \
+	mkdir -p "$(HOME)/bin"; \
+	python3 -c 'import json,sys,pathlib,subprocess; dest=pathlib.Path(sys.argv[2]); paths=sorted({m["executable"] for m in map(json.loads,open(sys.argv[1])) if m.get("reason")=="compiler-artifact" and "bin" in m["target"]["kind"] and m.get("executable")}); assert paths,"No binaries built"; [(print("  installing",pathlib.Path(p).name,"->",dest,flush=True),subprocess.run(["install","-m","755",p,str(dest/pathlib.Path(p).name)],check=True)) for p in paths]' "$$artifacts" "$(HOME)/bin"
 
 install-musl-bins:
 	@mkdir -p "$(HOME)/bin"
@@ -91,14 +105,22 @@ install-musl-bins:
 		CMAKE_CROSSCOMPILING_EMULATOR=/usr/bin/env \
 		cargo build -r --target $(MUSL_TRIPLE)
 	@echo "Scanning $(PROJECT_DIR)/$(MUSL_TARGET)"
-	@find "$(PROJECT_DIR)/$(MUSL_TARGET)" \
+	@set -e; \
+	dests="$(HOME)/bin"; \
+	if mountpoint -q "$(INDIGO_MOUNT)" && [ -d "$(INDIGO_BIN)" ]; then \
+		dests="$$dests $(INDIGO_BIN)"; \
+		echo "Indigo mounted: remote deployment enabled"; \
+	else \
+		echo "WARNING: Indigo unavailable, installing locally only"; \
+	fi; \
+	find "$(PROJECT_DIR)/$(MUSL_TARGET)" \
 		-maxdepth 1 \
 		-type f \
 		-executable \
 		! -name "*.d" \
-		-print | while read bin; do \
+		-print | while read -r bin; do \
 			name=$$(basename "$$bin"); \
-			for dest in "$(HOME)/bin"; do \
+			for dest in $$dests; do \
 				target="$$dest/$$name"; \
 				if [ ! -e "$$target" ] || ! cmp -s "$$bin" "$$target"; then \
 					echo "  installing $$name -> $$dest"; \

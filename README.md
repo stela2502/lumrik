@@ -12,6 +12,16 @@ At the centre of the workspace is **nelrune**, Lumrik's end-to-end single-cell p
 
 ---
 
+## Lumrik Apps
+
+Lumrik focuses on reusable bioinformatics libraries, reference construction, sequencing data processing and general-purpose analysis tools.
+
+Specialized scientific applications, diagnostic utilities, debugging tools and experimental analyses are maintained separately in [Lumrik Apps](https://github.com/stela2502/lumrik-apps).
+
+These applications build on Lumrik's core libraries and can be developed, installed and released independently, keeping the core workspace and production container focused and lightweight.
+
+---
+
 ## nelrune
 
 `nelrune` connects the Lumrik components into a complete sequencing workflow.

@@ -1669,6 +1669,7 @@ dependencies = [
  "anyhow",
  "bincode",
  "fast_tag_mapper",
+ "flate2",
  "int-to-dna",
  "serde",
 ]

@@ -29,3 +29,7 @@ Then build locally from the repository root:
 The image redistributes STAR as part of the selected BioContainers base image.
 STAR remains governed by its own license. See the project third-party notices
 and the upstream image/package metadata.
+
+### Production executable selection
+
+`runtime-binaries.txt` is the authoritative list of Lumrik executables built and copied into the runtime image. Norn production commands must remain on this list. Standalone developer tools and scientific applications are distributed separately via Lumrik Apps. `sc-simulate` and `traconmech` remain in the core source workspace but are not shipped in this image.

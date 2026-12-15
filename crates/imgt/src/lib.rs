@@ -4,6 +4,7 @@ use serde::{Serialize, Deserialize};
 use int_to_dna::TwoBitReader;
 use fast_tag_mapper::{MultiHitBuilder, MultiHitMapper};
 use std::{fs::File, io::{BufRead, BufReader, BufWriter, Write}, path::Path};
+use flate2::read::MultiGzDecoder;
 const MAGIC: &str = "IMGT-1-DEVELOP";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,7 +97,17 @@ fn write_twobit(path: &Path, records: &[(Region,Vec<u8>)]) -> Result<()> {
 }
 pub fn import(fasta: &Path, root: &Path) -> Result<usize> {
     let mut records=Vec::new(); let mut header=None; let mut seq=Vec::new();
-    for line in BufReader::new(File::open(fasta)?).lines() {
+    let mut reader = BufReader::new(File::open(fasta)?);
+    
+    let compressed = reader.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    
+    let reader: Box<dyn BufRead> = if compressed {
+        Box::new(BufReader::new(MultiGzDecoder::new(reader)))
+    } else {
+        Box::new(reader)
+    };
+    
+    for line in reader.lines() {
         let line=line?; let line=line.trim(); if line.is_empty() { continue; }
         if let Some(h)=line.strip_prefix('>') {
             if let Some(old)=header.replace(h.to_owned()) { records.push(record(old,std::mem::take(&mut seq),u32::try_from(records.len())?)?); }

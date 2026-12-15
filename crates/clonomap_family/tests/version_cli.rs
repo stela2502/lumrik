@@ -26,13 +26,3 @@ fn version_clonomap_0() {
     check_version("clonomap", env!("CARGO_BIN_EXE_clonomap"));
 }
 
-#[test]
-fn version_clonomap_batch_1() {
-    check_version("clonomap_batch", env!("CARGO_BIN_EXE_clonomap_batch"));
-}
-
-#[test]
-fn version_tree_viewer_2() {
-    check_version("tree_viewer", env!("CARGO_BIN_EXE_tree_viewer"));
-}
-

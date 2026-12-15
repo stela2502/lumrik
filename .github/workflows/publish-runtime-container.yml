@@ -32,49 +32,28 @@ jobs:
       - name: Install Rust target
         run: rustup target add "$TARGET"
 
-      - name: Build all Lumrik binaries
+      - name: Build production Lumrik binaries
         env:
           CMAKE_CROSSCOMPILING_EMULATOR: /usr/bin/env
         run: |
-          cargo build \
-            --locked \
-            --release \
-            --workspace \
-            --bins \
-            --target "$TARGET"
+          set -euo pipefail
+          args=()
+          while IFS= read -r name; do
+            args+=(--bin "$name")
+          done < containers/lumrik-star/runtime-binaries.txt
+          cargo build --locked --release --workspace --target "$TARGET" "${args[@]}"
 
       - name: Collect and check runtime binaries
         run: |
           set -euo pipefail
-
-          release_dir="target/$TARGET/release"
           runtime_dir="containers/lumrik-star/runtime-bin"
-
           rm -rf "$runtime_dir"
           mkdir -p "$runtime_dir"
-
-          count=0
-
-          while IFS= read -r exe; do
-            name="$(basename "$exe")"
-
-            echo "Collecting $name"
-            file "$exe"
-
-            cp "$exe" "$runtime_dir/$name"
-            count=$((count + 1))
-          done < <(
-            find "$release_dir" \
-              -maxdepth 1 \
-              -type f \
-              -executable \
-              -print | sort
-          )
-
-          test "$count" -gt 0
-
-          echo
-          echo "Collected $count Lumrik binaries:"
+          while IFS= read -r name; do
+            exe="target/$TARGET/release/$name"
+            test -x "$exe"
+            install -m 0755 "$exe" "$runtime_dir/$name"
+          done < containers/lumrik-star/runtime-binaries.txt
           ls -lh "$runtime_dir"
 
       - name: Log in to GHCR

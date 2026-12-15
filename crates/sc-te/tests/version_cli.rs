@@ -27,11 +27,6 @@ fn version_nelrune_te_0() {
 }
 
 #[test]
-fn version_nelrune_te_tests_1() {
-    check_version("nelrune-te-tests", env!("CARGO_BIN_EXE_nelrune-te-tests"));
-}
-
-#[test]
 fn version_sc_te_2() {
     check_version("sc-te", env!("CARGO_BIN_EXE_sc-te"));
 }
