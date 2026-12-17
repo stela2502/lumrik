@@ -326,11 +326,11 @@ pub(crate) fn write_pair(
     insert: &[u8],
 ) -> Result<()> {
     let name = format!("@norn_fixture_{ordinal}_{label}");
-    writeln!(r1, "{name}/1")?;
+    writeln!(r1, "{name}")?;
     writeln!(r1, "{}", String::from_utf8_lossy(primer))?;
     writeln!(r1, "+")?;
     writeln!(r1, "{}", "I".repeat(primer.len()))?;
-    writeln!(r2, "{name}/2")?;
+    writeln!(r2, "{name}")?;
     writeln!(r2, "{}", String::from_utf8_lossy(insert))?;
     writeln!(r2, "+")?;
     writeln!(r2, "{}", "I".repeat(insert.len()))?;

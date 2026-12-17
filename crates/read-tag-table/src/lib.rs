@@ -944,6 +944,31 @@ mod tests {
     }
 
     #[test]
+    fn mapper_qname_escapes_unsafe_read_ids_without_collisions() {
+        let record = ReadTagRecord::new(
+            "read".to_string(), None, b"ACGT", [40; 4], b"TGCA", [39; 4],
+        );
+        for (original, expected) in [
+            ("norn_fixture_0_ACTB/2_mol0", "norn_fixture_0_ACTB%2F2_mol0"),
+            ("read_2", "read_2"),
+            ("read%2F2", "read%252F2"),
+            ("read| @\té", "read%7C%20%40%09%C3%A9"),
+            ("A001:1:FC:2:3:4:5", "A001:1:FC:2:3:4:5"),
+        ] {
+            let qname = record.extend_qname(original);
+            assert!(!qname.contains('/'));
+            assert!(!qname.chars().any(char::is_whitespace));
+            let restored = ReadTagRecord::from_qname(&qname).unwrap();
+            assert_eq!(restored.read_id, expected);
+            assert_eq!(restored.cell_seq, record.cell_seq);
+            assert_eq!(restored.cell_qual, record.cell_qual);
+            assert_eq!(restored.umi_seq, record.umi_seq);
+            assert_eq!(restored.umi_qual, record.umi_qual);
+            assert_eq!(restored.grammar_type, record.grammar_type);
+        }
+    }
+
+    #[test]
     fn from_qname_rejects_missing_metadata() {
         let result = ReadTagRecord::from_qname("read123");
 

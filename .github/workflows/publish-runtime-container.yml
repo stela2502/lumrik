@@ -32,6 +32,11 @@ jobs:
       - name: Install Rust target
         run: rustup target add "$TARGET"
 
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: runtime-musl
+
       - name: Build all Lumrik workspace binaries
         env:
           CMAKE_CROSSCOMPILING_EMULATOR: /usr/bin/env

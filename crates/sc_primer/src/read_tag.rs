@@ -20,6 +20,21 @@ pub struct ReadTagRecord {
     pub grammar_type: GrammarType,
 }
 
+/// Escape only the original identifier, never the metadata delimiters.
+/// Percent itself is escaped to keep distinct input IDs distinct.
+fn mapper_safe_read_id(id: &str) -> String {
+    use std::fmt::Write;
+    let mut safe = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':') {
+            safe.push(char::from(byte));
+        } else {
+            write!(&mut safe, "%{byte:02X}").expect("writing to String cannot fail");
+        }
+    }
+    safe
+}
+
 impl ReadTagRecord {
     /// Backwards-compatible constructor. External/legacy tags are ordinary GEX
     /// unless the caller explicitly supplies provenance.
@@ -69,7 +84,7 @@ impl ReadTagRecord {
     pub fn extend_qname(&self, qname: &str) -> String {
         format!(
             "{}|{}|{}|{}|{}|{}|",
-            qname,
+            mapper_safe_read_id(qname),
             hex_encode(&self.cell_seq),
             hex_encode(&self.cell_qual),
             hex_encode(&self.umi_seq),
