@@ -32,29 +32,20 @@ jobs:
       - name: Install Rust target
         run: rustup target add "$TARGET"
 
-      - name: Build production Lumrik binaries
+      - name: Build all Lumrik workspace binaries
         env:
           CMAKE_CROSSCOMPILING_EMULATOR: /usr/bin/env
         run: |
           set -euo pipefail
-          args=()
-          while IFS= read -r name; do
-            args+=(--bin "$name")
-          done < containers/lumrik-star/runtime-binaries.txt
-          cargo build --locked --release --workspace --target "$TARGET" "${args[@]}"
+          cargo build --locked --release --workspace --bins --target "$TARGET" \
+            --message-format=json-render-diagnostics > "$RUNNER_TEMP/lumrik-artifacts.jsonl"
 
       - name: Collect and check runtime binaries
         run: |
           set -euo pipefail
-          runtime_dir="containers/lumrik-star/runtime-bin"
-          rm -rf "$runtime_dir"
-          mkdir -p "$runtime_dir"
-          while IFS= read -r name; do
-            exe="target/$TARGET/release/$name"
-            test -x "$exe"
-            install -m 0755 "$exe" "$runtime_dir/$name"
-          done < containers/lumrik-star/runtime-binaries.txt
-          ls -lh "$runtime_dir"
+          python3 containers/lumrik-star/stage-runtime-binaries.py \
+            "$RUNNER_TEMP/lumrik-artifacts.jsonl" containers/lumrik-star/runtime-bin
+          ls -lh containers/lumrik-star/runtime-bin
 
       - name: Log in to GHCR
         uses: docker/login-action@v4

@@ -25,3 +25,6 @@ scripts/__pycache__/
 # Generated Nelrune synthetic-reference mapper indexes.
 # Integration-test outputs under /target/ are already ignored.
 /tests/data/nelrune_test_data/indexes/
+
+# Generated runtime container executables
+/containers/lumrik-star/runtime-bin/
