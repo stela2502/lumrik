@@ -1,0 +1,4 @@
+CHROM	POS	REF	ALT	treated_REF	treated_ALT	control_REF	control_ALT
+chrTest	31	C	T	15	6	20	0
+chrTest	91	G	A	15	5	20	0
+chrTest	211	C	T	15	5	0	0
