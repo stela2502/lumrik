@@ -9,6 +9,7 @@ members = [
     "crates/gtf_splice_index",
     "crates/fast_tag_mapper",
     "crates/snp-index",
+    "crates/sc-mut-search",
     "crates/scdata",
     "crates/sc_anndata",
     "crates/run_stats",
@@ -34,7 +35,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.4.1"
+version = "1.5.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 authors = ["Stefan Lang"]

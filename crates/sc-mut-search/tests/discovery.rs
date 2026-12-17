@@ -1,5 +1,5 @@
 use rust_htslib::bcf::{self, Read};
-use std::{collections::BTreeMap, path::PathBuf, process::Command};
+use std::{collections::BTreeSet, path::PathBuf, process::Command};
 
 struct Scratch(PathBuf);
 impl Drop for Scratch {
@@ -7,7 +7,7 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn discovers_and_quantifies_selected_substitutions() {
+fn discovers_selected_targets_without_sample_quantification() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let scratch = Scratch(std::env::temp_dir().join(format!("sc-mut-search-{}-{}",
         std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
@@ -21,28 +21,19 @@ fn discovers_and_quantifies_selected_substitutions() {
         .output().unwrap();
     assert!(output.status.success(), "scanner failed: {}", String::from_utf8_lossy(&output.stderr));
     let mut reader = bcf::Reader::from_path(&vcf).unwrap();
-    assert_eq!(reader.header().samples(), vec![&b"treated"[..], &b"control"[..]]);
-    let mut actual = BTreeMap::new();
+    assert!(reader.header().samples().is_empty());
+    let mut actual = BTreeSet::new();
     for record in reader.records() {
         let record = record.unwrap();
         assert_eq!(record.rid(), Some(0));
         let alleles = record.alleles();
         assert_eq!(alleles.len(), 2);
-        let ad = record.format(b"AD").integer().unwrap();
-        let dp = record.format(b"DP").integer().unwrap();
-        assert_eq!(ad.len(), 2);
-        assert_eq!(dp.len(), 2);
-        for i in 0..2 {
-            assert_eq!(ad[i].len(), 2);
-            assert_eq!(dp[i], [ad[i][0] + ad[i][1]]);
-        }
-        assert!(actual.insert((record.pos()+1, alleles[0][0], alleles[1][0]),
-            [ad[0][0], ad[0][1], ad[1][0], ad[1][1]]).is_none());
+        assert!(actual.insert((record.pos()+1, alleles[0][0], alleles[1][0])));
     }
-    let expected = BTreeMap::from([
-        ((31, b'C', b'T'), [15, 6, 20, 0]),
-        ((91, b'G', b'A'), [15, 5, 20, 0]),
-        ((211, b'C', b'T'), [15, 5, 0, 0]),
+    let expected = BTreeSet::from([
+        (31, b'C', b'T'),
+        (91, b'G', b'A'),
+        (211, b'C', b'T'),
     ]);
     assert_eq!(actual, expected);
 }

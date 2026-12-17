@@ -392,3 +392,72 @@ mod tests {
         assert_eq!(name, "chr1:100:G>AT");
     }
 }
+
+/// Multi-sample discovery VCF writer; counts are fragment-level unless marked RAW.
+pub struct SnpVcfWriter {
+    writer: bcf::Writer,
+    samples: usize,
+}
+impl SnpVcfWriter {
+    pub fn new(path: impl AsRef<Path>, genome: &crate::Genome, samples: &[String]) -> Result<Self> {
+        let mut header = bcf::Header::new();
+        for (name, seq) in genome.chr_names.iter().zip(&genome.seqs) {
+            header.push_record(format!("##contig=<ID={name},length={}>", seq.len()).as_bytes());
+        }
+        for line in [
+            "##INFO=<ID=CTX,Number=1,Type=String,Description=\"Genomic reference context\">",
+            "##INFO=<ID=KNOWN,Number=0,Type=Flag,Description=\"Exact known variant overlap\">",
+            "##INFO=<ID=TX,Number=.,Type=String,Description=\"Transcript|strand|position1|context\">",
+            "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Filtered fragment allele depths\">",
+            "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Filtered canonical fragment depth\">",
+            "##FORMAT=<ID=BC,Number=4,Type=Integer,Description=\"Filtered A C G T counts\">",
+            "##FORMAT=<ID=RAW_BC,Number=4,Type=Integer,Description=\"Raw primary read A C G T counts\">",
+            "##FORMAT=<ID=DUP,Number=1,Type=Integer,Description=\"Duplicate read observations\">",
+            "##FORMAT=<ID=CONFLICT,Number=1,Type=Integer,Description=\"Conflicting eligible fragments\">",
+            "##FORMAT=<ID=FRAG,Number=1,Type=Integer,Description=\"Raw covering fragments\">",
+            "##FORMAT=<ID=EP,Number=1,Type=Float,Description=\"Nominal independent base error upper bound\">",
+        ] { header.push_record(line.as_bytes()); }
+        for sample in samples { header.push_sample(sample.as_bytes()); }
+        let path = path.as_ref();
+        let format = if path.extension().is_some_and(|x| x == "bcf") { bcf::Format::Bcf } else { bcf::Format::Vcf };
+        let uncompressed = !path.extension().is_some_and(|x| x == "gz" || x == "bcf");
+        Ok(Self { writer: bcf::Writer::from_path(path, &header, uncompressed, format)?, samples: samples.len() })
+    }
+    pub fn write(&mut self, site: &RawSnpRecord, evidence: &[crate::discovery::SiteEvidence],
+                 context: &str, known: bool, transcripts: &[String]) -> Result<()> {
+        use crate::discovery::base_index;
+        anyhow::ensure!(evidence.len() == self.samples && site.alternates.len() == 1, "invalid sample count or non-biallelic site");
+        let r = base_index(site.reference).context("invalid REF")?;
+        let a = base_index(site.alternates[0]).context("invalid ALT")?;
+        let mut record = self.writer.empty_record();
+        record.set_rid(Some(u32::try_from(site.chr_id)?));
+        record.set_pos(i64::from(site.pos0));
+        record.set_id(site.vcf_id.as_bytes())?;
+        record.set_alleles(&[&[site.reference], &site.alternates])?;
+        record.set_qual(<f32 as bcf::record::Numeric>::missing());
+        record.set_filters(&[&b"PASS"[..]])?;
+        record.push_info_string(b"CTX", &[context.as_bytes()])?;
+        if known { record.push_info_flag(b"KNOWN")?; }
+        if !transcripts.is_empty() { record.push_info_string(b"TX", &transcripts.iter().map(|s| s.as_bytes()).collect::<Vec<_>>())?; }
+        if evidence.is_empty() {
+            self.writer.write(&record)?;
+            return Ok(());
+        }
+        let mut ad = Vec::new(); let mut dp = Vec::new(); let mut bc = Vec::new(); let mut raw = Vec::new();
+        let mut dup = Vec::new(); let mut conflict = Vec::new(); let mut frag = Vec::new(); let mut ep = Vec::new();
+        for e in evidence {
+            ad.extend([i32::try_from(e.filtered[r])?, i32::try_from(e.filtered[a])?]);
+            dp.push(i32::try_from(e.depth())?);
+            for n in e.filtered { bc.push(i32::try_from(n)?); }
+            for n in e.raw { raw.push(i32::try_from(n)?); }
+            dup.push(i32::try_from(e.duplicates)?); conflict.push(i32::try_from(e.conflicts)?);
+            frag.push(i32::try_from(e.fragments)?); ep.push(e.error_bound(e.filtered[a]) as f32);
+        }
+        for (tag, values) in [(b"AD".as_slice(), ad), (b"DP", dp), (b"BC", bc), (b"RAW_BC", raw), (b"DUP", dup), (b"CONFLICT", conflict), (b"FRAG", frag)] {
+            record.push_format_integer(tag, &values)?;
+        }
+        record.push_format_float(b"EP", &ep)?;
+        self.writer.write(&record)?;
+        Ok(())
+    }
+}

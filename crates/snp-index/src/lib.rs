@@ -1,3 +1,4 @@
+pub mod discovery;
 pub mod genome;
 pub mod index;
 pub mod locus;

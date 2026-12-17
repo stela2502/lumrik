@@ -122,3 +122,39 @@ impl Ommverse {
     }
 
 }
+
+impl Ommverse {
+    /// All compatible spliced transcript contexts, not transcript assignments.
+    /// Positions in returned VCF annotation strings are one-based.
+    pub fn variant_contexts(&self, chromosome: &str, pos0: u32, reference: u8,
+                            before: u32, after: u32) -> Result<Vec<String>> {
+        let chr = self.splice.chr_id(chromosome).context("variant chromosome absent from Ommverse")?;
+        let chr_name = &self.splice.chr_names[chr];
+        let mut genome = TwoBitReader::open(&self.genome_twobit)?;
+        let actual = genome.sequence(chr_name,pos0,pos0.checked_add(1).context("position overflow")?)?.to_string(1);
+        anyhow::ensure!(actual.as_bytes()[0].to_ascii_uppercase() == reference, "Ommverse reference mismatch at {chromosome}:{}",pos0+1);
+        let mut genes = std::collections::BTreeSet::new();
+        for (_, gene) in self.splice.overlapping_genes_with_bins(chr,pos0,pos0+1) { genes.insert(gene); }
+        let mut result = Vec::new();
+        for gene in genes {
+            for &id in self.splice.genes[gene].transcript_ids() {
+                let tx = &self.splice.transcripts[id];
+                if tx.chr_id != chr || tx.strand == Strand::Unknown { continue; }
+                let Some(p) = tx.transcript_position_of_genomic(pos0) else { continue };
+                let mut context = String::new();
+                for delta in -i64::from(before)..=i64::from(after) {
+                    let base = if let Some(g) = usize::try_from(p as i64 + delta).ok().and_then(|p| tx.genomic_position_of_transcript(p)) {
+                        let dna = genome.sequence(chr_name,g,g+1)?.to_string(1);
+                        let b = dna.as_bytes()[0];
+                        if tx.strand == Strand::Minus { complement(b) } else { b }
+                    } else { b'N' };
+                    context.push(base as char);
+                }
+                let name = tx.primary_name().unwrap_or("unknown");
+                anyhow::ensure!(!name.chars().any(|c| c.is_whitespace() || matches!(c, ',' | ';' | '=' | '|')), "invalid transcript annotation identifier");
+                result.push(format!("{}|{}|{}|{}",name,if tx.strand == Strand::Minus { "-" } else { "+" },p+1,context));
+            }
+        }
+        result.sort(); result.dedup(); Ok(result)
+    }
+}
