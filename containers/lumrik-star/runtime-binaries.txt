@@ -21,3 +21,4 @@ sc-cell-id-convert
 convert-feature-observations
 nelrune-reference-map
 vdj-summary
+sc-mut-search
