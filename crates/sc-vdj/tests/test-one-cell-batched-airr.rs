@@ -1,5 +1,5 @@
-use sc_vdj::output::{write_run_stats, ReportWriter};
-use sc_vdj::{NelruneIdentityResolver, VdjIndex, VdjRunner, VdjRunnerConfig};
+use sc_vdj::output::ReportWriter;
+use sc_vdj::{NelruneIdentityResolver, VdjIndex, VdjRunner};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -30,7 +30,7 @@ fn one_cell_real_fixture_detects_expected_recombinations() {
     let index = VdjIndex::load(&index_path)
         .unwrap_or_else(|e| panic!("loading {}: {e:#}", index_path.display()));
 
-    let mut runner = VdjRunner::new(index, VdjRunnerConfig::default());
+    let mut runner = VdjRunner::new(index, VdjRunner::DEFAULT_MIN_SEQUENCE_OVERLAP);
 
     let receptor_records = runner
         .read_bam(&bam, &NelruneIdentityResolver)
@@ -87,7 +87,7 @@ fn one_cell_real_fixture_detects_expected_recombinations() {
     writer
         .finish()
         .unwrap_or_else(|e| panic!("finishing output in {}: {e:#}", out_dir.display()));
-    write_run_stats(
+    ReportWriter::write_run_stats(
         out_dir.join("vdj-mapping-info.txt"),
         receptor_records,
         calls.len(),

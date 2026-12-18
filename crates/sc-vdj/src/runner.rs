@@ -4,17 +4,18 @@ use crate::cellrep::{
 };
 use crate::index::{SegmentKind, VdjIndex};
 use crate::recombination::{
-    process_chain_work_report, rescue_missing_constants_from_bam,
+    rescue_missing_constants_from_bam,
     rescue_missing_constants_from_bam_with_report,
-    rescue_missing_constants_from_bam_with_report_and_progress, ChainWork, Recombination,
+    rescue_missing_constants_from_bam_with_report_and_progress, Recombination,
     RecombinationEvidenceRescanProgress, RecombinationEvidenceRescanReport,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bam_tide::fragment_processing::{BamFetchRegion, BamInput, EvidenceBatch};
 use int_to_dna::IntToDna;
 use rayon::prelude::*;
 use run_stats::RunStats;
 use rust_htslib::bam::record::{Aux, Cigar};
-use rust_htslib::bam::{self, Read};
+use rust_htslib::bam;
 use sc_primer::ReadTagRecord;
 use scdata::CellHash;
 use std::collections::{HashMap, HashSet};
@@ -23,145 +24,37 @@ use std::time::{Duration, Instant};
 
 const EVIDENCE_BATCH_SIZE: usize = 1_000_000;
 
-#[derive(Debug, Clone)]
-struct BamFetchRegion {
-    chromosome: String,
-    start: u32,
-    end: u32,
-}
-
-fn merged_vdj_fetch_regions(index: &VdjIndex) -> Vec<BamFetchRegion> {
-    let mut by_chr = HashMap::<String, Vec<(u32, u32)>>::new();
-    for segment in &index.segments {
-        by_chr
-            .entry(segment.chromosome.clone())
-            .or_default()
-            .push((segment.start, segment.end));
-    }
-
-    let mut out = Vec::new();
-    for (chromosome, mut spans) in by_chr {
-        spans.sort_unstable_by_key(|&(start, end)| (start, end));
-        let mut merged = Vec::<(u32, u32)>::new();
-        for (start, end) in spans {
-            if let Some(last) = merged.last_mut() {
-                if start <= last.1 {
-                    last.1 = last.1.max(end);
-                    continue;
-                }
-            }
-            merged.push((start, end));
+impl VdjRunner {
+    fn merged_vdj_fetch_regions(index: &VdjIndex) -> Vec<BamFetchRegion> {
+        let mut by_chr = HashMap::<String, Vec<(u32, u32)>>::new();
+        for segment in index.segments.iter().filter(|s| !s.chromosome.is_empty()) {
+            by_chr
+                .entry(segment.chromosome.clone())
+                .or_default()
+                .push((segment.start, segment.end));
         }
-        out.extend(merged.into_iter().map(|(start, end)| BamFetchRegion {
-            chromosome: chromosome.clone(),
-            start,
-            end,
-        }));
-    }
-    out.sort_by(|a, b| (&a.chromosome, a.start, a.end).cmp(&(&b.chromosome, b.start, b.end)));
-    out
-}
 
-enum BamInput {
-    Sequential(bam::Reader),
-    Indexed {
-        reader: bam::IndexedReader,
-        regions: Vec<BamFetchRegion>,
-        next_region: usize,
-        active_region: bool,
-        unmapped_started: bool,
-        done: bool,
-    },
-}
-
-impl BamInput {
-    fn open(path: &Path, index: &VdjIndex) -> Result<Self> {
-        match bam::IndexedReader::from_path(path) {
-            Ok(reader) => Ok(Self::Indexed {
-                reader,
-                regions: merged_vdj_fetch_regions(index),
-                next_region: 0,
-                active_region: false,
-                unmapped_started: false,
-                done: false,
-            }),
-            Err(_) => Ok(Self::Sequential(
-                bam::Reader::from_path(path)
-                    .with_context(|| format!("opening {}", path.display()))?,
-            )),
-        }
-    }
-
-    fn set_threads(&mut self, threads: usize) -> Result<()> {
-        match self {
-            Self::Sequential(reader) => reader.set_threads(threads),
-            Self::Indexed { reader, .. } => reader.set_threads(threads),
-        }
-        .context("configuring multithreaded BAM decoding")
-    }
-
-    fn header(&self) -> bam::HeaderView {
-        match self {
-            Self::Sequential(reader) => reader.header().to_owned(),
-            Self::Indexed { reader, .. } => reader.header().to_owned(),
-        }
-    }
-
-    fn next_record(&mut self, record: &mut bam::Record) -> Option<Result<()>> {
-        match self {
-            Self::Sequential(reader) => {
-                reader.read(record).map(|result| result.map_err(Into::into))
-            }
-            Self::Indexed {
-                reader,
-                regions,
-                next_region,
-                active_region,
-                unmapped_started,
-                done,
-            } => loop {
-                if *done {
-                    return None;
-                }
-                if *active_region {
-                    if let Some(result) = reader.read(record) {
-                        return Some(result.context("reading indexed V(D)J BAM region"));
-                    }
-                    *active_region = false;
-                }
-                if *next_region < regions.len() {
-                    let region = &regions[*next_region];
-                    *next_region += 1;
-                    if reader
-                        .fetch((
-                            region.chromosome.as_bytes(),
-                            region.start as i64,
-                            region.end as i64,
-                        ))
-                        .is_err()
-                    {
+        let mut out = Vec::new();
+        for (chromosome, mut spans) in by_chr {
+            spans.sort_unstable_by_key(|&(start, end)| (start, end));
+            let mut merged = Vec::<(u32, u32)>::new();
+            for (start, end) in spans {
+                if let Some(last) = merged.last_mut() {
+                    if start <= last.1 {
+                        last.1 = last.1.max(end);
                         continue;
                     }
-                    *active_region = true;
-                    continue;
                 }
-                if !*unmapped_started {
-                    *unmapped_started = true;
-                    if let Err(error) = reader.fetch(bam::FetchDefinition::Unmapped) {
-                        eprintln!(
-                            "[nelrune vdj] indexed BAM unmapped fetch unavailable; skipping unmapped IGH rescue: {}",
-                            error
-                        );
-                        *done = true;
-                        return None;
-                    }
-                    *active_region = true;
-                    continue;
-                }
-                *done = true;
-                return None;
-            },
+                merged.push((start, end));
+            }
+            out.extend(merged.into_iter().map(|(start, end)| BamFetchRegion {
+                chromosome: chromosome.clone(),
+                start,
+                end,
+            }));
         }
+        out.sort_by(|a, b| (&a.chromosome, a.start, a.end).cmp(&(&b.chromosome, b.start, b.end)));
+        out
     }
 }
 
@@ -171,6 +64,7 @@ pub struct BamIngestTiming {
     pub evidence_processing: Duration,
 }
 
+impl VdjRunner {
 fn bam_umi(record: &bam::Record) -> Option<Vec<u8>> {
     // External single-cell BAMs normally carry corrected/raw UMI tags.
     for tag in [b"UB", b"UR"] {
@@ -188,46 +82,37 @@ fn bam_umi(record: &bam::Record) -> Option<Vec<u8>> {
     let read_tag = ReadTagRecord::from_qname(qname).ok()?;
     (!read_tag.umi_seq.is_empty()).then_some(read_tag.umi_seq)
 }
+}
 
 pub trait BamIdentityResolver {
     fn cell(&self, record: &bam::Record) -> Option<String>;
 }
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NelruneIdentityResolver;
-fn normalize_bam_cell_barcode(cell: &str) -> &str {
-    // Cell Ranger appends the GEM-group identifier to corrected CB tags
-    // (for example ACGT...-1).  Lumrik stores DNA barcodes as 2-bit values,
-    // so keep only the DNA barcode while accepting any numeric GEM group.
-    if let Some((barcode, gem_group)) = cell.rsplit_once('-') {
-        if !barcode.is_empty()
-            && !gem_group.is_empty()
-            && gem_group.bytes().all(|base| base.is_ascii_digit())
-        {
-            return barcode;
+impl VdjRunner {
+    fn normalize_bam_cell_barcode(cell: &str) -> &str {
+        // Cell Ranger appends the GEM-group identifier to corrected CB tags
+        // (for example ACGT...-1).  Lumrik stores DNA barcodes as 2-bit values,
+        // so keep only the DNA barcode while accepting any numeric GEM group.
+        if let Some((barcode, gem_group)) = cell.rsplit_once('-') {
+            if !barcode.is_empty()
+                && !gem_group.is_empty()
+                && gem_group.bytes().all(|base| base.is_ascii_digit())
+            {
+                return barcode;
+            }
         }
+        cell
     }
-    cell
 }
 
 impl BamIdentityResolver for NelruneIdentityResolver {
     fn cell(&self, record: &bam::Record) -> Option<String> {
         if let Ok(Aux::String(s)) = record.aux(b"CB") {
-            return Some(normalize_bam_cell_barcode(s).to_string());
+            return Some(VdjRunner::normalize_bam_cell_barcode(s).to_string());
         }
         let fields: Vec<_> = record.qname().split(|b| *b == b'|').collect();
-        decode_hex_ascii(fields.get(1).copied()?)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct VdjRunnerConfig {
-    pub min_sequence_overlap: usize,
-}
-impl Default for VdjRunnerConfig {
-    fn default() -> Self {
-        Self {
-            min_sequence_overlap: 12,
-        }
+        VdjRunner::decode_hex_ascii(fields.get(1).copied()?)
     }
 }
 
@@ -285,17 +170,19 @@ pub struct VdjRunner {
     pub index: VdjIndex,
     pub evidence: CellEvidenceVdj,
     pub cell_names: HashMap<u64, String>,
-    pub config: VdjRunnerConfig,
+    pub min_sequence_overlap: usize,
     flush_id: u32,
     threads: usize,
 }
 impl VdjRunner {
-    pub fn new(index: VdjIndex, config: VdjRunnerConfig) -> Self {
+    pub const DEFAULT_MIN_SEQUENCE_OVERLAP: usize = 12;
+
+    pub fn new(index: VdjIndex, min_sequence_overlap: usize) -> Self {
         Self {
             index,
             evidence: CellEvidenceVdj::new(),
             cell_names: HashMap::new(),
-            config,
+            min_sequence_overlap,
             flush_id: 0,
             threads: 1,
         }
@@ -372,13 +259,12 @@ impl VdjRunner {
         R: BamIdentityResolver,
         F: FnMut(BamIngestProgress, &CellEvidenceVdj, &VdjIndex),
     {
-        let mut reader = BamInput::open(path.as_ref(), &self.index)?;
+        let mut reader = BamInput::open(path.as_ref(), Self::merged_vdj_fetch_regions(&self.index))?;
         if self.threads > 1 {
             reader.set_threads(self.threads)?;
         }
         let header = reader.header();
         let mut n = 0usize;
-        let mut bam_records = 0usize;
         let mut primary = 0usize;
         let mut cellular = 0usize;
         let mut unmapped = 0usize;
@@ -389,8 +275,7 @@ impl VdjRunner {
         let mut allowed_cell_records = 0usize;
         let mut unmapped_rescue = UnmappedIghRescueStats::default();
         let mut entry = 0u32;
-        let mut batch = CellHash::<RawCellEvidence>::new();
-        let mut batch_records = 0usize;
+        let mut batch = EvidenceBatch::<(u64, Vec<u8>), CellHash<RawCellEvidence>>::new(EVIDENCE_BATCH_SIZE);
         let contig_names: Vec<String> = (0..header.target_count())
             .map(|tid| String::from_utf8_lossy(header.tid2name(tid)).into_owned())
             .collect();
@@ -402,7 +287,6 @@ impl VdjRunner {
         // records share an EvidenceId without retaining a BAM-sized QNAME map.
         // A full batch is flushed only when a new query begins, so one physical
         // fragment is never split merely because it crossed the evidence-batch boundary.
-        let mut last_query: Option<(u64, Vec<u8>)> = None;
         let mut current_evidence_id: Option<EvidenceId> = None;
         let mut timing = BamIngestTiming::default();
 
@@ -427,13 +311,9 @@ impl VdjRunner {
             // Keep all records from one physical query together. This can exceed
             // the requested cap by a handful of records, but never splits paired
             // or supplementary evidence across the artificial boundary.
-            if max_bam_records.is_some_and(|limit| bam_records >= limit)
-                && query_key.as_ref() != last_query.as_ref()
-            {
+            if !batch.admit(query_key.as_ref(), max_bam_records) {
                 break;
             }
-
-            bam_records = bam_records.saturating_add(1);
             // Count primary records, not secondary alignments of the same read.
             if !rec.is_secondary() && !rec.is_supplementary() {
                 primary += 1;
@@ -463,23 +343,22 @@ impl VdjRunner {
             let (cell_id, query_name) = query_key.expect("resolved BAM cell has query key");
             let query_key = (cell_id, query_name);
 
-            if last_query.as_ref() != Some(&query_key) {
-                if batch_records >= EVIDENCE_BATCH_SIZE {
-                    let full = std::mem::replace(&mut batch, CellHash::new());
-                    batch_records = 0;
+            let (new_query, completed) = batch.begin_query(query_key);
+            if new_query {
+                if let Some(full) = completed {
                     let processing_started = Instant::now();
                     let (accepted, batch_stats) = self.evidence.consume_raw_batch(
                         full,
                         &contig_names,
                         &self.index,
-                        self.config.min_sequence_overlap,
+                        self.min_sequence_overlap,
                     );
                     n = n.saturating_add(accepted);
                     run_stats.merge(&batch_stats);
                     timing.evidence_processing += processing_started.elapsed();
                     progress(
                         unmapped_rescue.progress(
-                            bam_records,
+                            batch.records(),
                             allowed_cell_records,
                             n,
                             timing.bam_read,
@@ -488,12 +367,11 @@ impl VdjRunner {
                         &self.index,
                     );
                 }
-                last_query = Some(query_key);
                 current_evidence_id = None;
             }
 
             // Defer unmapped fragments until all mapped models are available.
-            let report_detail = || format!("qname={} umi={:?} tid={} pos0={} cigar={} flags={} seq={}", String::from_utf8_lossy(rec.qname()), bam_umi(&rec).map(|u| String::from_utf8_lossy(&u).into_owned()), rec.tid(), rec.pos(), rec.cigar(), rec.flags(), String::from_utf8_lossy(&rec.seq().as_bytes()));
+            let report_detail = || format!("qname={} umi={:?} tid={} pos0={} cigar={} flags={} seq={}", String::from_utf8_lossy(rec.qname()), VdjRunner::bam_umi(&rec).map(|u| String::from_utf8_lossy(&u).into_owned()), rec.tid(), rec.pos(), rec.cigar(), rec.flags(), String::from_utf8_lossy(&rec.seq().as_bytes()));
             if rec.is_unmapped() {
                 let id = *current_evidence_id.get_or_insert_with(|| {
                     let id = EvidenceId {
@@ -505,7 +383,7 @@ impl VdjRunner {
                 });
                 crate::cell_report::record(cell_id, Some(id), "DEFERRED", report_detail);
                 unmapped_candidates.entry_cell(cell_id).or_default().push((
-                    id, SequencePart::new(rec.seq().as_bytes(), rec.qual().to_vec()), bam_umi(&rec),
+                    id, SequencePart::new(rec.seq().as_bytes(), rec.qual().to_vec()), VdjRunner::bam_umi(&rec),
                 ));
                 deferred_unmapped += 1;
                 self.cell_names.entry(cell_id).or_insert(cell);
@@ -538,13 +416,13 @@ impl VdjRunner {
             // The serial BAM path deliberately records only facts already present
             // in the BAM. Receptor/index interpretation happens after the batch
             // boundary in the CellHash Rayon loop.
-            batch
+            batch.accept()
                 .entry_cell(cell_id)
                 .or_default()
                 .records
                 .push(RawBamFeatureEvidence {
                     id,
-                    umi: bam_umi(&rec),
+                    umi: VdjRunner::bam_umi(&rec),
                     tid,
                     pos: rec.pos().max(0) as u32,
                     cigar: rec.cigar().iter().copied().collect(),
@@ -556,23 +434,22 @@ impl VdjRunner {
                     is_supplementary: rec.is_supplementary(),
                     mapq: rec.mapq(),
                 });
-            batch_records = batch_records.saturating_add(1);
             self.cell_names.entry(cell_id).or_insert(cell);
         }
 
-        if !batch.cells_are_empty() {
+        if let Some(full) = batch.take() {
             let processing_started = Instant::now();
             let (accepted, batch_stats) = self.evidence.consume_raw_batch(
-                batch,
+                full,
                 &contig_names,
                 &self.index,
-                self.config.min_sequence_overlap,
+                self.min_sequence_overlap,
             );
             n = n.saturating_add(accepted);
             run_stats.merge(&batch_stats);
             timing.evidence_processing += processing_started.elapsed();
             progress(
-                unmapped_rescue.progress(bam_records, allowed_cell_records, n, timing.bam_read),
+                unmapped_rescue.progress(batch.records(), allowed_cell_records, n, timing.bam_read),
                 &self.evidence,
                 &self.index,
             );
@@ -582,32 +459,32 @@ impl VdjRunner {
         let processing_started = Instant::now();
         self.evidence.consolidate_final_models(
             &self.index,
-            self.config.min_sequence_overlap,
+            self.min_sequence_overlap,
             run_stats,
         );
         timing.evidence_processing += processing_started.elapsed();
 
         if deferred_unmapped > 0 {
             let processing_started = Instant::now();
-            let stats = self.evidence.refine_unmapped(unmapped_candidates, &self.index, self.config.min_sequence_overlap);
+            let stats = self.evidence.refine_unmapped(unmapped_candidates, &self.index, self.min_sequence_overlap);
             unmapped_rescue.candidates = deferred_unmapped;
             unmapped_rescue.admitted = stats.get_issue_count("vdj.unmapped.matched");
             unmapped_rescue.rescued_cells = stats.get_issue_count("vdj.unmapped.cells");
             n = n.saturating_add(unmapped_rescue.admitted);
             run_stats.merge(&stats);
             timing.evidence_processing += processing_started.elapsed();
-            progress(unmapped_rescue.progress(bam_records, allowed_cell_records, n, timing.bam_read), &self.evidence, &self.index);
+            progress(unmapped_rescue.progress(batch.records(), allowed_cell_records, n, timing.bam_read), &self.evidence, &self.index);
         }
 
         {
             let started = Instant::now();
-            self.evidence.correct_insertion_errors(&self.index, run_stats);
+            self.evidence.correct_insertion_errors(run_stats);
             timing.evidence_processing += started.elapsed();
         }
 
         self.flush_id = self.flush_id.wrapping_add(1);
         for (key, value) in [
-            ("records", bam_records), ("primary", primary),
+            ("records", batch.records()), ("primary", primary),
             ("cellular", cellular), ("unmapped", unmapped),
             ("unique", unique), ("multi", multi), ("unknown_nh", unknown_nh),
             ("indexed", usize::from(indexed)),
@@ -704,7 +581,7 @@ impl VdjRunner {
                 .filter(|(_, cell)| {
                     let v_mappings = cell.segment_mappings(chain, SegmentKind::V);
                     let j_mappings = cell.segment_mappings(chain, SegmentKind::J);
-                    qualifies_reconstruction_candidate(v_mappings, j_mappings)
+                    VdjRunner::qualifies_reconstruction_candidate(v_mappings, j_mappings)
                 })
                 .count();
             (chain, evidence_cells)
@@ -727,13 +604,8 @@ impl VdjRunner {
                 .chains(&self.index)
                 .into_iter()
                 .flat_map(|chain| {
-                    let mut counts = std::collections::BTreeMap::new();
-                    let calls = process_chain_work_report(ChainWork {
-                        cell,
-                        index: &self.index,
-                        chain,
-                        min_overlap: self.config.min_sequence_overlap,
-                    }, Some(cell_id), self.cell_names.get(&cell_id).map(String::as_str), &mut counts);
+                    let mut counts = RunStats::new(None, 0.0, 0);
+                    let calls = cell.identify_chain_with_report(&self.index, chain, self.min_sequence_overlap, Some(cell_id), self.cell_names.get(&cell_id).map(String::as_str), &mut counts);
                     counters.push((chain, counts));
                     calls
                 })
@@ -758,12 +630,12 @@ impl VdjRunner {
             ("diagnostic_finalize_ns", "call selection and constant rescue"),
         ] {
             let mut total = 0u128;
-            let mut longest = 0usize;
+            let mut longest = 0u128;
             let mut slowest = None;
             for (id, _, counters) in &mut out {
                 for (chain, counts) in counters {
-                    let ns = counts.remove(key).unwrap_or_default();
-                    total += ns as u128;
+                    let ns = counts.named_timings.remove(key).unwrap_or_default().as_nanos();
+                    total += ns;
                     if ns > longest {
                         longest = ns;
                         slowest = Some((*id, *chain));
@@ -782,23 +654,22 @@ impl VdjRunner {
                 .filter(|(id, _)| failed.contains(id))
                 .max_by_key(|(id, cell)| (cell.reconstruction_records(chain), std::cmp::Reverse(*id)))
             {
-                crate::recombination::dump_failed_cell(id, cell, &self.index, chain);
+                cell.dump_failed_cell(id, &self.index, chain);
             } else {
                 eprintln!("VDJ_DEBUG: no failed IGH cell found");
             }
         }
         out.sort_by_key(|x| x.0);
         out.into_iter().map(|(id, calls, counters)| {
-            for (chain, counts) in counters {
-                for (key, n) in counts {
-                    stats.report_n(format!("vdj.reconstruction.{}.{key}", chain.as_str().to_ascii_lowercase()), n);
-                }
+            for (_, counts) in counters {
+                stats.merge(&counts);
             }
             (id, calls)
         }).collect()
     }
 }
 
+impl VdjRunner {
 fn qualifies_reconstruction_candidate(v_mappings: usize, j_mappings: usize) -> bool {
     // Direct V+J evidence remains sufficient.  V-only cells are also allowed
     // when V support is repeated, because fragmented receptor reconstruction can
@@ -807,10 +678,11 @@ fn qualifies_reconstruction_candidate(v_mappings: usize, j_mappings: usize) -> b
     // reconstruction population.
     v_mappings > 0 && (j_mappings > 0 || v_mappings >= 2)
 }
+}
 
 #[cfg(test)]
 mod runner_tests {
-    use super::qualifies_reconstruction_candidate;
+    use super::VdjRunner;
     use rust_htslib::bam;
     use rust_htslib::bam::record::Aux;
     use sc_primer::ReadTagRecord;
@@ -827,7 +699,7 @@ mod runner_tests {
         );
         let mut record = bam::Record::new();
         record.set_qname(tag.extend_qname("read-1").as_bytes());
-        assert_eq!(super::bam_umi(&record), Some(b"GATTAC".to_vec()));
+        assert_eq!(super::VdjRunner::bam_umi(&record), Some(b"GATTAC".to_vec()));
     }
 
     #[test]
@@ -843,20 +715,21 @@ mod runner_tests {
         let mut record = bam::Record::new();
         record.set_qname(tag.extend_qname("read-1").as_bytes());
         record.push_aux(b"UB", Aux::String("CCCCCC")).unwrap();
-        assert_eq!(super::bam_umi(&record), Some(b"CCCCCC".to_vec()));
+        assert_eq!(super::VdjRunner::bam_umi(&record), Some(b"CCCCCC".to_vec()));
     }
 
     #[test]
     fn reconstruction_candidate_accepts_vj_or_repeated_v_only() {
-        assert!(qualifies_reconstruction_candidate(1, 1));
-        assert!(qualifies_reconstruction_candidate(2, 0));
-        assert!(qualifies_reconstruction_candidate(56, 0));
-        assert!(!qualifies_reconstruction_candidate(1, 0));
-        assert!(!qualifies_reconstruction_candidate(0, 10));
-        assert!(!qualifies_reconstruction_candidate(0, 0));
+        assert!(VdjRunner::qualifies_reconstruction_candidate(1, 1));
+        assert!(VdjRunner::qualifies_reconstruction_candidate(2, 0));
+        assert!(VdjRunner::qualifies_reconstruction_candidate(56, 0));
+        assert!(!VdjRunner::qualifies_reconstruction_candidate(1, 0));
+        assert!(!VdjRunner::qualifies_reconstruction_candidate(0, 10));
+        assert!(!VdjRunner::qualifies_reconstruction_candidate(0, 0));
     }
 }
 
+impl VdjRunner {
 #[allow(dead_code)]
 fn aligned_blocks(record: &bam::Record) -> Vec<(u32, u32)> {
     let mut ref_pos = record.pos().max(0) as u32;
@@ -894,21 +767,24 @@ fn aligned_blocks(record: &bam::Record) -> Vec<(u32, u32)> {
     }
     out
 }
-fn decode_hex_ascii(input: &[u8]) -> Option<String> {
-    if input.is_empty() || input.len() % 2 != 0 {
-        return None;
-    }
-    let mut o = Vec::with_capacity(input.len() / 2);
-    for x in input.chunks_exact(2) {
-        o.push((hex(x[0])? << 4) | hex(x[1])?)
-    }
-    String::from_utf8(o).ok()
 }
-fn hex(x: u8) -> Option<u8> {
-    match x {
-        b'0'..=b'9' => Some(x - b'0'),
-        b'a'..=b'f' => Some(x - b'a' + 10),
-        b'A'..=b'F' => Some(x - b'A' + 10),
-        _ => None,
+impl VdjRunner {
+    fn decode_hex_ascii(input: &[u8]) -> Option<String> {
+        if input.is_empty() || input.len() % 2 != 0 {
+            return None;
+        }
+        let mut o = Vec::with_capacity(input.len() / 2);
+        for x in input.chunks_exact(2) {
+            o.push((VdjRunner::hex(x[0])? << 4) | VdjRunner::hex(x[1])?)
+        }
+        String::from_utf8(o).ok()
+    }
+    fn hex(x: u8) -> Option<u8> {
+        match x {
+            b'0'..=b'9' => Some(x - b'0'),
+            b'a'..=b'f' => Some(x - b'a' + 10),
+            b'A'..=b'F' => Some(x - b'A' + 10),
+            _ => None,
+        }
     }
 }

@@ -6,7 +6,7 @@
 //! sequence.  `FastLocusMapper` keeps one global 8-mer index and filters hits
 //! by `locus_id` while mapping.  For sc-vdj the locus is the cell id.
 
-use crate::fast_mapper::encode_8mer;
+use crate::fast_mapper::FastTagMapper;
 use crate::{FeatureEntry, MapStatus};
 use onehot_dna::OneHotSequence;
 
@@ -98,7 +98,7 @@ impl FastLocusMapper {
         });
 
         for tag_pos in 0..=seq.len().saturating_sub(8) {
-            let Some(kmer) = encode_8mer(&seq[tag_pos..tag_pos + 8]) else {
+            let Some(kmer) = FastTagMapper::encode_8mer(&seq[tag_pos..tag_pos + 8]) else {
                 continue;
             };
             assert!(tag_pos <= u32::MAX as usize, "feature sequence is too long");
@@ -134,7 +134,7 @@ impl FastLocusMapper {
         let mut votes = Vec::<((usize, isize), u32)>::new();
 
         for query_pos in 0..=seq.len().saturating_sub(8) {
-            let Some(kmer) = encode_8mer(&seq[query_pos..query_pos + 8]) else {
+            let Some(kmer) = FastTagMapper::encode_8mer(&seq[query_pos..query_pos + 8]) else {
                 continue;
             };
 
@@ -173,7 +173,7 @@ impl FastLocusMapper {
         let mut exact_feature: Option<usize> = None;
 
         for query_pos in (0..=seq.len().saturating_sub(8)).step_by(8) {
-            let Some(kmer) = encode_8mer(&seq[query_pos..query_pos + 8]) else {
+            let Some(kmer) = FastTagMapper::encode_8mer(&seq[query_pos..query_pos + 8]) else {
                 continue;
             };
 

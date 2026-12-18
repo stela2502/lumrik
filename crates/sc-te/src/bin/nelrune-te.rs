@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use bam_tide::fastq::FastqRecord;
+use bam_tide::fragment_processing::FragmentBuffer;
 use clap::Parser;
 use int_to_dna::int_to_dna::IntToDna;
 use read_tag_table::ReadTagRecord;
@@ -91,51 +92,15 @@ fn main() -> Result<()> {
     let mut submitted = 0usize;
     let mut reused = 0usize;
     let mut skipped = 0usize;
-    let mut group = Vec::<bam::Record>::new();
-    let mut current_qname = Vec::<u8>::new();
-
-    for rec in bam.records() {
-        let rec = rec?;
+    let mut fragments = FragmentBuffer::new(false);
+    let mut records = bam.records();
+    while let Some(group) = fragments.next_group(&mut records, |record| {
         original_records += 1;
-
-        if group.is_empty() {
-            current_qname.extend_from_slice(rec.qname());
-            group.push(rec);
-            continue;
-        }
-
-        if rec.qname() == current_qname.as_slice() {
-            group.push(rec);
-            continue;
-        }
-
+        Ok(Some(record))
+    })? {
         read_groups += 1;
         match process_read_group(
-            &group,
-            &header,
-            &mut index,
-            &mut collector,
-            &mut mapper,
-            &cell_tag,
-            &umi_tag,
-            cli.remap_nh_above,
-        )? {
-            1 => reused += 1,
-            2 => submitted += 1,
-            _ => skipped += 1,
-        }
-        drain_ready(&mut mapper, &mut collector, &mut index)?;
-
-        group.clear();
-        current_qname.clear();
-        current_qname.extend_from_slice(rec.qname());
-        group.push(rec);
-    }
-
-    if !group.is_empty() {
-        read_groups += 1;
-        match process_read_group(
-            &group,
+            group.records(),
             &header,
             &mut index,
             &mut collector,
@@ -163,7 +128,7 @@ fn main() -> Result<()> {
     let remaining = mapper.finish()?;
     if let Some(mh) = mapper_header.as_ref() {
         for call in remaining {
-            collector.push_cluster(call.records, mh, &mut index)?;
+            collector.push_cluster(&call.read_id, call.records, mh, &mut index)?;
         }
     }
 
@@ -284,7 +249,7 @@ fn drain_ready(
 ) -> Result<()> {
     while let Some(call) = mapper.try_next()? {
         let mh = HeaderView::from_header(mapper.header()?);
-        collector.push_cluster(call.records, &mh, index)?;
+        collector.push_cluster(&call.read_id, call.records, &mh, index)?;
     }
     Ok(())
 }

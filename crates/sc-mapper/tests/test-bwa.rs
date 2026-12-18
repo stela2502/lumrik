@@ -99,13 +99,12 @@ fn bwa_maps_a_real_fastq_record() -> Result<()> {
     assert_eq!(call.read_id, "read_001");
 
     assert!(
-        !call.records.records.is_empty(),
+        !call.records.is_empty(),
         "BWA returned no SAM records"
     );
 
     assert!(
         call.records
-            .records
             .iter()
             .any(|rec| !rec.record.is_unmapped()),
         "read_001 should map to the tiny test reference"

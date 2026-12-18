@@ -18,16 +18,19 @@ pub struct GeneSet {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Index {
+pub struct Index {
     version: u32,
     sets: Vec<GeneSet>,
     by_gene: BTreeMap<String, Vec<usize>>,
 }
 
+impl Index {
 pub fn sidecar(index: &Path) -> PathBuf {
     PathBuf::from(format!("{}.msigdb.bin", index.display()))
 }
+}
 
+impl Index {
 fn reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     if path.extension().is_some_and(|e| e == "gz") {
@@ -36,7 +39,9 @@ fn reader(path: &Path) -> Result<Box<dyn BufRead>> {
         Ok(Box::new(BufReader::new(file)))
     }
 }
+}
 
+impl Index {
 /// Fetch the official human MSigDB GMT collections using curl. Downloads are
 /// cached and atomically renamed only after validating the GMT structure.
 /// The importer never redistributes MSigDB data.
@@ -56,7 +61,7 @@ pub fn download_collections(cache: &Path, release: &str) -> Result<Vec<PathBuf>>
         let name = format!("{collection}.all.v{release}.symbols.gmt");
         let target = cache.join(&name);
         if target.exists() {
-            validate_gmt(&target)?;
+            Index::validate_gmt(&target)?;
         } else {
             let partial = cache.join(format!("{name}.part"));
             let url = format!("{base}/{name}");
@@ -83,7 +88,7 @@ pub fn download_collections(cache: &Path, release: &str) -> Result<Vec<PathBuf>>
                 let _ = fs::remove_file(&partial);
                 bail!("MSigDB download failed for {url} (curl exit: {status})");
             }
-            if let Err(error) = validate_gmt(&partial) {
+            if let Err(error) = Index::validate_gmt(&partial) {
                 let _ = fs::remove_file(&partial);
                 return Err(error).with_context(|| format!("invalid download from {url}"));
             }
@@ -93,9 +98,11 @@ pub fn download_collections(cache: &Path, release: &str) -> Result<Vec<PathBuf>>
     }
     Ok(paths)
 }
+}
 
+impl Index {
 fn validate_gmt(path: &Path) -> Result<()> {
-    let mut lines = reader(path)?.lines();
+    let mut lines = Index::reader(path)?.lines();
     let first = lines
         .next()
         .ok_or_else(|| anyhow::anyhow!("empty GMT: {}", path.display()))??;
@@ -108,7 +115,9 @@ fn validate_gmt(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+}
 
+impl Index {
 pub fn ingest(index: &Path, paths: &[PathBuf], release: &str) -> Result<usize> {
     if !index.is_file() {
         bail!("Ommverse index not found: {}", index.display());
@@ -124,7 +133,7 @@ pub fn ingest(index: &Path, paths: &[PathBuf], release: &str) -> Result<usize> {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        for (line_no, line) in reader(path)?.lines().enumerate() {
+        for (line_no, line) in Index::reader(path)?.lines().enumerate() {
             let line = line.with_context(|| format!("{}:{}", path.display(), line_no + 1))?;
             if line.trim().is_empty() {
                 continue;
@@ -174,7 +183,7 @@ pub fn ingest(index: &Path, paths: &[PathBuf], release: &str) -> Result<usize> {
                 .push(i);
         }
     }
-    let target = sidecar(index);
+    let target = Index::sidecar(index);
     let tmp = target.with_extension("msigdb.tmp");
     let mut out = BufWriter::new(File::create(&tmp)?);
     bincode::serialize_into(
@@ -188,11 +197,13 @@ pub fn ingest(index: &Path, paths: &[PathBuf], release: &str) -> Result<usize> {
     out.flush()?;
     drop(out);
     fs::rename(&tmp, &target)?;
-    Ok(load(index)?.sets.len())
+    Ok(Index::load(index)?.sets.len())
+}
 }
 
+impl Index {
 fn load(index: &Path) -> Result<Index> {
-    let path = sidecar(index);
+    let path = Index::sidecar(index);
     let data: Index =
         bincode::deserialize_from(BufReader::new(File::open(&path).with_context(|| {
             format!(
@@ -205,9 +216,11 @@ fn load(index: &Path) -> Result<Index> {
     }
     Ok(data)
 }
+}
 
+impl Index {
 pub fn find_gene(index: &Path, gene: &str) -> Result<Vec<GeneSet>> {
-    let data = load(index)?;
+    let data = Index::load(index)?;
     Ok(data
         .by_gene
         .get(&gene.to_ascii_uppercase())
@@ -216,13 +229,16 @@ pub fn find_gene(index: &Path, gene: &str) -> Result<Vec<GeneSet>> {
         .map(|&i| data.sets[i].clone())
         .collect())
 }
+}
 
+impl Index {
 pub fn find_set(index: &Path, name: &str) -> Result<Vec<GeneSet>> {
-    Ok(load(index)?
+    Ok(Index::load(index)?
         .sets
         .into_iter()
         .filter(|s| s.name.eq_ignore_ascii_case(name))
         .collect())
+}
 }
 
 #[cfg(test)]
@@ -240,14 +256,16 @@ mod tests {
             "TP53_SET\tPMID:1\tTP53\tCDKN1A\nOTHER\tNA\tMDM2\tTP53\n",
         )
         .unwrap();
-        assert_eq!(ingest(&index, &[gmt], "test-release").unwrap(), 2);
-        assert_eq!(find_gene(&index, "tp53").unwrap().len(), 2);
-        assert_eq!(find_set(&index, "tp53_set").unwrap()[0].genes.len(), 2);
+        assert_eq!(Index::ingest(&index, &[gmt], "test-release").unwrap(), 2);
+        assert_eq!(Index::find_gene(&index, "tp53").unwrap().len(), 2);
+        assert_eq!(Index::find_set(&index, "tp53_set").unwrap()[0].genes.len(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
 }
 
+impl Index {
 /// Read all indexed sets for regulator-to-target matching.
 pub fn all_sets(index: &Path) -> Result<Vec<GeneSet>> {
-    Ok(load(index)?.sets)
+    Ok(Index::load(index)?.sets)
+}
 }

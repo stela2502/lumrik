@@ -2,12 +2,12 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use lumrik_clap::{ReadableDir, OutputDir};
-use scdata::{MexFeatureIndex, load_mtx_feature_matrix, read_mtx_cell_ids};
+use scdata::{MexFeatureIndex};
 
 mod cli;
 
 use cli::GuideModelCli;
-use sc_beacon::run_from_scdata;
+use sc_beacon::BeaconResult;
 
 #[derive(Debug, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
@@ -57,10 +57,10 @@ fn main() -> Result<()> {
     let threads = cli.threads.unwrap_or_else(rayon::current_num_threads);
 
     let (raw, raw_index, cell_barcode_len) =
-        load_mtx_feature_matrix(&cli.raw, &cli.feature_type, threads)?;
+        MexFeatureIndex::load_mtx_feature_matrix(&cli.raw, &cli.feature_type, threads)?;
     let filtered_index = MexFeatureIndex::from_dir(&cli.filtered, &cli.feature_type)?;
     raw_index.validate_compatible(&filtered_index)?;
-    let filtered_cells = read_mtx_cell_ids(&cli.filtered)?;
+    let filtered_cells = MexFeatureIndex::read_mtx_cell_ids(&cli.filtered)?;
 
     eprintln!("Found {} guide features.", raw_index.features().len());
     eprintln!(
@@ -70,13 +70,13 @@ fn main() -> Result<()> {
 
     let (filtered_counts, background_counts) = raw.split_by_cells(&filtered_cells);
 
-    let mut result = run_from_scdata(
+    let mut result = BeaconResult::from_scdata(
         &filtered_counts,
         &background_counts,
         &filtered_cells,
         cell_barcode_len,
         &raw_index,
-        &cli.model.background_config(),
+        cli.model.ambient_alpha,
         &cli.model.fit_config(),
         &cli.model.call_config(),
     )?;

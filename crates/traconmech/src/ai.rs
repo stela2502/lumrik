@@ -1,6 +1,6 @@
 //! Ollama investigation loop: the model requests evidence; Rust computes it.
 use anyhow::{Context, Result, bail};
-use sc_analysis::{SingleCellData, write_group_stats};
+use sc_analysis::SingleCellData;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -154,7 +154,7 @@ pub fn investigate(
             "Computing standard sc-analysis marker statistics for {group} ({} populations)...",
             groups.len()
         );
-        write_group_stats(&stats_dir, data, group, 10)?;
+        SingleCellData::write_group_stats(&stats_dir, data, group, 10)?;
     }
     let signatures = read_cluster_summary(out, group)?;
     json_line(

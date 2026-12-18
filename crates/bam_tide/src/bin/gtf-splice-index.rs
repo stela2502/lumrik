@@ -336,7 +336,7 @@ fn build_exon_skip(args: &ExonSkipArgs) -> Result<()> {
     for &gene_id in &gene_ids {
         let transcripts: Vec<_> = source.transcripts.iter()
             .filter(|tx| tx.gene_id == gene_id).collect();
-        let regions = gtf_splice_index::transcript_naming::gene_exon_regions(&transcripts)?;
+        let regions = gtf_splice_index::Transcript::gene_exon_regions(&transcripts)?;
         gene_catalogs.insert(gene_id, regions);
     }
 
@@ -382,7 +382,7 @@ fn build_exon_skip(args: &ExonSkipArgs) -> Result<()> {
                 if (site == "donor" && i + 1 == exons.len())
                     || (site == "acceptor" && i == 0) { continue; }
                 let exon = exons[i];
-                let event = gtf_splice_index::transcript_naming::resolve_gene_exon(tx, i + 1, regions)?;
+                let event = tx.resolve_gene_exon(i + 1, regions)?;
                 let exon_label = format!("tex{}_gex{}_{}_{}-{}",
                     i + 1, event.gene_exon, chr, event.genomic_start, event.genomic_end);
                 // Include variants on either side of a splice boundary: the first

@@ -392,7 +392,7 @@ fn test_bd_v2_384_detection_returns_match_diagnostics() {
     let (hit, diagnostics) = detector.detect_first_with_diagnostics(&seq, &qual).unwrap();
     let hit = hit.expect("BD primer should match");
     let bd = diagnostics
-        .and_then(|diagnostics| diagnostics.bd)
+        .flatten()
         .expect("BD diagnostics should accompany the match");
 
     assert_eq!(hit.bd_cell_id, Some(1));

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use lumrik_status::{
-    ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, snapshot_html,
+    ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, 
 };
 use run_stats::RunStats;
 
@@ -697,7 +697,7 @@ impl RunProgress {
         )?;
         yaml.flush()?;
 
-        let html = snapshot_html(&state.server_snapshot());
+        let html = state.server_snapshot().snapshot_html();
         let mut report = File::create(outdir.join(&html_name))
             .with_context(|| format!("creating {html_name}"))?;
         report.write_all(html.as_bytes())?;

@@ -16,7 +16,7 @@ pub struct ImgtIndex {
 impl ImgtIndex {
     pub fn build(fasta: &Path, root: &Path, species: &str, k: usize) -> Result<Self> {
         ensure!((1..=32).contains(&k), "IMGT seed length must be 1..=32");
-        imgt::import(fasta, root)?;
+        imgt::Reference::import(fasta, root)?;
         let mut reference = imgt::Reference::open(root)?;
         let mapper = reference.recognition_with_seed_len(species, k)?;
         let regions = reference.regions.into_iter().filter(|r| r.species == species).collect();

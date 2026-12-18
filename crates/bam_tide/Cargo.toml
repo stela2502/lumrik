@@ -41,3 +41,6 @@ sc-beacon = { path = "../sc-beacon" }
 [features]
 manual-tests = []
 manual-snp-tests = ["manual-tests"]
+
+[dev-dependencies]
+sc-simulate = { path = "../sc-simulate" }

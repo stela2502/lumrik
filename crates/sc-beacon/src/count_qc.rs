@@ -5,10 +5,11 @@ use plotters::prelude::*;
 
 use crate::KneeCountFit;
 
+impl KneeCountFit {
 /// Write QC plots for knee-based cell calling from the complete positive barcode distribution.
 pub fn write_count_qc<P: AsRef<Path>>(
+    &self,
     counts: &[u32],
-    fit: &KneeCountFit,
     out_dir: P,
 ) -> Result<()> {
     if counts.is_empty() {
@@ -16,11 +17,13 @@ pub fn write_count_qc<P: AsRef<Path>>(
     }
     let out_dir = out_dir.as_ref();
     std::fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
-    write_log_umi_distribution(counts, fit, out_dir.join("cell_umi_distribution.svg"))?;
-    write_rank_plot(counts, fit, out_dir.join("cell_umi_rank.svg"))?;
+    KneeCountFit::write_log_umi_distribution(counts, self, out_dir.join("cell_umi_distribution.svg"))?;
+    KneeCountFit::write_rank_plot(counts, self, out_dir.join("cell_umi_rank.svg"))?;
     Ok(())
 }
+}
 
+impl KneeCountFit {
 fn write_log_umi_distribution<P: AsRef<Path>>(
     counts: &[u32],
     fit: &KneeCountFit,
@@ -79,7 +82,9 @@ fn write_log_umi_distribution<P: AsRef<Path>>(
         .with_context(|| format!("writing {}", path.as_ref().display()))?;
     Ok(())
 }
+}
 
+impl KneeCountFit {
 fn write_rank_plot<P: AsRef<Path>>(counts: &[u32], fit: &KneeCountFit, path: P) -> Result<()> {
     const WIDTH: u32 = 1200;
     const HEIGHT: u32 = 720;
@@ -131,4 +136,5 @@ fn write_rank_plot<P: AsRef<Path>>(counts: &[u32], fit: &KneeCountFit, path: P) 
     root.present()
         .with_context(|| format!("writing {}", path.as_ref().display()))?;
     Ok(())
+}
 }

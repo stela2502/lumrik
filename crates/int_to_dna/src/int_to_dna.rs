@@ -17,11 +17,8 @@ pub struct IntToDna {
     pub u8_encoded: Vec<u8>, // the 2bit encoded array (4 times compressed)
     pub lost: usize,         // how many times have I lost 4bp?
     pub size: usize,         // how long was the original sequence
-    pub kmer_size: usize,
-    step_size: usize,
     checker: BTreeMap<u8, usize>,
     mask: u64, //a mask to fill matching sequences to match the index's kmer_len
-    current_position: usize,
 }
 
 trait ToLeBytes {
@@ -91,7 +88,6 @@ impl fmt::Display for IntToDna {
         writeln!(f, "  size: {},", self.size)?;
         writeln!(f, "  checker: {:?},", self.checker)?;
         writeln!(f, "  mask: 0x{},", to_bin_grouped(self.mask, 64))?; // hex for clarity
-        writeln!(f, "  current_position: {}", self.current_position)?;
         write!(f, "}}")
     }
 }
@@ -113,26 +109,6 @@ impl PartialEq<Vec<u8>> for IntToDna {
     }
 }
 
-/// This iterates over the bytes of the u8_encoded and therfore returns a u16, u64 pair at every 4 bp.
-/// If you wnat more you need to create slices of this object first.
-impl Iterator for IntToDna {
-    type Item = (u16, u64);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.size < (self.current_position + 4) * 4 {
-            None
-        } else {
-            let start = self.current_position;
-            let max = self.current_position + 10;
-            self.current_position += 1;
-            Some((
-                Self::into_uint::<u16, 2>(&self.u8_encoded[start..max], false),
-                Self::into_uint::<u64, 2>(&self.u8_encoded[(start + 2)..max], false),
-            ))
-        }
-    }
-}
-
 /// Here I have my accessorie functions that more or less any of the classes would have use of.
 /// I possibly learn a better way to have them...
 impl IntToDna {
@@ -148,11 +124,8 @@ impl IntToDna {
             u8_encoded,
             lost: 0,
             size: seq.len(),
-            kmer_size: 16, //deprecated
             checker: BTreeMap::<u8, usize>::new(),
             mask: 0, // useless
-            current_position: 0,
-            step_size: 1,
         }
     }
 
@@ -172,11 +145,56 @@ impl IntToDna {
             u8_encoded,
             lost: 0,
             size,
-            kmer_size: 16,
             checker: BTreeMap::<u8, usize>::new(),
             mask: 0,
-            current_position: 0,
-            step_size: 1,
+        }
+    }
+
+    /// Return the sequence in reverse order, without complementing bases.
+    pub fn rev(&self) -> Self {
+        let mut result = Self::from_packed_2bit(self.u8_encoded.clone(), self.size);
+        result.rev_in_place();
+        result
+    }
+
+    /// Return the reverse complement directly in packed representation.
+    pub fn revcomp(&self) -> Self {
+        let mut result = Self::from_packed_2bit(self.u8_encoded.clone(), self.size);
+        result.revcomp_in_place();
+        result
+    }
+
+    /// Reverse the packed sequence without allocating.
+    pub fn rev_in_place(&mut self) {
+        self.reverse_packed(false);
+    }
+
+    /// Reverse-complement the packed sequence without allocating.
+    pub fn revcomp_in_place(&mut self) {
+        self.reverse_packed(true);
+    }
+
+    fn reverse_packed(&mut self, complement: bool) {
+        self.u8_encoded.reverse();
+        for byte in &mut self.u8_encoded {
+            // Reverse the four nucleotide pairs, not the bits within each pair.
+            let reversed = byte.reverse_bits();
+            let pairs = ((reversed & 0xAA) >> 1) | ((reversed & 0x55) << 1);
+            *byte = if complement { !pairs } else { pairs };
+        }
+
+        // The original final byte's unused high pairs are now at the front.
+        // Shift across byte boundaries to remove them, then clear tail padding.
+        let remainder = self.size % 4;
+        if remainder != 0 {
+            let shift = 2 * (4 - remainder);
+            for i in 0..self.u8_encoded.len() {
+                let next = self.u8_encoded.get(i + 1).copied().unwrap_or(0);
+                self.u8_encoded[i] = (self.u8_encoded[i] >> shift) | (next << (8 - shift));
+            }
+            if let Some(last) = self.u8_encoded.last_mut() {
+                *last &= 0xFF >> shift;
+            }
         }
     }
 
@@ -189,11 +207,8 @@ impl IntToDna {
             u8_encoded,
             lost: 0,
             size: seq.len(),
-            kmer_size: 16,
             checker: BTreeMap::<u8, usize>::new(),
             mask: 0,
-            current_position: 0,
-            step_size: 1,
         })
     }
 
@@ -322,6 +337,7 @@ impl IntToDna {
     /// Select the first informative window in each packed frame from either end.
     pub fn overlap_seeds(&self) -> Vec<(usize, u16)> {
         let mut seeds = Vec::with_capacity(8);
+        let mut seen = std::collections::HashSet::with_capacity(8);
         let Some(last) = self.size.checked_sub(8) else { return seeds; };
         for frame in 0..4 {
             if frame > last { break; }
@@ -330,7 +346,7 @@ impl IntToDna {
                 loop {
                     let seed = self.packed_u16_at(pos).unwrap();
                     if Self::informative_seed(seed) {
-                        if !seeds.contains(&(pos, seed)) { seeds.push((pos, seed)); }
+                        if seen.insert((pos, seed)) { seeds.push((pos, seed)); }
                         break;
                     }
                     if reverse {
@@ -684,12 +700,9 @@ impl IntToDna {
         IntToDna {
             u8_encoded: buf,
             lost: 0,
-            kmer_size: 16,
             size: bytes.len() * 4,
-            step_size: 3,
             checker: BTreeMap::new(),
             mask: 0_u64,
-            current_position: 0,
         }
     }
 
@@ -738,7 +751,7 @@ impl IntToDna {
         let mut protein = Vec::with_capacity(bytes.len().saturating_sub(frame) / 3);
         let mut pos = frame;
         while pos + 3 <= bytes.len() {
-            protein.push(translate_codon(&bytes[pos..pos + 3]));
+            protein.push(IntToDna::translate_codon(&bytes[pos..pos + 3]));
             pos += 3;
         }
         IntToProt::new(protein)
@@ -811,6 +824,40 @@ impl IntToDna {
 #[cfg(test)]
 mod tests {
     use crate::IntToDna;
+
+    #[test]
+    fn packed_reverse_and_reverse_complement() {
+        for len in 0..=257 {
+            let seq: Vec<u8> = (0..len).map(|i| b"ACGT"[(i * i + i / 3 + len) % 4]).collect();
+            let reversed: Vec<u8> = seq.iter().rev().copied().collect();
+            let complemented: Vec<u8> = reversed.iter().map(|&b| match b {
+                b'A' => b'T', b'C' => b'G', b'G' => b'C', b'T' => b'A',
+                _ => unreachable!(),
+            }).collect();
+            let dna = IntToDna::new(&seq);
+            let rev = dna.rev();
+            let rc = dna.revcomp();
+            assert_eq!(rev.u8_encoded, IntToDna::new(&reversed).u8_encoded, "reverse length {len}");
+            assert_eq!(rc.u8_encoded, IntToDna::new(&complemented).u8_encoded, "reverse complement length {len}");
+            assert_eq!(rev.size, len);
+            assert_eq!(rc.size, len);
+            assert_eq!(rev.rev().u8_encoded, dna.u8_encoded);
+            assert_eq!(rc.revcomp().u8_encoded, dna.u8_encoded);
+            let mut in_place = dna.clone();
+            in_place.rev_in_place();
+            assert_eq!(in_place.u8_encoded, rev.u8_encoded);
+            in_place.rev_in_place();
+            in_place.revcomp_in_place();
+            assert_eq!(in_place.u8_encoded, rc.u8_encoded);
+        }
+    }
+
+    #[test]
+    fn packed_reverse_ignores_dirty_padding() {
+        let dna = IntToDna::from_packed_2bit(vec![0b1111_1001], 3); // CGT, with nonzero padding
+        assert_eq!(dna.rev().u8_encoded, IntToDna::new("TGC").u8_encoded);
+        assert_eq!(dna.revcomp().u8_encoded, IntToDna::new("ACG").u8_encoded);
+    }
 
     fn format_bytes_binary(bytes: &[u8]) -> String {
         bytes
@@ -1020,6 +1067,7 @@ mod tests {
     }
 }
 
+impl IntToDna {
 #[inline]
 fn translate_codon(codon: &[u8]) -> u8 {
     match codon {
@@ -1046,6 +1094,7 @@ fn translate_codon(codon: &[u8]) -> u8 {
         b"GGT" | b"GGC" | b"GGA" | b"GGG" => b'G',
         _ => b'X',
     }
+}
 }
 
 #[cfg(test)]

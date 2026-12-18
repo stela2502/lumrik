@@ -35,6 +35,38 @@ pub struct ProjectedProteinFeature {
 }
 
 impl ProjectedProteinFeature {
+        fn bases(&self) -> u64 {
+            self.blocks
+                .iter()
+                .map(|block| (block.end - block.start) as u64)
+                .sum()
+        }
+        fn overlap(&self, other: &Self) -> u64 {
+            self.blocks.iter()
+                .flat_map(|left| other.blocks.iter().map(move |right| (left, right)))
+                .map(|(left, right)| {
+                    left.end
+                        .min(right.end)
+                        .saturating_sub(left.start.max(right.start)) as u64
+                })
+                .sum()
+        }
+        fn same_locus(&self, b: &Self) -> bool {
+            if self.chr_id != b.chr_id || self.strand != b.strand || self.label != b.label {
+                return false;
+            }
+            let a_len = self.bases();
+            let b_len = b.bases();
+            if a_len == 0 || b_len == 0 {
+                return false;
+            }
+            let shared = self.overlap(b);
+            let shorter = a_len.min(b_len);
+            let longer = a_len.max(b_len);
+            shared * 100 >= shorter * 80 && shorter * 2 >= longer
+        }
+
+
     pub fn span(&self) -> Option<(u32, u32)> {
         Some((self.blocks.first()?.start, self.blocks.last()?.end))
     }
@@ -131,59 +163,32 @@ impl ProteinFeatureIndex {
     /// have comparable genomic sizes.  Equal labels at distinct loci remain
     /// separate features.
     pub fn collapse_same_label_loci(&mut self, labels: &std::collections::HashSet<String>) {
-        fn bases(blocks: &[RefBlock]) -> u64 {
-            blocks
-                .iter()
-                .map(|block| (block.end - block.start) as u64)
-                .sum()
-        }
-        fn overlap(a: &[RefBlock], b: &[RefBlock]) -> u64 {
-            a.iter()
-                .flat_map(|left| b.iter().map(move |right| (left, right)))
-                .map(|(left, right)| {
-                    left.end
-                        .min(right.end)
-                        .saturating_sub(left.start.max(right.start)) as u64
-                })
-                .sum()
-        }
-        fn same_locus(a: &ProjectedProteinFeature, b: &ProjectedProteinFeature) -> bool {
-            if a.chr_id != b.chr_id || a.strand != b.strand || a.label != b.label {
-                return false;
-            }
-            let a_len = bases(&a.blocks);
-            let b_len = bases(&b.blocks);
-            if a_len == 0 || b_len == 0 {
-                return false;
-            }
-            let shared = overlap(&a.blocks, &b.blocks);
-            let shorter = a_len.min(b_len);
-            let longer = a_len.max(b_len);
-            shared * 100 >= shorter * 80 && shorter * 2 >= longer
-        }
-
         let mut order: Vec<usize> = (0..self.features.len()).collect();
         order.sort_by_key(|&id| {
             let feature = &self.features[id];
             (
                 feature.chr_id,
                 feature.label.clone(),
-                bases(&feature.blocks),
+                feature.bases(),
                 feature.span().map(|span| span.0).unwrap_or(u32::MAX),
             )
         });
 
         let mut kept = Vec::<ProjectedProteinFeature>::new();
+        let mut by_locus = std::collections::HashMap::<_, Vec<usize>>::new();
         for id in order {
             let feature = &self.features[id];
-            if labels.contains(&feature.label)
-                && kept.iter().any(|existing| same_locus(existing, feature))
-            {
-                continue;
+            if labels.contains(&feature.label) {
+                let candidates = by_locus.entry((feature.chr_id, feature.strand, feature.label.as_str())).or_default();
+                if candidates.iter().any(|&i| kept[i].same_locus(feature)) {
+                    continue;
+                }
+                candidates.push(kept.len());
             }
             kept.push(feature.clone());
         }
 
+        drop(by_locus);
         self.features = kept;
         self.chr_buckets = (0..self.chr_buckets.len())
             .map(|_| ChrBuckets::new(self.bin_width))

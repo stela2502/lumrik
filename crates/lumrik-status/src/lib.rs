@@ -71,7 +71,7 @@ pub fn spawn_status_server<C>(state: Arc<RwLock<C>>, addr: SocketAddr) -> Result
 where
     C: ServerContent + Send + Sync + 'static,
 {
-    let listener = bind_first_available(addr, 1_000)?;
+    let listener = StatusServer::bind_first_available(addr, 1_000)?;
     let addr = listener
         .local_addr()
         .context("reading Lumrik status server address")?;
@@ -80,7 +80,7 @@ where
         for connection in listener.incoming() {
             match connection {
                 Ok(stream) => {
-                    if let Err(error) = handle_connection(stream, &state) {
+                    if let Err(error) = StatusServer::handle_connection(stream, &state) {
                         eprintln!("[lumrik-status] request failed: {error}");
                     }
                 }
@@ -94,311 +94,329 @@ where
     Ok(StatusServer { handle, addr })
 }
 
-fn bind_first_available(start: SocketAddr, max_port_offset: u16) -> Result<TcpListener> {
-    // Port 0 deliberately retains the OS-assigned ephemeral-port behavior.
-    if start.port() == 0 {
-        return TcpListener::bind(start)
-            .with_context(|| format!("binding Lumrik status server to {start}"));
-    }
+impl StatusServer {
+    fn bind_first_available(start: SocketAddr, max_port_offset: u16) -> Result<TcpListener> {
+        // Port 0 deliberately retains the OS-assigned ephemeral-port behavior.
+        if start.port() == 0 {
+            return TcpListener::bind(start)
+                .with_context(|| format!("binding Lumrik status server to {start}"));
+        }
 
-    let last_port = start.port().saturating_add(max_port_offset);
-    for port in start.port()..=last_port {
-        let candidate = SocketAddr::new(start.ip(), port);
-        match TcpListener::bind(candidate) {
-            Ok(listener) => return Ok(listener),
-            Err(error) if error.kind() == ErrorKind::AddrInUse => continue,
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("binding Lumrik status server to {candidate}"));
+        let last_port = start.port().saturating_add(max_port_offset);
+        for port in start.port()..=last_port {
+            let candidate = SocketAddr::new(start.ip(), port);
+            match TcpListener::bind(candidate) {
+                Ok(listener) => return Ok(listener),
+                Err(error) if error.kind() == ErrorKind::AddrInUse => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("binding Lumrik status server to {candidate}"));
+                }
             }
         }
+
+        anyhow::bail!(
+            "no free Lumrik status-server port in {}..={} on {}",
+            start.port(),
+            last_port,
+            start.ip()
+        )
     }
 
-    anyhow::bail!(
-        "no free Lumrik status-server port in {}..={} on {}",
-        start.port(),
-        last_port,
-        start.ip()
-    )
-}
-
-fn handle_connection<C>(mut stream: TcpStream, state: &Arc<RwLock<C>>) -> Result<()>
-where
-    C: ServerContent,
-{
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
-    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
-    let mut request_bytes = Vec::new();
-    let mut buffer = [0u8; 4096];
-    // TCP reads can split even a short HTTP request across packets.
-    while !request_bytes.windows(4).any(|w| w == b"\r\n\r\n") {
-        let n = stream.read(&mut buffer).context("reading status-server request")?;
-        if n == 0 { return Ok(()); }
-        request_bytes.extend_from_slice(&buffer[..n]);
-        anyhow::ensure!(request_bytes.len() <= 32 * 1024, "status request headers too large");
-    }
-    let request = String::from_utf8_lossy(&request_bytes);
-    let request_line = request.lines().next().unwrap_or_default();
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default();
-    let path = parts.next().unwrap_or_default();
-
-    match (method, path) {
-        ("GET", "/") => write_response(
-            &mut stream,
-            "200 OK",
-            "text/html; charset=utf-8",
-            DASHBOARD_HTML,
-        )?,
-        ("GET", "/health") => {
-            write_response(&mut stream, "200 OK", "text/plain; charset=utf-8", "OK\n")?
+    fn handle_connection<C>(mut stream: TcpStream, state: &Arc<RwLock<C>>) -> Result<()>
+    where
+        C: ServerContent,
+    {
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+        let mut request_bytes = Vec::new();
+        let mut buffer = [0u8; 4096];
+        // TCP reads can split even a short HTTP request across packets.
+        while !request_bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buffer).context("reading status-server request")?;
+            if n == 0 { return Ok(()); }
+            request_bytes.extend_from_slice(&buffer[..n]);
+            anyhow::ensure!(request_bytes.len() <= 32 * 1024, "status request headers too large");
         }
-        ("GET", "/status") => {
-            let body = status_json(state)?;
-            write_response(
+        let request = String::from_utf8_lossy(&request_bytes);
+        let request_line = request.lines().next().unwrap_or_default();
+        let mut parts = request_line.split_whitespace();
+        let method = parts.next().unwrap_or_default();
+        let path = parts.next().unwrap_or_default();
+
+        match (method, path) {
+            ("GET", "/") => StatusServer::write_response(
                 &mut stream,
                 "200 OK",
-                "application/json; charset=utf-8",
-                &body,
-            )?;
-        }
-        _ => write_response(
-            &mut stream,
-            "404 Not Found",
-            "text/plain; charset=utf-8",
-            "Not Found\n",
-        )?,
-    }
-
-    Ok(())
-}
-
-fn status_json<C>(state: &Arc<RwLock<C>>) -> Result<String>
-where
-    C: ServerContent,
-{
-    let state = state
-        .read()
-        .map_err(|_| anyhow::anyhow!("status-server state lock poisoned"))?;
-    Ok(snapshot_json(&state.server_snapshot()))
-}
-
-fn snapshot_json(snapshot: &ServerSnapshot) -> String {
-    let finished = snapshot
-        .finished_unix_ms
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "null".to_string());
-    let public_url = json_optional_string(snapshot.public_url.as_deref());
-    let sections = snapshot
-        .sections
-        .iter()
-        .map(section_json)
-        .collect::<Vec<_>>()
-        .join(",");
-
-    format!(
-        concat!(
-            "{{",
-            "\"title\":\"{}\",",
-            "\"subtitle\":\"{}\",",
-            "\"started_unix_ms\":{},",
-            "\"finished_unix_ms\":{},",
-            "\"stage\":\"{}\",",
-            "\"public_url\":{},",
-            "\"sections\":[{}]",
-            "}}\n"
-        ),
-        escape_json(&snapshot.title),
-        escape_json(&snapshot.subtitle),
-        snapshot.started_unix_ms,
-        finished,
-        escape_json(&snapshot.stage),
-        public_url,
-        sections,
-    )
-}
-
-fn section_json(section: &StatusSection) -> String {
-    let metrics = section
-        .metrics
-        .iter()
-        .map(|metric| {
-            format!(
-                "{{\"label\":\"{}\",\"value\":\"{}\"}}",
-                escape_json(&metric.label),
-                escape_json(&metric.value),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    format!(
-        "{{\"title\":\"{}\",\"metrics\":[{}]}}",
-        escape_json(&section.title),
-        metrics,
-    )
-}
-
-fn json_optional_string(value: Option<&str>) -> String {
-    match value {
-        Some(value) => format!("\"{}\"", escape_json(value)),
-        None => "null".to_string(),
-    }
-}
-
-fn write_response(
-    stream: &mut TcpStream,
-    status: &str,
-    content_type: &str,
-    body: &str,
-) -> Result<()> {
-    let response = format!(
-        concat!(
-            "HTTP/1.1 {}\r\n",
-            "Content-Type: {}\r\n",
-            "Content-Length: {}\r\n",
-            "Connection: close\r\n",
-            "Cache-Control: no-store\r\n",
-            "\r\n",
-            "{}"
-        ),
-        status,
-        content_type,
-        body.len(),
-        body,
-    );
-
-    stream
-        .write_all(response.as_bytes())
-        .context("writing status-server response")?;
-    stream.flush().context("flushing status-server response")?;
-    Ok(())
-}
-
-fn escape_json(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch if ch.is_control() => {
-                use std::fmt::Write as _;
-                let _ = write!(out, "\\u{:04x}", ch as u32);
+                "text/html; charset=utf-8",
+                DASHBOARD_HTML,
+            )?,
+            ("GET", "/health") => {
+                StatusServer::write_response(&mut stream, "200 OK", "text/plain; charset=utf-8", "OK\n")?
             }
-            ch => out.push(ch),
-        }
-    }
-    out
-}
-
-pub fn snapshot_html(snapshot: &ServerSnapshot) -> String {
-    let elapsed_ms = snapshot
-        .finished_unix_ms
-        .unwrap_or(snapshot.started_unix_ms)
-        .saturating_sub(snapshot.started_unix_ms);
-    let elapsed = format_elapsed_ms(elapsed_ms);
-    let mut sections = String::new();
-    for section in &snapshot.sections {
-        sections.push_str("<section class=\"panel\"><h2>");
-        sections.push_str(&escape_html(&section.title));
-        sections.push_str("</h2><div class=\"rows\">");
-        for metric in &section.metrics {
-            sections.push_str("<div class=\"row\"><div class=\"label\">");
-            sections.push_str(&escape_html(&metric.label));
-            sections.push_str("</div><div class=\"metric\">");
-            sections.push_str(&escape_html(&format_metric_value(&metric.value)));
-            sections.push_str("</div></div>");
-        }
-        sections.push_str("</div></section>");
-    }
-
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{}</title>
-<style>{}</style>
-</head>
-<body>
-<main>
-<header><div><h1>{}</h1><p class="subtitle">{}</p></div><div class="badge">final report</div></header>
-<div class="summary"><div><span>Stage</span><strong>{}</strong></div><div><span>Elapsed</span><strong>{}</strong></div></div>
-<div class="sections">{}</div>
-<footer>Static Lumrik run report</footer>
-</main>
-</body>
-</html>
-"#,
-        escape_html(&snapshot.title),
-        DASHBOARD_CSS,
-        escape_html(&snapshot.title),
-        escape_html(&snapshot.subtitle),
-        escape_html(&snapshot.stage),
-        elapsed,
-        sections,
-    )
-}
-
-fn format_metric_value(value: &str) -> String {
-    if !value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-        return value.to_string();
-    }
-
-    let bytes = value.as_bytes();
-    let mut out = String::with_capacity(value.len() + value.len() / 3);
-    let mut i = 0;
-
-    while i < bytes.len() {
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                i += 1;
+            ("GET", "/status") => {
+                let body = ServerSnapshot::status_json(state)?;
+                StatusServer::write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &body,
+                )?;
             }
-            let digits = &value[start..i];
-            if digits.len() >= 4 {
-                for (j, ch) in digits.chars().enumerate() {
-                    if j > 0 && (digits.len() - j) % 3 == 0 {
-                        out.push(' ');
+            _ => StatusServer::write_response(
+                &mut stream,
+                "404 Not Found",
+                "text/plain; charset=utf-8",
+                "Not Found\n",
+            )?,
+        }
+
+        Ok(())
+    }
+}
+
+impl ServerSnapshot {
+    fn status_json<C>(state: &Arc<RwLock<C>>) -> Result<String>
+    where
+        C: ServerContent,
+    {
+        let state = state
+            .read()
+            .map_err(|_| anyhow::anyhow!("status-server state lock poisoned"))?;
+        Ok(state.server_snapshot().snapshot_json())
+    }
+}
+
+impl ServerSnapshot {
+    fn snapshot_json(&self) -> String {
+        let finished = self
+            .finished_unix_ms
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "null".to_string());
+        let public_url = ServerSnapshot::json_optional_string(self.public_url.as_deref());
+        let sections = self
+            .sections
+            .iter()
+            .map(StatusSection::section_json)
+            .collect::<Vec<_>>()
+            .join(",");
+
+        format!(
+            concat!(
+                "{{",
+                "\"title\":\"{}\",",
+                "\"subtitle\":\"{}\",",
+                "\"started_unix_ms\":{},",
+                "\"finished_unix_ms\":{},",
+                "\"stage\":\"{}\",",
+                "\"public_url\":{},",
+                "\"sections\":[{}]",
+                "}}\n"
+            ),
+            ServerSnapshot::escape_json(&self.title),
+            ServerSnapshot::escape_json(&self.subtitle),
+            self.started_unix_ms,
+            finished,
+            ServerSnapshot::escape_json(&self.stage),
+            public_url,
+            sections,
+        )
+    }
+}
+
+impl StatusSection {
+    fn section_json(&self) -> String {
+        let metrics = self
+            .metrics
+            .iter()
+            .map(|metric| {
+                format!(
+                    "{{\"label\":\"{}\",\"value\":\"{}\"}}",
+                    ServerSnapshot::escape_json(&metric.label),
+                    ServerSnapshot::escape_json(&metric.value),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"title\":\"{}\",\"metrics\":[{}]}}",
+            ServerSnapshot::escape_json(&self.title),
+            metrics,
+        )
+    }
+}
+
+impl ServerSnapshot {
+    fn json_optional_string(value: Option<&str>) -> String {
+        match value {
+            Some(value) => format!("\"{}\"", ServerSnapshot::escape_json(value)),
+            None => "null".to_string(),
+        }
+    }
+}
+
+impl StatusServer {
+    fn write_response(
+        stream: &mut TcpStream,
+        status: &str,
+        content_type: &str,
+        body: &str,
+    ) -> Result<()> {
+        let response = format!(
+            concat!(
+                "HTTP/1.1 {}\r\n",
+                "Content-Type: {}\r\n",
+                "Content-Length: {}\r\n",
+                "Connection: close\r\n",
+                "Cache-Control: no-store\r\n",
+                "\r\n",
+                "{}"
+            ),
+            status,
+            content_type,
+            body.len(),
+            body,
+        );
+
+        stream
+            .write_all(response.as_bytes())
+            .context("writing status-server response")?;
+        stream.flush().context("flushing status-server response")?;
+        Ok(())
+    }
+}
+
+impl ServerSnapshot {
+    fn escape_json(value: &str) -> String {
+        let mut out = String::with_capacity(value.len());
+        for ch in value.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                ch if ch.is_control() => {
+                    use std::fmt::Write as _;
+                    let _ = write!(out, "\\u{:04x}", ch as u32);
+                }
+                ch => out.push(ch),
+            }
+        }
+        out
+    }
+}
+
+impl ServerSnapshot {
+    pub fn snapshot_html(&self) -> String {
+        let elapsed_ms = self
+            .finished_unix_ms
+            .unwrap_or(self.started_unix_ms)
+            .saturating_sub(self.started_unix_ms);
+        let elapsed = ServerSnapshot::format_elapsed_ms(elapsed_ms);
+        let mut sections = String::new();
+        for section in &self.sections {
+            sections.push_str("<section class=\"panel\"><h2>");
+            sections.push_str(&ServerSnapshot::escape_html(&section.title));
+            sections.push_str("</h2><div class=\"rows\">");
+            for metric in &section.metrics {
+                sections.push_str("<div class=\"row\"><div class=\"label\">");
+                sections.push_str(&ServerSnapshot::escape_html(&metric.label));
+                sections.push_str("</div><div class=\"metric\">");
+                sections.push_str(&ServerSnapshot::escape_html(&ServerSnapshot::format_metric_value(&metric.value)));
+                sections.push_str("</div></div>");
+            }
+            sections.push_str("</div></section>");
+        }
+
+        format!(
+            r#"<!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{}</title>
+    <style>{}</style>
+    </head>
+    <body>
+    <main>
+    <header><div><h1>{}</h1><p class="subtitle">{}</p></div><div class="badge">final report</div></header>
+    <div class="summary"><div><span>Stage</span><strong>{}</strong></div><div><span>Elapsed</span><strong>{}</strong></div></div>
+    <div class="sections">{}</div>
+    <footer>Static Lumrik run report</footer>
+    </main>
+    </body>
+    </html>
+    "#,
+            ServerSnapshot::escape_html(&self.title),
+            DASHBOARD_CSS,
+            ServerSnapshot::escape_html(&self.title),
+            ServerSnapshot::escape_html(&self.subtitle),
+            ServerSnapshot::escape_html(&self.stage),
+            elapsed,
+            sections,
+        )
+    }
+}
+
+impl ServerSnapshot {
+    fn format_metric_value(value: &str) -> String {
+        if !value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return value.to_string();
+        }
+
+        let bytes = value.as_bytes();
+        let mut out = String::with_capacity(value.len() + value.len() / 3);
+        let mut i = 0;
+
+        while i < bytes.len() {
+            if bytes[i].is_ascii_digit() {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let digits = &value[start..i];
+                if digits.len() >= 4 {
+                    for (j, ch) in digits.chars().enumerate() {
+                        if j > 0 && (digits.len() - j) % 3 == 0 {
+                            out.push(' ');
+                        }
+                        out.push(ch);
                     }
-                    out.push(ch);
+                } else {
+                    out.push_str(digits);
                 }
             } else {
-                out.push_str(digits);
+                out.push(bytes[i] as char);
+                i += 1;
             }
-        } else {
-            out.push(bytes[i] as char);
-            i += 1;
         }
+
+        out
     }
 
-    out
-}
-
-fn format_elapsed_ms(ms: u128) -> String {
-    let total = ms / 1000;
-    let seconds = total % 60;
-    let minutes = (total / 60) % 60;
-    let hours = total / 3600;
-    format!("{hours:02}:{minutes:02}:{seconds:02}")
-}
-
-fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
+    fn format_elapsed_ms(ms: u128) -> String {
+        let total = ms / 1000;
+        let seconds = total % 60;
+        let minutes = (total / 60) % 60;
+        let hours = total / 3600;
+        format!("{hours:02}:{minutes:02}:{seconds:02}")
     }
-    out
+
+    fn escape_html(value: &str) -> String {
+        let mut out = String::with_capacity(value.len());
+        for ch in value.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '\"' => out.push_str("&quot;"),
+                '\'' => out.push_str("&#39;"),
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -409,11 +427,11 @@ pub struct MemoryStatus {
 }
 
 pub fn memory_status() -> MemoryStatus {
-    let (process_rss_mib, process_peak_rss_mib) = process_memory_mib();
+    let (process_rss_mib, process_peak_rss_mib) = MemoryStatus::process_memory_mib();
     MemoryStatus {
         process_rss_mib,
         process_peak_rss_mib,
-        system_available_mib: system_available_memory_mib(),
+        system_available_mib: MemoryStatus::system_available_memory_mib(),
     }
 }
 
@@ -448,39 +466,41 @@ pub fn public_hostname(override_hostname: Option<&str>) -> String {
     "localhost".to_string()
 }
 
-fn process_memory_mib() -> (f64, f64) {
-    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
-        return (0.0, 0.0);
-    };
-    let mut rss_kib = 0u64;
-    let mut peak_kib = 0u64;
-    for line in status.lines() {
-        if let Some(value) = parse_proc_kib(line, "VmRSS:") {
-            rss_kib = value;
-        } else if let Some(value) = parse_proc_kib(line, "VmHWM:") {
-            peak_kib = value;
+impl MemoryStatus {
+    fn process_memory_mib() -> (f64, f64) {
+        let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+            return (0.0, 0.0);
+        };
+        let mut rss_kib = 0u64;
+        let mut peak_kib = 0u64;
+        for line in status.lines() {
+            if let Some(value) = MemoryStatus::parse_proc_kib(line, "VmRSS:") {
+                rss_kib = value;
+            } else if let Some(value) = MemoryStatus::parse_proc_kib(line, "VmHWM:") {
+                peak_kib = value;
+            }
         }
+        (rss_kib as f64 / 1024.0, peak_kib as f64 / 1024.0)
     }
-    (rss_kib as f64 / 1024.0, peak_kib as f64 / 1024.0)
-}
 
-fn system_available_memory_mib() -> f64 {
-    let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") else {
-        return 0.0;
-    };
-    meminfo
-        .lines()
-        .find_map(|line| parse_proc_kib(line, "MemAvailable:"))
-        .map(|kib| kib as f64 / 1024.0)
-        .unwrap_or(0.0)
-}
+    fn system_available_memory_mib() -> f64 {
+        let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") else {
+            return 0.0;
+        };
+        meminfo
+            .lines()
+            .find_map(|line| MemoryStatus::parse_proc_kib(line, "MemAvailable:"))
+            .map(|kib| kib as f64 / 1024.0)
+            .unwrap_or(0.0)
+    }
 
-fn parse_proc_kib(line: &str, key: &str) -> Option<u64> {
-    line.strip_prefix(key)?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()
+    fn parse_proc_kib(line: &str, key: &str) -> Option<u64> {
+        line.strip_prefix(key)?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    }
 }
 
 const DASHBOARD_CSS: &str = r#"
@@ -572,20 +592,20 @@ mod tests {
         if start.port() == u16::MAX {
             return;
         }
-        let listener = bind_first_available(start, 100).expect("find a later free port");
+        let listener = StatusServer::bind_first_available(start, 100).expect("find a later free port");
         assert!(listener.local_addr().unwrap().port() > start.port());
     }
 
     #[test]
     fn metric_display_groups_large_numbers_with_spaces() {
-        assert_eq!(format_metric_value("445433421"), "445 433 421");
-        assert_eq!(format_metric_value("4843744 (7.92%)"), "4 843 744 (7.92%)");
+        assert_eq!(ServerSnapshot::format_metric_value("445433421"), "445 433 421");
+        assert_eq!(ServerSnapshot::format_metric_value("4843744 (7.92%)"), "4 843 744 (7.92%)");
         assert_eq!(
-            format_metric_value("18874162 / 3404746"),
+            ServerSnapshot::format_metric_value("18874162 / 3404746"),
             "18 874 162 / 3 404 746"
         );
-        assert_eq!(format_metric_value("932"), "932");
-        assert_eq!(format_metric_value("ZD-4631.fastq.gz"), "ZD-4631.fastq.gz");
+        assert_eq!(ServerSnapshot::format_metric_value("932"), "932");
+        assert_eq!(ServerSnapshot::format_metric_value("ZD-4631.fastq.gz"), "ZD-4631.fastq.gz");
     }
 
     #[test]
@@ -610,7 +630,7 @@ mod tests {
                 vec![StatusMetric::new("Cells", "209")],
             )],
         };
-        let json = snapshot_json(&snapshot);
+        let json = snapshot.snapshot_json();
         assert!(json.contains("Lumrik \\\"test\\\""));
         assert!(json.contains("\"label\":\"Cells\""));
         assert!(json.contains("\"value\":\"209\""));
@@ -631,7 +651,7 @@ mod tests {
                 vec![StatusMetric::new("J→C", "42 < 100")],
             )],
         };
-        let html = snapshot_html(&snapshot);
+        let html = snapshot.snapshot_html();
         assert!(html.contains("Lumrik &lt;test&gt;"));
         assert!(html.contains("status &amp; report"));
         assert!(html.contains("J→C"));

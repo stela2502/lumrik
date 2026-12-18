@@ -55,10 +55,10 @@ impl OneHotGenome {
         assert!(self.reverse.len() <= u32::MAX as usize);
         assert!(seq.len() <= u32::MAX as usize);
         let forward_start = self.forward.len() as u32;
-        self.forward.extend(seq.iter().copied().map(one_hot));
+        self.forward.extend(seq.iter().copied().map(OneHotGenome::one_hot));
         let reverse_start = self.reverse.len() as u32;
         self.reverse
-            .extend(seq.iter().rev().copied().map(complement_one_hot));
+            .extend(seq.iter().rev().copied().map(OneHotGenome::complement_one_hot));
         self.spans.push(ReferenceSpan {
             forward_start,
             reverse_start,
@@ -117,7 +117,10 @@ struct Candidate {
 
 #[derive(Debug, Clone, Copy)]
 struct VerifiedCandidate {
-    candidate: Candidate,
+    feature_index: usize,
+    query_start: isize,
+    reverse: bool,
+    hits: u32,
     score: i32,
     mismatches: u32,
 }
@@ -240,20 +243,20 @@ impl FastTagMapper {
         self.genome.push(seq);
         self.packed_features.push(OneHotSequence::from_bytes(seq));
         self.packed_reverse_features
-            .push(OneHotSequence::from_bytes(&reverse_complement(seq)));
+            .push(OneHotSequence::from_bytes(&OneHotGenome::reverse_complement(seq)));
         if seq.len() < SEED_BASES {
             return feature_index;
         }
 
         self.index_orientation(seq, feature_index, false);
-        let reverse = reverse_complement(seq);
+        let reverse = OneHotGenome::reverse_complement(seq);
         self.index_orientation(&reverse, feature_index, true);
         feature_index
     }
 
     fn index_orientation(&mut self, seq: &[u8], feature_index: usize, reverse: bool) {
         for (ref_pos, seed) in Rolling16::new(seq) {
-            let (bin_index, prefix_key, confirm) = split_seed(seed);
+            let (bin_index, prefix_key, confirm) = FastTagMapper::split_seed(seed);
             let bin = &mut self.bins[bin_index];
             let ref_pos = ref_pos as u32;
             if bin.iter().any(|e| {
@@ -354,29 +357,29 @@ impl FastTagMapper {
         let best_score = verified.iter().map(|x| x.score).max()?;
         let mut best = verified.iter().filter(|x| x.score == best_score);
         let winner = *best.next()?;
-        if best.next().is_some() || winner.candidate.hits < self.min_hits {
+        if best.next().is_some() || winner.hits < self.min_hits {
             return None;
         }
         let second_best_score = verified
             .iter()
             .filter(|x| {
-                x.candidate.feature_index != winner.candidate.feature_index
-                    || x.candidate.query_start != winner.candidate.query_start
-                    || x.candidate.reverse != winner.candidate.reverse
+                x.feature_index != winner.feature_index
+                    || x.query_start != winner.query_start
+                    || x.reverse != winner.reverse
             })
             .map(|x| x.score)
             .max();
-        let len = self.genome.spans[winner.candidate.feature_index].len as usize;
+        let len = self.genome.spans[winner.feature_index].len as usize;
         Some(FastAlignment {
-            feature_id: self.features[winner.candidate.feature_index].id,
-            feature_index: winner.candidate.feature_index,
-            query_start: winner.candidate.query_start as usize,
-            strand: if winner.candidate.reverse {
+            feature_id: self.features[winner.feature_index].id,
+            feature_index: winner.feature_index,
+            query_start: winner.query_start as usize,
+            strand: if winner.reverse {
                 AlignmentStrand::Reverse
             } else {
                 AlignmentStrand::Forward
             },
-            seed_hits: winner.candidate.hits,
+            seed_hits: winner.hits,
             score: winner.score,
             second_best_score,
             mismatches: winner.mismatches,
@@ -396,17 +399,17 @@ impl FastTagMapper {
         verified
             .into_iter()
             .map(|winner| {
-                let len = self.genome.spans[winner.candidate.feature_index].len as usize;
+                let len = self.genome.spans[winner.feature_index].len as usize;
                 FastAlignment {
-                    feature_id: self.features[winner.candidate.feature_index].id,
-                    feature_index: winner.candidate.feature_index,
-                    query_start: winner.candidate.query_start as usize,
-                    strand: if winner.candidate.reverse {
+                    feature_id: self.features[winner.feature_index].id,
+                    feature_index: winner.feature_index,
+                    query_start: winner.query_start as usize,
+                    strand: if winner.reverse {
                         AlignmentStrand::Reverse
                     } else {
                         AlignmentStrand::Forward
                     },
-                    seed_hits: winner.candidate.hits,
+                    seed_hits: winner.hits,
                     score: winner.score,
                     second_best_score: None,
                     mismatches: winner.mismatches,
@@ -457,7 +460,7 @@ impl FastTagMapper {
                 continue;
             }
 
-            let (bin_index, prefix_key, confirm) = split_seed(seed);
+            let (bin_index, prefix_key, confirm) = FastTagMapper::split_seed(seed);
             for entry in &self.bins[bin_index] {
                 if entry.prefix_key != prefix_key || entry.confirm != confirm {
                     continue;
@@ -519,7 +522,7 @@ impl FastTagMapper {
     fn discover_candidates(&self, seq: &[u8]) -> Vec<Candidate> {
         let mut candidates: Vec<Candidate> = Vec::new();
         for (query_pos, seed) in Rolling16::new(seq) {
-            let (bin_index, prefix_key, confirm) = split_seed(seed);
+            let (bin_index, prefix_key, confirm) = FastTagMapper::split_seed(seed);
             for entry in &self.bins[bin_index] {
                 if entry.prefix_key != prefix_key || entry.confirm != confirm {
                     continue;
@@ -583,17 +586,20 @@ impl FastTagMapper {
         let mut score = 0i32;
         let mut mismatches = 0u32;
         for (i, (&read_base, &reference_base)) in query.iter().zip(reference).enumerate() {
-            let read_one_hot = one_hot(read_base);
+            let read_one_hot = OneHotGenome::one_hot(read_base);
             let q = qslice.map(|x| x[i]).unwrap_or(DEFAULT_PHRED).min(60);
             if read_one_hot != 0 && read_one_hot == reference_base {
-                score += match_reward(q);
+                score += FastTagMapper::match_reward(q);
             } else {
                 mismatches += 1;
-                score -= mismatch_penalty(q);
+                score -= FastTagMapper::mismatch_penalty(q);
             }
         }
         Some(VerifiedCandidate {
-            candidate,
+            feature_index: candidate.feature_index,
+            query_start: candidate.query_start,
+            reverse: candidate.reverse,
+            hits: candidate.hits,
             score,
             mismatches,
         })
@@ -605,16 +611,16 @@ impl FastTagMapper {
         };
         let best: Vec<_> = verified.iter().filter(|x| x.score == best_score).collect();
         if best.len() != 1 {
-            let hits = best.iter().map(|x| x.candidate.hits).max().unwrap_or(0);
+            let hits = best.iter().map(|x| x.hits).max().unwrap_or(0);
             let mut feature_ids: Vec<_> = best
                 .iter()
-                .map(|x| self.features[x.candidate.feature_index].id)
+                .map(|x| self.features[x.feature_index].id)
                 .collect();
             feature_ids.sort_unstable();
             feature_ids.dedup();
             return MapStatus::Tie { hits, feature_ids };
         }
-        let c = best[0].candidate;
+        let c = best[0];
         MapStatus::Hit {
             feature_id: self.features[c.feature_index].id,
             feature_index: c.feature_index,
@@ -623,15 +629,20 @@ impl FastTagMapper {
     }
 }
 
+impl FastTagMapper {
 #[inline]
 fn match_reward(q: u8) -> i32 {
     2 + i32::from(q) / 20
 }
+}
+impl FastTagMapper {
 #[inline]
 fn mismatch_penalty(q: u8) -> i32 {
     2 + i32::from(q) / 5
 }
+}
 
+impl OneHotGenome {
 #[inline]
 fn one_hot(base: u8) -> u8 {
     match base {
@@ -642,6 +653,8 @@ fn one_hot(base: u8) -> u8 {
         _ => 0,
     }
 }
+}
+impl OneHotGenome {
 #[inline]
 fn complement_one_hot(base: u8) -> u8 {
     match base {
@@ -652,22 +665,27 @@ fn complement_one_hot(base: u8) -> u8 {
         _ => 0,
     }
 }
-fn reverse_complement(seq: &[u8]) -> Vec<u8> {
-    seq.iter()
-        .rev()
-        .map(|&b| match b {
-            b'A' | b'a' => b'T',
-            b'C' | b'c' => b'G',
-            b'G' | b'g' => b'C',
-            b'T' | b't' => b'A',
-            _ => b'N',
-        })
-        .collect()
+}
+impl OneHotGenome {
+    fn reverse_complement(seq: &[u8]) -> Vec<u8> {
+        seq.iter()
+            .rev()
+            .map(|&b| match b {
+                b'A' | b'a' => b'T',
+                b'C' | b'c' => b'G',
+                b'G' | b'g' => b'C',
+                b'T' | b't' => b'A',
+                _ => b'N',
+            })
+            .collect()
+    }
 }
 
-fn split_seed(seed: u32) -> (usize, u8, u16) {
-    let first_8 = (seed >> 16) as u16;
-    ((first_8 >> 8) as usize, first_8 as u8, seed as u16)
+impl FastTagMapper {
+    fn split_seed(seed: u32) -> (usize, u8, u16) {
+        let first_8 = (seed >> 16) as u16;
+        ((first_8 >> 8) as usize, first_8 as u8, seed as u16)
+    }
 }
 
 struct Rolling16<'a> {
@@ -714,6 +732,7 @@ impl Iterator for Rolling16<'_> {
     }
 }
 
+impl FastTagMapper {
 pub(crate) fn encode_8mer(seq: &[u8]) -> Option<u16> {
     if seq.len() != 8 {
         return None;
@@ -726,6 +745,7 @@ pub(crate) fn encode_8mer(seq: &[u8]) -> Option<u16> {
         word = (word << 2) | u16::from(IntToDna::encode_binary(base).ok()?);
     }
     Some(word)
+}
 }
 
 #[cfg(test)]
@@ -755,6 +775,6 @@ mod tests {
     }
     #[test]
     fn quality_changes_mismatch_score() {
-        assert!(mismatch_penalty(40) > mismatch_penalty(5));
+        assert!(FastTagMapper::mismatch_penalty(40) > FastTagMapper::mismatch_penalty(5));
     }
 }

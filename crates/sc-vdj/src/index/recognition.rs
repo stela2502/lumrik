@@ -21,6 +21,7 @@ pub struct RecognitionIndex {
     pub index: DegenerateIndex<N, EdgeDirection>,
     pub stats: RecognitionStats,
 }
+impl RecognitionIndex {
 fn concrete(w: &[u8]) -> bool { w.iter().all(|b| matches!(*b,b'A'|b'C'|b'G'|b'T')) }
 fn flank(s: &VdjSegment) -> &[u8] {
     match s.kind {
@@ -29,13 +30,14 @@ fn flank(s: &VdjSegment) -> &[u8] {
         _ => &[],
     }
 }
+}
 impl RecognitionIndex {
     pub(super) fn build(segments: &[VdjSegment]) -> Self {
         let mut builder = Builder::<N, EdgeDirection>::new(BuildConfig { min_information_bits: 40.0, max_merge_positions: 12 });
         let mut unique = BTreeSet::new();
         for s in segments {
             let direction = match s.kind { SegmentKind::V => EdgeDirection::Prefix, SegmentKind::J => EdgeDirection::Suffix, _ => continue };
-            for w in flank(s).windows(N).filter(|w| concrete(w)) {
+            for w in RecognitionIndex::flank(s).windows(N).filter(|w| RecognitionIndex::concrete(w)) {
                 let seq = OneHotSequence::from_bytes(w);
                 if unique.insert((direction, seq.window::<N>(0).unwrap().bits())) { builder.add(direction, &seq); }
             }
@@ -70,17 +72,17 @@ impl RecognitionIndex {
         println!("source\tedge\tretained\tmutations\tqueries\taccepted\tcorrect_direction\tboundary_within_3");
         for chain in Chain::ALL {
             for (kind,direction) in [(SegmentKind::V,EdgeDirection::Prefix),(SegmentKind::J,EdgeDirection::Suffix)] {
-                let refs: Vec<_> = segments.iter().filter(|s| s.chain == chain && s.kind == kind && flank(s).len() >= N).collect();
+                let refs: Vec<_> = segments.iter().filter(|s| s.chain == chain && s.kind == kind && RecognitionIndex::flank(s).len() >= N).collect();
                 if refs.is_empty() { continue; }
                 for retained in [16,20,24,28,32] {
                     for mutations in [0,2] {
                         let (mut n,mut accepted,mut correct,mut boundary) = (0,0,0,0);
                         for _ in 0..per_locus {
-                            let a = flank(refs[rng.pick(refs.len())]);
+                            let a = RecognitionIndex::flank(refs[rng.pick(refs.len())]);
                             let trim = rng.pick((a.len()-retained+1).min(9));
                             let start = if kind == SegmentKind::V { a.len()-trim-retained } else { trim };
                             let mut edge = a[start..start+retained].to_vec();
-                            if !concrete(&edge) { continue; }
+                            if !RecognitionIndex::concrete(&edge) { continue; }
                             let mut positions = BTreeSet::new();
                             while positions.len() < mutations { positions.insert(rng.pick(retained)); }
                             for i in positions { edge[i] = b"ACGT"[(b"ACGT".iter().position(|&x| x==edge[i]).unwrap()+1)%4]; }
@@ -112,7 +114,7 @@ impl RecognitionIndex {
             for (name, seq) in &chromosomes {
                 let len = seq.len()-79;
                 if p >= len { p -= len; continue; }
-                if !segments.iter().any(|s| &s.chromosome == *name && p < s.end as usize && p+80 >= s.start as usize) && concrete(&seq[p..p+80]) {
+                if !segments.iter().any(|s| &s.chromosome == *name && p < s.end as usize && p+80 >= s.start as usize) && RecognitionIndex::concrete(&seq[p..p+80]) {
                     n += 1; hits += self.recognizes(&seq[p..p+80]) as usize;
                     if benchmark > 0 { samples.push(seq[p..p+80].to_vec()); }
                 }

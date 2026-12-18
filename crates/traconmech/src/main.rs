@@ -10,8 +10,8 @@ use clap::{Args, Parser, Subcommand};
 use hmm::{CategoricalEmission, Hmm, StateId};
 use ommverse::Ommverse;
 use rayon::prelude::*;
-use sc_analysis::cli::{AnalysisCli, run_analysis};
-use sc_analysis::{AnalysisConfig, SingleCellData, analyze_exon_matrix};
+use sc_analysis::cli::AnalysisCli;
+use sc_analysis::{AnalysisConfig, SingleCellData};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -344,7 +344,7 @@ struct GeneLocus {
 fn main() -> Result<()> {
     let cli = match App::parse().mode {
         Mode::Analysis(args) => {
-            return run_analysis(args);
+            return args.run();
         }
         Mode::InspectResults(args) => {
             return inspect_results(&args);
@@ -869,7 +869,7 @@ fn main() -> Result<()> {
             100.0 * config.holdout_fraction
         );
         println!("  analysis output: {}", config.output_dir.display());
-        let (data, summary) = analyze_exon_matrix(exon_path, &config)?;
+        let (data, summary) = SingleCellData::analyze_exon_matrix(exon_path, &config)?;
         println!(
             "  matrix: {} genes x {} cells; variable genes: {}; over-clusters: {}; merged clusters: {}; pseudo-deep holdout: {} cells",
             summary.input_features,
@@ -1082,13 +1082,13 @@ fn run_lights(
         }
 
         for i in chr_begin..chr_end {
-            let center = gene_midpoint(&mapped[i].1);
+            let center = mapped[i].1.gene_midpoint();
             let mut candidates = Vec::<(u64, usize)>::new();
             for j in chr_begin..chr_end {
                 if i == j {
                     continue;
                 }
-                let distance = center.abs_diff(gene_midpoint(&mapped[j].1));
+                let distance = center.abs_diff(mapped[j].1.gene_midpoint());
                 candidates.push((distance, j));
             }
             candidates.sort_unstable_by_key(|&(distance, j)| (distance, j));
@@ -1200,8 +1200,10 @@ fn run_lights(
     Ok(())
 }
 
-fn gene_midpoint(locus: &GeneLocus) -> u64 {
-    locus.start as u64 + (locus.end as u64 - locus.start as u64) / 2
+impl GeneLocus {
+    fn gene_midpoint(&self) -> u64 {
+        self.start as u64 + (self.end as u64 - self.start as u64) / 2
+    }
 }
 
 fn light_agreement(a: &[f64], b: &[f64], on_fraction: f64) -> f64 {
@@ -1929,16 +1931,18 @@ struct DistanceHmmResult {
     posterior: Vec<f64>,
 }
 
-fn genomic_gap(left: &HmmSegment, right: &HmmSegment) -> u64 {
-    if left.chromosome != right.chromosome {
-        return 0;
-    }
-    if right.start >= left.end {
-        (right.start - left.end) as u64
-    } else if left.start >= right.end {
-        (left.start - right.end) as u64
-    } else {
-        0
+impl HmmSegment {
+    fn genomic_gap(&self, right: &HmmSegment) -> u64 {
+        if self.chromosome != right.chromosome {
+            return 0;
+        }
+        if right.start >= self.end {
+            (right.start - self.end) as u64
+        } else if self.start >= right.end {
+            (self.start - right.end) as u64
+        } else {
+            0
+        }
     }
 }
 
@@ -1946,7 +1950,7 @@ fn median_positive_gap(segments: &[HmmSegment]) -> f64 {
     let mut gaps = segments
         .windows(2)
         .filter(|w| w[0].chromosome == w[1].chromosome)
-        .map(|w| genomic_gap(&w[0], &w[1]))
+        .map(|w| w[0].genomic_gap(&w[1]))
         .filter(|&d| d > 0)
         .collect::<Vec<_>>();
     if gaps.is_empty() {
@@ -2021,7 +2025,7 @@ fn infer_distance_aware(
         for i in begin + 1..end {
             let tr = distance_transition(
                 base_transition,
-                genomic_gap(&segments[i - 1], &segments[i]) as f64,
+                segments[i - 1].genomic_gap(&segments[i]) as f64,
                 reference_gap_bp,
             );
             for dst in 0..2 {
@@ -2044,7 +2048,7 @@ fn infer_distance_aware(
         for i in (begin..end - 1).rev() {
             let tr = distance_transition(
                 base_transition,
-                genomic_gap(&segments[i], &segments[i + 1]) as f64,
+                segments[i].genomic_gap(&segments[i + 1]) as f64,
                 reference_gap_bp,
             );
             for src in 0..2 {

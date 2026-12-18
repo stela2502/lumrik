@@ -21,21 +21,23 @@ pub fn finish() -> std::io::Result<()> {
     }
     Ok(())
 }
+impl Report {
 fn line(r: &mut Report, id: Option<EvidenceId>, event: &str, decision: &str, detail: &str) {
     let key = id.map(|i| format!("{}:{}", i.flush, i.entry)).unwrap_or_default();
     if let Err(e) = writeln!(r.writer, "{event}\t{key}\t{decision}\t{}", detail.replace(['\t', '\n', '\r'], " ")) { r.error = Some(e); }
+}
 }
 pub(crate) fn record(cell: u64, id: Option<EvidenceId>, decision: &str, detail: impl FnOnce() -> String) {
     if !ACTIVE.load(Ordering::Relaxed) { return; }
     if let Some(r) = REPORT.lock().unwrap().as_mut() {
         if r.cell != cell { return; }
         if let Some(id) = id { r.ids.insert(id); }
-        line(r, id, "bam", decision, &detail());
+        Report::line(r, id, "bam", decision, &detail());
     }
 }
 pub(crate) fn event(id: EvidenceId, event: &str, decision: &str, detail: impl FnOnce() -> String) {
     if !ACTIVE.load(Ordering::Relaxed) { return; }
     if let Some(r) = REPORT.lock().unwrap().as_mut() {
-        if r.ids.contains(&id) { line(r, Some(id), event, decision, &detail()); }
+        if r.ids.contains(&id) { Report::line(r, Some(id), event, decision, &detail()); }
     }
 }

@@ -14,8 +14,8 @@ use crate::{FeatureIndex, MatrixValueType, Scdata};
 
 use run_stats::RunStats;
 
-pub struct QuantData {
-    data: HashMap<String, Scdata>,
+pub struct QuantData<K = String, T = Scdata> {
+    data: HashMap<K, T>,
 }
 
 #[derive(Debug, Clone)]
@@ -437,5 +437,53 @@ impl QuantData {
     /// Return true if all quantification matrices match.
     pub fn equals(&self, other: &Self) -> bool {
         self.compare(other).is_ok()
+    }
+}
+
+/// Heterogeneous evidence bundles use application-defined keys. Existing matrix
+/// bundles retain their concrete storage and matrix-specific API.
+impl<K: Eq + std::hash::Hash + std::fmt::Debug> QuantData<K, Box<dyn crate::ErasedCollector>> {
+    pub fn empty_collectors() -> Self { Self { data: HashMap::new() } }
+
+    pub fn register<C: crate::DataCollector<MergeReport = RunStats> + 'static>(
+        &mut self, key: K, collector: C,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.data.contains_key(&key), "duplicate collector key: {key:?}");
+        self.data.insert(key, Box::new(collector));
+        Ok(())
+    }
+
+    pub fn collector<C: 'static>(&self, key: &K) -> Option<&C> {
+        self.data.get(key)?.as_ref().as_any().downcast_ref()
+    }
+
+    pub fn collector_mut<C: 'static>(&mut self, key: &K) -> Option<&mut C> {
+        self.data.get_mut(key)?.as_mut().as_any_mut().downcast_mut()
+    }
+
+    pub fn merge_collectors(&mut self, other: Self) -> anyhow::Result<RunStats> {
+        // Validate the entire incoming schema before mutating any dataset.
+        anyhow::ensure!(self.data.len() == other.data.len(), "collector schema size mismatch");
+        for (key, incoming) in &other.data {
+            let local = self.data.get(key)
+                .ok_or_else(|| anyhow::anyhow!("missing collector key: {key:?}"))?;
+            anyhow::ensure!(local.as_ref().as_any().type_id() == incoming.as_ref().as_any().type_id(),
+                "incompatible collector type for {key:?}");
+        }
+        let mut stats = RunStats::new(None, 0.0, 0);
+        for (key, incoming) in other.data {
+            let local = self.data.get_mut(&key).expect("validated collector key");
+            stats.merge(&local.merge_boxed(incoming)?);
+        }
+        Ok(stats)
+    }
+}
+
+impl<K: Eq + std::hash::Hash + std::fmt::Debug + Send> crate::DataCollector
+    for QuantData<K, Box<dyn crate::ErasedCollector>>
+{
+    type MergeReport = RunStats;
+    fn merge(&mut self, other: Self) -> anyhow::Result<RunStats> {
+        self.merge_collectors(other)
     }
 }

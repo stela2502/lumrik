@@ -262,6 +262,7 @@ dependencies = [
  "run_stats",
  "rust-htslib",
  "sc-beacon",
+ "sc-simulate",
  "sc_primer",
  "scdata",
  "serde",
@@ -792,7 +793,6 @@ name = "data_table"
 version = "1.5.3"
 dependencies = [
  "anyhow",
- "clap",
  "csv",
  "ndarray 0.16.1",
  "ordered-float",
@@ -1065,15 +1065,6 @@ dependencies = [
  "crc32fast",
  "miniz_oxide",
  "zlib-rs",
-]
-
-[[package]]
-name = "float-cmp"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
-dependencies = [
- "num-traits",
 ]
 
 [[package]]
@@ -1374,14 +1365,11 @@ version = "1.5.3"
 dependencies = [
  "anyhow",
  "bincode",
- "clap",
  "flate2",
  "int-to-dna",
  "int-to-prot",
- "lumrik_clap",
  "scdata",
  "serde",
- "zstd",
 ]
 
 [[package]]
@@ -1727,7 +1715,6 @@ dependencies = [
 name = "int-to-dna"
 version = "1.5.3"
 dependencies = [
- "clap",
  "int-to-prot",
  "onehot_dna",
 ]
@@ -2023,6 +2010,14 @@ dependencies = [
  "scoped-tls",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "lumrik-audit"
+version = "1.5.3"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2325,12 +2320,6 @@ dependencies = [
  "memchr",
  "minimal-lexical",
 ]
-
-[[package]]
-name = "normalize-line-endings"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61807f77802ff30975e01f4f071c8ba10c022052f98b3294119f3e615d13e5be"
 
 [[package]]
 name = "npyz"
@@ -2708,10 +2697,7 @@ checksum = "ada8f2932f28a27ee7b70dd6c1c39ea0675c55a36879ab92f3a715eaa1e63cfe"
 dependencies = [
  "anstyle",
  "difflib",
- "float-cmp",
- "normalize-line-endings",
  "predicates-core",
- "regex",
 ]
 
 [[package]]
@@ -3275,7 +3261,9 @@ dependencies = [
  "clap",
  "lumrik_clap",
  "ommverse",
+ "rayon",
  "rust-htslib",
+ "sc-simulate",
  "snp-index",
 ]
 
@@ -3323,6 +3311,7 @@ name = "sc-vdj"
 version = "1.5.3"
 dependencies = [
  "anyhow",
+ "bam_tide",
  "base64",
  "bincode",
  "clap",
@@ -3333,13 +3322,13 @@ dependencies = [
  "gtf_splice_index",
  "imgt",
  "int-to-dna",
- "lumrik-status",
  "lumrik_clap",
  "onehot_dna",
  "rayon",
  "reference_curator",
  "run_stats",
  "rust-htslib",
+ "sc-simulate",
  "sc_primer",
  "scdata",
  "serde",
@@ -3363,16 +3352,12 @@ name = "sc_primer"
 version = "1.5.3"
 dependencies = [
  "anyhow",
- "assert_cmd",
  "clap",
- "fast_tag_mapper",
  "flate2",
  "int-to-dna",
  "lumrik_clap",
  "onehot_dna",
- "predicates",
  "pretty_assertions",
- "run_stats",
  "serde",
 ]
 
@@ -3381,11 +3366,9 @@ name = "scdata"
 version = "1.5.3"
 dependencies = [
  "anyhow",
- "clap",
  "flate2",
  "int-to-dna",
  "rayon",
- "regex",
  "run_stats",
  "sc_anndata",
  "sprs",
@@ -4547,31 +4530,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zstd"
-version = "0.13.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
-dependencies = [
- "zstd-safe",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "7.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
-dependencies = [
- "zstd-sys",
-]
-
-[[package]]
-name = "zstd-sys"
-version = "2.2.0+zstd.1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
-dependencies = [
- "cc",
- "pkg-config",
-]

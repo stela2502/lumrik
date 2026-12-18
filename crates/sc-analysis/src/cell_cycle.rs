@@ -15,26 +15,28 @@ pub struct CellCycleScores {
     pub g2m_matched: usize,
 }
 
-pub fn score(data: &SingleCellData) -> Result<CellCycleScores> {
-    let lookup: std::collections::HashSet<&str> = data.features.iter().map(String::as_str).collect();
-    let s: Vec<_> = S.split_whitespace().filter(|g| lookup.contains(*g)).collect();
-    let g2m: Vec<_> = G2M.split_whitespace().filter(|g| lookup.contains(*g)).collect();
-    ensure!(!s.is_empty() && !g2m.is_empty(), "insufficient cell-cycle genes: S={}/{}, G2M={}/{}", s.len(), 43, g2m.len(), 54);
-    let mut modules = BTreeMap::new();
-    for gene in &s { modules.insert((*gene).to_string(), 1); }
-    for gene in &g2m { modules.insert((*gene).to_string(), 2); }
-    let result = data.module_score(&modules)?;
-    let s_index = result.ids.iter().position(|id| *id == 1).expect("S module");
-    let g_index = result.ids.iter().position(|id| *id == 2).expect("G2M module");
-    let mut s_scores = Vec::with_capacity(result.scores.len());
-    let mut g_scores = Vec::with_capacity(result.scores.len());
-    let mut phase = Vec::with_capacity(result.scores.len());
-    for row in &result.scores {
-        let (a,b) = (row[s_index], row[g_index]);
-        s_scores.push(a); g_scores.push(b);
-        phase.push(if a < 0.0 && b < 0.0 { "G1" } else if a > b { "S" } else { "G2M" }.to_string());
+impl SingleCellData {
+    pub fn score_cell_cycle(&self) -> Result<CellCycleScores> {
+        let lookup: std::collections::HashSet<&str> = self.features.iter().map(String::as_str).collect();
+        let s: Vec<_> = S.split_whitespace().filter(|g| lookup.contains(*g)).collect();
+        let g2m: Vec<_> = G2M.split_whitespace().filter(|g| lookup.contains(*g)).collect();
+        ensure!(!s.is_empty() && !g2m.is_empty(), "insufficient cell-cycle genes: S={}/{}, G2M={}/{}", s.len(), 43, g2m.len(), 54);
+        let mut modules = BTreeMap::new();
+        for gene in &s { modules.insert((*gene).to_string(), 1); }
+        for gene in &g2m { modules.insert((*gene).to_string(), 2); }
+        let result = self.module_score(&modules)?;
+        let s_index = result.ids.iter().position(|id| *id == 1).expect("S module");
+        let g_index = result.ids.iter().position(|id| *id == 2).expect("G2M module");
+        let mut s_scores = Vec::with_capacity(result.scores.len());
+        let mut g_scores = Vec::with_capacity(result.scores.len());
+        let mut phase = Vec::with_capacity(result.scores.len());
+        for row in &result.scores {
+            let (a,b) = (row[s_index], row[g_index]);
+            s_scores.push(a); g_scores.push(b);
+            phase.push(if a < 0.0 && b < 0.0 { "G1" } else if a > b { "S" } else { "G2M" }.to_string());
+        }
+        Ok(CellCycleScores { s: s_scores, g2m: g_scores, phase, s_matched: s.len(), g2m_matched: g2m.len() })
     }
-    Ok(CellCycleScores { s: s_scores, g2m: g_scores, phase, s_matched: s.len(), g2m_matched: g2m.len() })
 }
 
 #[cfg(test)]

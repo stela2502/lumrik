@@ -83,8 +83,8 @@ impl Ommverse {
             });
         }
 
-        report.feature_lengths = distribution_summary(&feature_lengths);
-        report.inter_feature_gaps = distribution_summary(&inter_feature_gaps);
+        report.feature_lengths = DistributionSummary::distribution_summary(&feature_lengths);
+        report.inter_feature_gaps = DistributionSummary::distribution_summary(&inter_feature_gaps);
 
         examples.sort_by(|a, b| a.accession.cmp(&b.accession));
         let mut train = Vec::with_capacity((examples.len() + 1) / 2);
@@ -181,8 +181,8 @@ impl Ommverse {
                 feature_segments: ranges.len(),
             });
         }
-        report.feature_lengths = distribution_summary(&feature_lengths);
-        report.inter_feature_gaps = distribution_summary(&inter_feature_gaps);
+        report.feature_lengths = DistributionSummary::distribution_summary(&feature_lengths);
+        report.inter_feature_gaps = DistributionSummary::distribution_summary(&inter_feature_gaps);
         examples.sort_by(|a, b| a.accession.cmp(&b.accession));
         let (mut train, mut test) = (Vec::new(), Vec::new());
         for (index, example) in examples.into_iter().enumerate() {
@@ -223,7 +223,7 @@ impl Ommverse {
         let partials: Result<Vec<FeatureEvaluation>> = examples
             .par_iter()
             .map(|example| {
-                let observations = aa_observations(&example.sequence)?;
+                let observations = AaModelVault::aa_observations(&example.sequence)?;
                 let predicted: Vec<bool> = hmm
                     .infer(&observations)?
                     .viterbi()
@@ -231,13 +231,13 @@ impl Ommverse {
                     .map(|s| s.0 == 2)
                     .collect();
                 let mut report = FeatureEvaluation::default();
-                accumulate_evaluation(&mut report, &predicted, example);
+                FeatureEvaluation::accumulate_evaluation(&mut report, &predicted, example);
                 Ok(report)
             })
             .collect();
         Ok(partials?
             .into_iter()
-            .fold(FeatureEvaluation::default(), merge_feature_evaluation))
+            .fold(FeatureEvaluation::default(), FeatureEvaluation::merge_feature_evaluation))
     }
 
     /// Train a supervised four-state exact-amino-acid feature HMM.
@@ -277,7 +277,7 @@ impl Ommverse {
             if example.sequence.is_empty() {
                 continue;
             }
-            let states = feature_context_states(&example.truth, flank_width);
+            let states = AaModelVault::feature_context_states(&example.truth, flank_width);
             initial[states[0]] += 1.0;
             for pos in 0..example.sequence.len() {
                 let state = states[pos];
@@ -292,7 +292,7 @@ impl Ommverse {
                 }
             }
         }
-        normalize_array(&mut initial);
+        AaModelVault::normalize_array(&mut initial);
         for row in 0..4 {
             let sum: f64 = transition[row * 4..row * 4 + 4].iter().sum();
             if sum == 0.0 {
@@ -303,7 +303,7 @@ impl Ommverse {
             }
         }
         for row in &mut emission {
-            normalize_array(row);
+            AaModelVault::normalize_array(row);
         }
         Ok(ExactAaFeatureModel {
             feature: corpus.feature,
@@ -323,7 +323,7 @@ impl Ommverse {
         let partials: Result<Vec<FeatureEvaluation>> = examples
             .par_iter()
             .map(|example| {
-                let observations = aa_observations(&example.sequence)?;
+                let observations = AaModelVault::aa_observations(&example.sequence)?;
                 let predicted: Vec<bool> = hmm
                     .infer(&observations)?
                     .viterbi()
@@ -331,13 +331,13 @@ impl Ommverse {
                     .map(|s| s.0 == 2)
                     .collect();
                 let mut report = FeatureEvaluation::default();
-                accumulate_evaluation(&mut report, &predicted, example);
+                FeatureEvaluation::accumulate_evaluation(&mut report, &predicted, example);
                 Ok(report)
             })
             .collect();
         Ok(partials?
             .into_iter()
-            .fold(FeatureEvaluation::default(), merge_feature_evaluation))
+            .fold(FeatureEvaluation::default(), FeatureEvaluation::merge_feature_evaluation))
     }
 
     /// Apply a frozen model to every reconstructable protein that has no curated
@@ -363,10 +363,10 @@ impl Ommverse {
                 }
             };
             report.reconstructed_proteins += 1;
-            let observations = aa_observations(&sequence)?;
+            let observations = AaModelVault::aa_observations(&sequence)?;
             let result = hmm.infer(&observations)?;
             let predicted: Vec<bool> = result.viterbi().iter().map(|s| s.0 == 2).collect();
-            let segments = bool_segments(&predicted);
+            let segments = AaModelVault::bool_segments(&predicted);
             if !segments.is_empty() {
                 report.predicted_feature_proteins += 1;
                 report.predicted_segments += segments.len();
@@ -421,7 +421,7 @@ impl Ommverse {
             if example.sequence.is_empty() {
                 continue;
             }
-            let states = feature_context_states(&example.truth, flank_width);
+            let states = AaModelVault::feature_context_states(&example.truth, flank_width);
             initial[states[0]] += 1.0;
             for pos in 0..example.sequence.len() {
                 let state = states[pos];
@@ -437,7 +437,7 @@ impl Ommverse {
                 }
             }
         }
-        normalize_array(&mut initial);
+        AaModelVault::normalize_array(&mut initial);
         for row in 0..4 {
             let sum: f64 = transition[row * 4..row * 4 + 4].iter().sum();
             if sum == 0.0 {
@@ -448,7 +448,7 @@ impl Ommverse {
             }
         }
         for row in &mut emission {
-            normalize_slice(row);
+            AaModelVault::normalize_slice(row);
         }
         Ok(ChemistryFeatureModel {
             feature: corpus.feature,
@@ -469,7 +469,7 @@ impl Ommverse {
         let partials: Result<Vec<FeatureEvaluation>> = examples
             .par_iter()
             .map(|example| {
-                let observations = chemistry_observations(&example.sequence, &model.categories)?;
+                let observations = AaModelVault::chemistry_observations(&example.sequence, &model.categories)?;
                 let predicted: Vec<bool> = hmm
                     .infer(&observations)?
                     .viterbi()
@@ -477,13 +477,13 @@ impl Ommverse {
                     .map(|s| s.0 == 2)
                     .collect();
                 let mut report = FeatureEvaluation::default();
-                accumulate_evaluation(&mut report, &predicted, example);
+                FeatureEvaluation::accumulate_evaluation(&mut report, &predicted, example);
                 Ok(report)
             })
             .collect();
         Ok(partials?
             .into_iter()
-            .fold(FeatureEvaluation::default(), merge_feature_evaluation))
+            .fold(FeatureEvaluation::default(), FeatureEvaluation::merge_feature_evaluation))
     }
 
     /// Build a supervised membrane-architecture corpus.
@@ -621,12 +621,12 @@ impl Ommverse {
                 }
             }
         }
-        normalize_slice(&mut initial);
+        AaModelVault::normalize_slice(&mut initial);
         for row in 0..n {
-            normalize_slice(&mut transition[row * n..(row + 1) * n]);
+            AaModelVault::normalize_slice(&mut transition[row * n..(row + 1) * n]);
         }
         for row in &mut emission {
-            normalize_slice(row);
+            AaModelVault::normalize_slice(row);
         }
         Ok(ExactAaTopologyModel {
             initial,
@@ -680,12 +680,12 @@ impl Ommverse {
                 }
             }
         }
-        normalize_slice(&mut initial);
+        AaModelVault::normalize_slice(&mut initial);
         for row in 0..n {
-            normalize_slice(&mut transition[row * n..(row + 1) * n]);
+            AaModelVault::normalize_slice(&mut transition[row * n..(row + 1) * n]);
         }
         for row in &mut emission {
-            normalize_slice(row);
+            AaModelVault::normalize_slice(row);
         }
         Ok(ChemistryTopologyModel {
             categories,
@@ -701,8 +701,8 @@ impl Ommverse {
         examples: &[TopologyTrainingExample],
     ) -> Result<TopologyEvaluation> {
         let hmm = model.hmm()?;
-        evaluate_topology(examples, |example| {
-            let observations = aa_observations(&example.sequence)?;
+        TopologyEvaluation::evaluate_topology(examples, |example| {
+            let observations = AaModelVault::aa_observations(&example.sequence)?;
             Ok(hmm
                 .infer(&observations)?
                 .viterbi()
@@ -718,8 +718,8 @@ impl Ommverse {
         examples: &[TopologyTrainingExample],
     ) -> Result<TopologyEvaluation> {
         let hmm = model.hmm()?;
-        evaluate_topology(examples, |example| {
-            let observations = chemistry_observations(&example.sequence, &model.categories)?;
+        TopologyEvaluation::evaluate_topology(examples, |example| {
+            let observations = AaModelVault::chemistry_observations(&example.sequence, &model.categories)?;
             Ok(hmm
                 .infer(&observations)?
                 .viterbi()

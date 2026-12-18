@@ -202,7 +202,7 @@ impl Ommverse {
         for (i, p) in self.proteins.iter().enumerate() {
             for identifier in &p.identifiers {
                 self.protein_by_accession.entry(identifier.clone()).or_insert(i);
-                self.protein_by_accession.entry(strip_version(identifier).to_owned()).or_insert(i);
+                self.protein_by_accession.entry(Ommverse::strip_version(identifier).to_owned()).or_insert(i);
             }
             self.protein_by_accession.entry(p.accession.clone()).or_insert(i);
             for &tx_id in &p.transcript_ids {

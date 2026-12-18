@@ -81,11 +81,11 @@ impl GeneExonCatalog {
         transcripts: impl IntoIterator<Item = &'a Transcript>,
     ) -> UmiTranscriptMatch {
         let n = self.units.len();
-        if (0..n.saturating_sub(1)).any(|i| mask_bit(observed, 2 * i + 1)) {
+        if (0..n.saturating_sub(1)).any(|i| GeneExonCatalog::mask_bit(observed, 2 * i + 1)) {
             return UmiTranscriptMatch::Intronic;
         }
-        let first = (0..n).find(|&i| mask_bit(observed, 2 * i));
-        let last = (0..n).rfind(|&i| mask_bit(observed, 2 * i));
+        let first = (0..n).find(|&i| GeneExonCatalog::mask_bit(observed, 2 * i));
+        let last = (0..n).rfind(|&i| GeneExonCatalog::mask_bit(observed, 2 * i));
         let (Some(first), Some(last)) = (first, last) else {
             return UmiTranscriptMatch::Novel(observed.clone());
         };
@@ -96,7 +96,7 @@ impl GeneExonCatalog {
         for tx in transcripts {
             let reference = self.transcript_mask(tx);
             let differences = (first..=last)
-                .filter(|&i| mask_bit(observed, 2 * i) != mask_bit(&reference, 2 * i))
+                .filter(|&i| GeneExonCatalog::mask_bit(observed, 2 * i) != GeneExonCatalog::mask_bit(&reference, 2 * i))
                 .count();
             if best.is_none_or(|(score, id)| (differences, tx.id) < (score, id)) {
                 best = Some((differences, tx.id));
@@ -109,12 +109,14 @@ impl GeneExonCatalog {
     }
 }
 
+impl GeneExonCatalog {
 fn mask_bit(mask: &ExonMask, bit: usize) -> bool {
     match mask {
         ExonMask::Small(value) => bit < 64 && (value & (1u64 << bit)) != 0,
         ExonMask::Large(words) => words.get(bit / 64)
             .is_some_and(|value| value & (1u64 << (bit % 64)) != 0),
     }
+}
 }
 
 #[cfg(test)]

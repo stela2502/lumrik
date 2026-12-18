@@ -14,16 +14,14 @@ mod tree;
 mod reference_models;
 
 pub use clone_data::CloneData;
-pub use clone_data::translate_imgt_alignment;
 pub use encoder::OneHotEncoder;
 pub use family::{
     AlignedCell, CellReceptor, Family, FamilyConfig, ReceptorSystem, FamilyMutationReport, IndelEvent, LightClone,
-    LightMember, MutationMeasurement, Receptor, SharedHcMutationReport, align_fragment,
-    project_observed_bases, reconstruct_substitutions,
+    LightMember, MutationMeasurement, Receptor, SharedHcMutationReport,
 };
 pub use pca::PcaModel;
 pub use reference_models::{ReferenceModelEntry, ReferenceModels};
-pub use tree::{MstTree, rooted_categorical_hex, rooted_continuous_hex};
+pub use tree::MstTree;
 
 use ndarray::Array2;
 use std::error::Error;

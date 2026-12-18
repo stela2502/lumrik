@@ -8,7 +8,7 @@ use lumrik_clap::{ReadableFile, OutputFile};
 use flate2::Compression;
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
-use sc_te::convert_ucsc_rmsk_to_gtf;
+use sc_te::RmskConversionSummary;
 
 #[derive(Debug, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
@@ -43,7 +43,7 @@ fn main() -> Result<()> {
             output.prepare()?;
             let reader = open_reader(&input)?;
             let writer = open_writer(&output)?;
-            let summary = convert_ucsc_rmsk_to_gtf(reader, writer)?;
+            let summary = RmskConversionSummary::convert_ucsc_rmsk_to_gtf(reader, writer)?;
             eprintln!(
                 "converted {} UCSC RepeatMasker rows to {} GTF rows: {}",
                 summary.input_rows,

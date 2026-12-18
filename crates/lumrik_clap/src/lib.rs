@@ -219,6 +219,7 @@ impl SingleCellFormat {
     }
 }
 
+impl SingleCellFormat {
 fn classify_single_cell(path: &Path, input: bool) -> Result<SingleCellFormat, String> {
     if input && path.is_dir() {
         fs::read_dir(path).map_err(|e| format!("cannot read single-cell directory '{}': {e}", path.display()))?;
@@ -240,11 +241,14 @@ fn classify_single_cell(path: &Path, input: bool) -> Result<SingleCellFormat, St
     }
     Ok(format)
 }
+}
 
+impl SingleCellFormat {
 fn check_allowed(format: SingleCellFormat, allowed: &[SingleCellFormat]) -> Result<(), String> {
     if allowed.contains(&format) { return Ok(()); }
     Err(format!("detected {}, but this argument supports only {}", format.label(),
         allowed.iter().map(|f| f.label()).collect::<Vec<_>>().join(", ")))
+}
 }
 
 /// An existing single-cell file or MTX/MEX directory. Parsing does not load matrices.
@@ -261,7 +265,7 @@ impl FromStr for ReadableSingleCellData {
     type Err = String;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let path = PathBuf::from(value);
-        let format = classify_single_cell(&path, true)?;
+        let format = SingleCellFormat::classify_single_cell(&path, true)?;
         Ok(Self { path, format })
     }
 }
@@ -289,7 +293,7 @@ impl FromStr for OutputSingleCellData {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         if value.is_empty() { return Err("single-cell output path must not be empty".into()); }
         let path = PathBuf::from(value);
-        let format = classify_single_cell(&path, false)?;
+        let format = SingleCellFormat::classify_single_cell(&path, false)?;
         Ok(Self { path, format })
     }
 }
@@ -299,7 +303,7 @@ pub fn single_cell_input<const N: usize>(allowed: [SingleCellFormat; N])
     -> impl Fn(&str) -> Result<ReadableSingleCellData, String> + Clone {
     move |value: &str| {
         let data: ReadableSingleCellData = value.parse()?;
-        check_allowed(data.format(), &allowed)?;
+        SingleCellFormat::check_allowed(data.format(), &allowed)?;
         Ok(data)
     }
 }
@@ -309,7 +313,7 @@ pub fn single_cell_output<const N: usize>(allowed: [SingleCellFormat; N])
     -> impl Fn(&str) -> Result<OutputSingleCellData, String> + Clone {
     move |value: &str| {
         let data: OutputSingleCellData = value.parse()?;
-        check_allowed(data.format(), &allowed)?;
+        SingleCellFormat::check_allowed(data.format(), &allowed)?;
         Ok(data)
     }
 }

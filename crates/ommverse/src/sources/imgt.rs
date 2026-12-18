@@ -1,5 +1,5 @@
 //! Shared, organism-independent IMGT/GENE-DB acquisition.
-use super::{ProviderSpec, ResourceSpec, download, resolved};
+use super::{ProviderSpec, ResourceSpec, download, ResolvedSource};
 use std::path::Path;
 
 const BASE: &str = "https://www.imgt.org/download/GENE-DB";
@@ -26,7 +26,7 @@ pub(super) fn fetch(cache_root: &Path) -> (Vec<ResourceSpec>, Vec<String>) {
             resolved: None,
         };
         match download(&url, &path) {
-            Ok(()) => resource.resolved = Some(resolved("IMGT".into(), url, Some(&path))),
+            Ok(()) => resource.resolved = Some(ResolvedSource::resolved("IMGT".into(), url, Some(&path))),
             Err(err) => {
                 let message = format!("{kind}: {err:#}");
                 eprintln!("[ommverse] warning: {message}");

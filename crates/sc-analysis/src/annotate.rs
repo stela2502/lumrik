@@ -69,12 +69,15 @@ pub struct AnnotateCli {
     replace: bool,
 }
 
-pub fn run_annotate(cli: AnnotateCli) -> Result<()> {
-    ensure!(cli.data.is_file(), "missing H5AD: {}", cli.data.display());
-    import(&cli.data, &cli.annotations, &cli.match_by, &cli.key_column,
-           cli.columns.as_deref(), cli.replace)
+impl AnnotateCli {
+pub fn run(self) -> Result<()> {
+    ensure!(self.data.is_file(), "missing H5AD: {}", self.data.display());
+    AnnotateCli::import(&self.data, &self.annotations, &self.match_by, &self.key_column,
+           self.columns.as_deref(), self.replace)
+}
 }
 
+impl AnnotateCli {
 pub fn package(stats: &Path) -> Result<()> {
     for name in SUMMARIES {
         ensure!(stats.join(name).is_file(), "missing marker summary: {}", stats.join(name).display());
@@ -96,7 +99,9 @@ pub fn package(stats: &Path) -> Result<()> {
     eprintln!("AI annotation package: {}", output.display());
     Ok(())
 }
+}
 
+impl AnnotateCli {
 fn read_string_dataset(ds: &hdf5::Dataset) -> Result<Vec<String>> {
     if let Ok(values) = ds.read_raw::<VarLenUnicode>() {
         return Ok(values.iter().map(ToString::to_string).collect());
@@ -112,18 +117,20 @@ fn read_string_dataset(ds: &hdf5::Dataset) -> Result<Vec<String>> {
     numeric!(i8, i16, i32, i64, u8, u16, u32, u64);
     bail!("unsupported key dataset type: {}", ds.name())
 }
+}
 
+impl AnnotateCli {
 pub(crate) fn read_obs_keys(file: &File, name: &str) -> Result<Vec<String>> {
     let obs = file.group("obs")?;
     if name == "_index" {
         let index_name = obs.attr("_index").ok()
             .and_then(|a| a.read_scalar::<VarLenUnicode>().ok())
             .map(|v| v.to_string()).unwrap_or_else(|| "_index".to_owned());
-        return read_string_dataset(&obs.dataset(&index_name)?);
+        return AnnotateCli::read_string_dataset(&obs.dataset(&index_name)?);
     }
-    if let Ok(ds) = obs.dataset(name) { return read_string_dataset(&ds); }
+    if let Ok(ds) = obs.dataset(name) { return AnnotateCli::read_string_dataset(&ds); }
     let group = obs.group(name).with_context(|| format!("missing obs column {name:?}"))?;
-    let categories = read_string_dataset(&group.dataset("categories")?)?;
+    let categories = AnnotateCli::read_string_dataset(&group.dataset("categories")?)?;
     let codes = group.dataset("codes")?.read_raw::<i32>()?;
     codes.into_iter().map(|code| {
         ensure!(code >= 0, "null categorical key in obs/{name}");
@@ -131,7 +138,9 @@ pub(crate) fn read_obs_keys(file: &File, name: &str) -> Result<Vec<String>> {
             .with_context(|| format!("invalid categorical code {code} in obs/{name}"))
     }).collect()
 }
+}
 
+impl AnnotateCli {
 fn import(data: &Path, table: &Path, match_by: &str, key_col: &str,
           requested: Option<&[String]>, replace: bool) -> Result<()> {
     eprintln!("[1/4] Loading annotation table: {}", table.display());
@@ -170,7 +179,7 @@ fn import(data: &Path, table: &Path, match_by: &str, key_col: &str,
         selected.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", "));
     eprintln!("[2/4] Loading H5AD and validating annotation keys: {}", data.display());
     let source = File::open(data)?;
-    let keys = read_obs_keys(&source, match_by)?;
+    let keys = AnnotateCli::read_obs_keys(&source, match_by)?;
     let observed: BTreeSet<_> = keys.iter().cloned().collect();
     let proposed: BTreeSet<_> = rows.keys().cloned().collect();
     ensure!(observed == proposed, "key mismatch: missing {:?}; unexpected {:?}",
@@ -229,4 +238,5 @@ fn import(data: &Path, table: &Path, match_by: &str, key_col: &str,
         eprintln!("        {:<40} {:>8}", "TOTAL", keys.len());
     }
     Ok(())
+}
 }

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 
 use crate::core::{MapperLaunch, StreamingMapper};
-use crate::process::{MapperProcess, check_binary, has_option, remove_option};
+use crate::process::MapperProcess;
 use crate::traits::ExternalMapper;
 
 #[derive(Debug, Clone)]
@@ -17,7 +17,7 @@ impl Minimap2 {
 
 impl ExternalMapper for Minimap2 {
     fn check(&self) -> Result<()> {
-        check_binary(&self.launch.mapper_bin, "minimap2").with_context(|| {
+        MapperProcess::check_binary(&self.launch.mapper_bin, "minimap2").with_context(|| {
             format!(
                 "failed to validate minimap2 binary: {}",
                 self.launch.mapper_bin.display()
@@ -38,19 +38,19 @@ impl ExternalMapper for Minimap2 {
         let mut args = self.launch.options.clone();
 
         // sc-mapper owns the thread count.
-        remove_option(&mut args, "-t", Some(1));
+        MapperProcess::remove_option(&mut args, "-t", Some(1));
 
         // PAF output is incompatible with StreamingMapper.
-        remove_option(&mut args, "-c", Some(0));
+        MapperProcess::remove_option(&mut args, "-c", Some(0));
 
         args.extend(["-t".into(), self.launch.threads.to_string()]);
 
         // Force SAM output unless the user already requested it.
-        if !has_option(&args, "-a") {
+        if !MapperProcess::has_option(&args, "-a") {
             args.push("-a".into());
         }
 
-        if !has_option(&args, "--eqx") {
+        if !MapperProcess::has_option(&args, "--eqx") {
             args.push("--eqx".into());
         }
 

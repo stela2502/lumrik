@@ -146,20 +146,20 @@ impl<E> Hmm<E> {
                 got: transition.len(),
             });
         }
-        validate_distribution(&initial, "initial")?;
+        Self::validate_distribution(&initial, "initial")?;
         for state in 0..n {
             let row = &transition[state * n..(state + 1) * n];
             let sum: f64 = row.iter().sum();
-            if !approx_one(sum) {
+            if !Self::approx_one(sum) {
                 return Err(HmmError::InvalidTransitionRow { state, sum });
             }
             for &p in row {
-                validate_probability(p, "transition")?;
+                Self::validate_probability(p, "transition")?;
             }
         }
         Ok(Self {
-            initial: initial.into_iter().map(prob_to_log).collect(),
-            transition: transition.into_iter().map(prob_to_log).collect(),
+            initial: initial.into_iter().map(Self::prob_to_log).collect(),
+            transition: transition.into_iter().map(Self::prob_to_log).collect(),
             emissions,
         })
     }
@@ -222,10 +222,10 @@ impl<E> Hmm<E> {
                 for src in 0..n {
                     scratch[src] = f[(t - 1) * n + src] + self.transition[src * n + dst];
                 }
-                f[t * n + dst] = log_sum_exp(&scratch) + self.emissions[dst].log_probability(&obs);
+                f[t * n + dst] = Self::log_sum_exp(&scratch) + self.emissions[dst].log_probability(&obs);
             }
         }
-        let ll = log_sum_exp(&f[(t_len - 1) * n..t_len * n]);
+        let ll = Self::log_sum_exp(&f[(t_len - 1) * n..t_len * n]);
         (f, ll)
     }
 
@@ -246,7 +246,7 @@ impl<E> Hmm<E> {
                         + self.emissions[dst].log_probability(&next_obs)
                         + b[(t + 1) * n + dst];
                 }
-                b[t * n + src] = log_sum_exp(&scratch);
+                b[t * n + src] = Self::log_sum_exp(&scratch);
             }
         }
         b
@@ -302,7 +302,7 @@ impl<E> Hmm<E> {
             }
             std::mem::swap(&mut prev, &mut curr);
         }
-        let mut state = argmax(&prev);
+        let mut state = Self::argmax(&prev);
         let mut path = vec![StateId(0); t_len];
         path[t_len - 1] = StateId(state);
         for t in (1..t_len).rev() {
@@ -348,7 +348,7 @@ impl<E> Hmm<E> {
             for s in 0..n {
                 self.initial[s] = gamma[s].max(floor).ln();
             }
-            normalize_log_row(&mut self.initial);
+            Self::normalize_log_row(&mut self.initial);
 
             let mut trans_counts = vec![0.0; n * n];
             for t in 0..t_len.saturating_sub(1) {
@@ -400,9 +400,9 @@ pub struct CategoricalEmission {
 
 impl CategoricalEmission {
     pub fn new(probabilities: Vec<f64>) -> Result<Self, HmmError> {
-        validate_distribution(&probabilities, "categorical emission")?;
+        Hmm::<CategoricalEmission>::validate_distribution(&probabilities, "categorical emission")?;
         Ok(Self {
-            log_probabilities: probabilities.into_iter().map(prob_to_log).collect(),
+            log_probabilities: probabilities.into_iter().map(Hmm::<CategoricalEmission>::prob_to_log).collect(),
         })
     }
     pub fn probabilities(&self) -> Vec<f64> {
@@ -419,30 +419,24 @@ impl Emission<usize> for CategoricalEmission {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct CategoricalAccumulator {
-    counts: Vec<f64>,
-}
+pub type CategoricalAccumulator = Vec<f64>;
 
 impl TrainableEmission<usize> for CategoricalEmission {
     type Accumulator = CategoricalAccumulator;
     fn accumulator(&self) -> Self::Accumulator {
-        CategoricalAccumulator {
-            counts: vec![0.0; self.log_probabilities.len()],
-        }
+        vec![0.0; self.log_probabilities.len()]
     }
     fn accumulate(&self, acc: &mut Self::Accumulator, observation: &usize, weight: f64) {
-        if let Some(x) = acc.counts.get_mut(*observation) {
+        if let Some(x) = acc.get_mut(*observation) {
             *x += weight;
         }
     }
     fn update(&mut self, acc: Self::Accumulator) -> Result<(), HmmError> {
-        let sum: f64 = acc.counts.iter().sum();
+        let sum: f64 = acc.iter().sum();
         if sum <= 0.0 {
             return Ok(());
         }
         self.log_probabilities = acc
-            .counts
             .into_iter()
             .map(|x| if x == 0.0 { NEG_INF } else { (x / sum).ln() })
             .collect();
@@ -512,45 +506,15 @@ impl TrainableEmission<f64> for GaussianEmission {
 /// This intentionally mirrors the useful idea in Lumrik's 2008 Perl HMM:
 /// arbitrary experimental values can be reduced to an empirical probability
 /// function while the HMM remains oblivious to their biological meaning.
-#[derive(Debug, Clone)]
-pub struct HistogramEmission {
-    inner: CategoricalEmission,
-}
+pub type HistogramEmission = CategoricalEmission;
 
-impl HistogramEmission {
-    pub fn new(probabilities: Vec<f64>) -> Result<Self, HmmError> {
-        Ok(Self {
-            inner: CategoricalEmission::new(probabilities)?,
-        })
-    }
-    pub fn probabilities(&self) -> Vec<f64> {
-        self.inner.probabilities()
-    }
-}
-impl Emission<usize> for HistogramEmission {
-    fn log_probability(&self, observation: &usize) -> f64 {
-        self.inner.log_probability(observation)
-    }
-}
-impl TrainableEmission<usize> for HistogramEmission {
-    type Accumulator = CategoricalAccumulator;
-    fn accumulator(&self) -> Self::Accumulator {
-        self.inner.accumulator()
-    }
-    fn accumulate(&self, acc: &mut Self::Accumulator, obs: &usize, weight: f64) {
-        self.inner.accumulate(acc, obs, weight)
-    }
-    fn update(&mut self, acc: Self::Accumulator) -> Result<(), HmmError> {
-        self.inner.update(acc)
-    }
-}
-
+impl<E> Hmm<E> {
 fn validate_distribution(values: &[f64], what: &'static str) -> Result<(), HmmError> {
     for &p in values {
-        validate_probability(p, what)?;
+        Self::validate_probability(p, what)?;
     }
     let sum: f64 = values.iter().sum();
-    if !approx_one(sum) {
+    if !Self::approx_one(sum) {
         return Err(HmmError::InvalidInitialSum { sum });
     }
     Ok(())
@@ -584,10 +548,12 @@ fn log_sum_exp(xs: &[f64]) -> f64 {
     max + xs.iter().map(|x| (x - max).exp()).sum::<f64>().ln()
 }
 fn normalize_log_row(row: &mut [f64]) {
-    let z = log_sum_exp(row);
+    let z = Self::log_sum_exp(row);
     if z.is_finite() {
         for x in row {
             *x -= z;
         }
     }
+}
+
 }

@@ -16,31 +16,33 @@ use tempfile::TempDir;
 use crate::core::MapperProcessLike;
 
 use crate::process::{
-    MapperRecord, SamClusterBuffer, SamClusterReceiver, SamReadCluster, sam_cluster_channel,
+    MapperRecord, SamClusterBuffer, SamClusterReceiver, SamReadCluster,
 };
 
 const DEFAULT_CLUSTER_CHANNEL_SIZE: usize = 10_000;
 const DEFAULT_CLUSTER_MAX_GAP: u64 = 100_000;
 const DEFAULT_CLUSTER_FLUSH_EVERY: u64 = 1_000;
 
-fn mapper_tempdir() -> Result<TempDir> {
-    match std::env::var_os("LUMRIK_TMPDIR") {
-        Some(root) => {
-            let root = PathBuf::from(root);
-            fs::create_dir_all(&root).with_context(|| {
-                format!(
-                    "failed to create Lumrik temporary directory `{}`",
-                    root.display()
-                )
-            })?;
-            tempfile::tempdir_in(&root).with_context(|| {
-                format!(
-                    "failed to create temporary directory in `{}`",
-                    root.display()
-                )
-            })
+impl MapperProcess {
+    fn mapper_tempdir() -> Result<TempDir> {
+        match std::env::var_os("LUMRIK_TMPDIR") {
+            Some(root) => {
+                let root = PathBuf::from(root);
+                fs::create_dir_all(&root).with_context(|| {
+                    format!(
+                        "failed to create Lumrik temporary directory `{}`",
+                        root.display()
+                    )
+                })?;
+                tempfile::tempdir_in(&root).with_context(|| {
+                    format!(
+                        "failed to create temporary directory in `{}`",
+                        root.display()
+                    )
+                })
+            }
+            None => tempfile::tempdir().context("failed to create temporary directory"),
         }
-        None => tempfile::tempdir().context("failed to create temporary directory"),
     }
 }
 
@@ -124,7 +126,7 @@ impl MapperProcess {
 
         let stdin = child.stdin.take().context("failed to open mapper stdin")?;
 
-        let (clusters, header_rx, stdout_thread) = spawn_stdout_cluster_thread(stdout);
+        let (clusters, header_rx, stdout_thread) = MapperProcess::spawn_stdout_cluster_thread(stdout);
 
         Ok(Self {
             child,
@@ -157,7 +159,7 @@ impl MapperProcess {
          * Keep the FIFO directory alive inside MapperProcess.
          */
         let input_tmpdir =
-            mapper_tempdir().context("failed to create temporary FASTQ FIFO directory")?;
+            MapperProcess::mapper_tempdir().context("failed to create temporary FASTQ FIFO directory")?;
 
         /*
          * Keep the mapper's private working directory alive too.
@@ -166,11 +168,11 @@ impl MapperProcess {
          * other runtime files relative to its working directory.
          */
         let work_tmpdir =
-            mapper_tempdir().context("failed to create temporary mapper working directory")?;
+            MapperProcess::mapper_tempdir().context("failed to create temporary mapper working directory")?;
 
         let r1_path = input_tmpdir.path().join("r1.fq");
 
-        make_fifo(&r1_path)?;
+        MapperProcess::make_fifo(&r1_path)?;
 
         /*
          * Caller already added the mapper-specific option preceding
@@ -198,7 +200,7 @@ impl MapperProcess {
             .take()
             .context("failed to capture mapper stdout")?;
 
-        let (clusters, header_rx, stdout_thread) = spawn_stdout_cluster_thread(stdout);
+        let (clusters, header_rx, stdout_thread) = MapperProcess::spawn_stdout_cluster_thread(stdout);
 
         /*
          * Opening a FIFO for writing blocks until the mapper has
@@ -245,18 +247,18 @@ impl MapperProcess {
         header: Option<Header>,
     ) -> Result<Self> {
         let input_tmpdir =
-            mapper_tempdir().context("failed to create temporary paired FASTQ FIFO directory")?;
+            MapperProcess::mapper_tempdir().context("failed to create temporary paired FASTQ FIFO directory")?;
 
         let work_tmpdir =
-            mapper_tempdir().context("failed to create temporary mapper working directory")?;
+            MapperProcess::mapper_tempdir().context("failed to create temporary mapper working directory")?;
 
         let r1_path = input_tmpdir.path().join("r1.fq");
 
         let r2_path = input_tmpdir.path().join("r2.fq");
 
-        make_fifo(&r1_path)?;
+        MapperProcess::make_fifo(&r1_path)?;
 
-        make_fifo(&r2_path)?;
+        MapperProcess::make_fifo(&r2_path)?;
 
         let mut args = base_args.to_vec();
 
@@ -278,7 +280,7 @@ impl MapperProcess {
             .take()
             .context("failed to capture mapper stdout")?;
 
-        let (clusters, header_rx, stdout_thread) = spawn_stdout_cluster_thread(stdout);
+        let (clusters, header_rx, stdout_thread) = MapperProcess::spawn_stdout_cluster_thread(stdout);
 
         /*
          * Opening paired FIFOs sequentially can deadlock:
@@ -586,6 +588,7 @@ impl MapperProcessLike for MapperProcess {
  * ================================================================
  */
 
+impl MapperProcess {
 pub fn check_binary(path: &Path, display_name: &str) -> Result<()> {
     match Command::new(path).arg("--version").output() {
         Ok(output) => {
@@ -615,6 +618,7 @@ pub fn check_binary(path: &Path, display_name: &str) -> Result<()> {
         }
     }
 }
+}
 
 /*
  * ================================================================
@@ -622,53 +626,55 @@ pub fn check_binary(path: &Path, display_name: &str) -> Result<()> {
  * ================================================================
  */
 
-fn spawn_stdout_cluster_thread(
-    stdout: std::process::ChildStdout,
-) -> (SamClusterReceiver, Receiver<Header>, JoinHandle<Result<()>>) {
-    let (tx, rx) = sam_cluster_channel(DEFAULT_CLUSTER_CHANNEL_SIZE);
+impl MapperProcess {
+    fn spawn_stdout_cluster_thread(
+        stdout: std::process::ChildStdout,
+    ) -> (SamClusterReceiver, Receiver<Header>, JoinHandle<Result<()>>) {
+        let (tx, rx) = SamClusterBuffer::channel(DEFAULT_CLUSTER_CHANNEL_SIZE);
 
-    let (header_tx, header_rx) = std::sync::mpsc::channel();
+        let (header_tx, header_rx) = std::sync::mpsc::channel();
 
-    let handle = thread::spawn(move || -> Result<()> {
-        /*
-         * This call is intentionally allowed to block until
-         * the external mapper starts producing SAM/BAM.
-         *
-         * It happens in this dedicated stdout thread, never
-         * in the main Nelrune thread.
-         */
-        let mut reader = bam_reader_from_child_stdout(stdout)
-            .context("failed to create BAM reader for mapper stdout")?;
+        let handle = thread::spawn(move || -> Result<()> {
+            /*
+             * This call is intentionally allowed to block until
+             * the external mapper starts producing SAM/BAM.
+             *
+             * It happens in this dedicated stdout thread, never
+             * in the main Nelrune thread.
+             */
+            let mut reader = MapperProcess::bam_reader_from_child_stdout(stdout)
+                .context("failed to create BAM reader for mapper stdout")?;
 
-        /*
-         * HeaderView belongs to Reader. Convert it into an
-         * owned Header that MapperProcess can retain.
-         */
-        let header = Header::from_template(reader.header());
+            /*
+             * HeaderView belongs to Reader. Convert it into an
+             * owned Header that MapperProcess can retain.
+             */
+            let header = Header::from_template(reader.header());
 
-        header_tx
-            .send(header)
-            .context("failed to publish mapper BAM header")?;
+            header_tx
+                .send(header)
+                .context("failed to publish mapper BAM header")?;
 
-        let mut buffer =
-            SamClusterBuffer::new(tx, DEFAULT_CLUSTER_MAX_GAP, DEFAULT_CLUSTER_FLUSH_EVERY);
+            let mut buffer =
+                SamClusterBuffer::new(tx, DEFAULT_CLUSTER_MAX_GAP, DEFAULT_CLUSTER_FLUSH_EVERY);
 
-        for record in reader.records() {
-            let record = record.context("failed to read mapper SAM/BAM record")?;
+            for record in reader.records() {
+                let record = record.context("failed to read mapper SAM/BAM record")?;
 
-            buffer.push(MapperRecord::new(record))?;
-        }
+                buffer.push(MapperRecord::new(record))?;
+            }
 
-        /*
-         * Flush clusters remaining when mapper stdout reaches
-         * EOF.
-         */
-        buffer.finish()?;
+            /*
+             * Flush clusters remaining when mapper stdout reaches
+             * EOF.
+             */
+            buffer.finish()?;
 
-        Ok(())
-    });
+            Ok(())
+        });
 
-    (rx, header_rx, handle)
+        (rx, header_rx, handle)
+    }
 }
 
 /*
@@ -678,6 +684,7 @@ fn spawn_stdout_cluster_thread(
  */
 
 #[cfg(unix)]
+impl MapperProcess {
 fn bam_reader_from_child_stdout(stdout: std::process::ChildStdout) -> Result<bam::Reader> {
     use std::os::fd::AsRawFd;
 
@@ -699,6 +706,7 @@ fn bam_reader_from_child_stdout(stdout: std::process::ChildStdout) -> Result<bam
 
     Ok(reader)
 }
+}
 
 /*
  * ================================================================
@@ -707,12 +715,14 @@ fn bam_reader_from_child_stdout(stdout: std::process::ChildStdout) -> Result<bam
  */
 
 #[cfg(unix)]
+impl MapperProcess {
 fn make_fifo(path: &Path) -> Result<()> {
     use nix::sys::stat::Mode;
     use nix::unistd::mkfifo;
 
     mkfifo(path, Mode::S_IRUSR | Mode::S_IWUSR)
         .with_context(|| format!("failed to create FIFO `{}`", path.display(),))
+}
 }
 
 #[cfg(not(unix))]

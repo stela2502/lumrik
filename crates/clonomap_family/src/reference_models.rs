@@ -2,8 +2,7 @@
 //! Persistent identity and evidence belong to `reference_curator`; this module
 //! only decides which reconstructed V-side fragments are credible candidates.
 
-use crate::family::fragment_path;
-use crate::{Receptor, align_fragment};
+use crate::{Receptor, MutationMeasurement};
 use reference_curator::{Observation, ReferenceCurator};
 use sc_primer::{Chemistry, Grammar, PrimerDetector};
 use std::path::Path;
@@ -39,7 +38,7 @@ impl ReferenceModels {
         let grammars = chemistries
             .iter()
             .copied()
-            .map(clonomap_technical_grammar)
+            .map(ReferenceModels::clonomap_technical_grammar)
             .collect::<Result<Vec<_>, _>>()?;
         let detector = PrimerDetector::from_grammars(grammars).map_err(|e| e.to_string())?;
         let curator = match path {
@@ -72,7 +71,7 @@ impl ReferenceModels {
             return false;
         }
         let original_v = receptor.v.clone();
-        let Some(candidate_v) = candidate_v_fragment(receptor, self.technical_detector.as_ref())
+        let Some(candidate_v) = ReferenceModels::candidate_v_fragment(receptor, self.technical_detector.as_ref())
         else {
             return false;
         };
@@ -86,7 +85,7 @@ impl ReferenceModels {
                         .as_ref()
                         .map(|r| r.sequence.as_slice())
                         .unwrap_or(&candidate.sequence);
-                    align_fragment(&String::from_utf8_lossy(model), &candidate_v)
+                    MutationMeasurement::align_fragment(&String::from_utf8_lossy(model), &candidate_v)
                         .is_some_and(|m| m.identity >= 0.75)
                 })
         }) {
@@ -130,7 +129,7 @@ impl ReferenceModels {
             return false;
         }
         let original_v = receptor.v.clone();
-        let Some(candidate_v) = candidate_v_fragment(receptor, self.technical_detector.as_ref())
+        let Some(candidate_v) = ReferenceModels::candidate_v_fragment(receptor, self.technical_detector.as_ref())
         else {
             return false;
         };
@@ -147,7 +146,7 @@ impl ReferenceModels {
                         .as_ref()
                         .map(|r| r.sequence.as_slice())
                         .unwrap_or(&candidate.sequence);
-                    align_fragment(&String::from_utf8_lossy(model), &candidate_v)
+                    MutationMeasurement::align_fragment(&String::from_utf8_lossy(model), &candidate_v)
                         .is_some_and(|m| m.identity >= hard_identity)
                 })
         }) {
@@ -157,7 +156,7 @@ impl ReferenceModels {
             return true;
         }
 
-        let Some(reference_fit) = align_fragment(&receptor.naive, &candidate_v) else {
+        let Some(reference_fit) = MutationMeasurement::align_fragment(&receptor.naive, &candidate_v) else {
             return false;
         };
         if reference_fit.identity >= hard_identity {
@@ -194,7 +193,7 @@ impl ReferenceModels {
             .as_ref()
             .map(|r| r.sequence.as_slice())
             .unwrap_or(&candidate.sequence);
-        splice_v_prefix(
+        ReferenceModels::splice_v_prefix(
             &receptor.naive,
             &String::from_utf8_lossy(model),
             &receptor.cdr3_nt,
@@ -216,167 +215,171 @@ impl ReferenceModels {
     }
 }
 
-fn clonomap_technical_grammar(chemistry: Chemistry) -> Result<Grammar, String> {
-    match chemistry {
-        Chemistry::BdV2_384 => Grammar::parse(
-            "clonomap-bd-v2-384-wide",
-            "TYPE:GEX+SEARCH:0..150+BD_CELL:v2.384+POLYT:min=0",
-        )
-        .map_err(|e| e.to_string()),
-        Chemistry::BdV2_384Vdj => Grammar::parse(
-            "clonomap-bd-v2-384-vdj-wide",
-            "TYPE:VDJ+SEARCH:0..150+FIXED:ACAGGAAACTCATGGTGCGT:mm=2+BD_CELL:v2.384-vdj",
-        )
-        .map_err(|e| e.to_string()),
-        other => other.grammar().map_err(|e| e.to_string()),
+impl ReferenceModels {
+    fn clonomap_technical_grammar(chemistry: Chemistry) -> Result<Grammar, String> {
+        match chemistry {
+            Chemistry::BdV2_384 => Grammar::parse(
+                "clonomap-bd-v2-384-wide",
+                "TYPE:GEX+SEARCH:0..150+BD_CELL:v2.384+POLYT:min=0",
+            )
+            .map_err(|e| e.to_string()),
+            Chemistry::BdV2_384Vdj => Grammar::parse(
+                "clonomap-bd-v2-384-vdj-wide",
+                "TYPE:VDJ+SEARCH:0..150+FIXED:ACAGGAAACTCATGGTGCGT:mm=2+BD_CELL:v2.384-vdj",
+            )
+            .map_err(|e| e.to_string()),
+            other => other.grammar().map_err(|e| e.to_string()),
+        }
     }
 }
 
 const HOMOPOLYMER_CLIP: usize = 10;
 const MIN_ORF_NT: usize = 30;
 
-/// Extract only the observed V-side fragment that is allowed to seed/reuse a
-/// provisional V identity.  The CDR3 start is our right-hand boundary.  Long
-/// homopolymers are treated as upstream contamination and clipped away; if the
-/// remaining V-adjacent sequence does not contain a stop-free coding suffix in
-/// any frame, it is not credible enough to register as a V segment.
-fn candidate_v_fragment(
-    receptor: &Receptor,
-    technical_detector: Option<&PrimerDetector>,
-) -> Option<String> {
-    if receptor.cdr3_nt.is_empty() {
-        return None;
-    }
-    let boundary = receptor.observed.find(&receptor.cdr3_nt)?;
-    let raw = &receptor.observed[..boundary];
-    if raw.len() < MIN_ORF_NT {
-        return None;
+impl ReferenceModels {
+    /// Extract only the observed V-side fragment that is allowed to seed/reuse a
+    /// provisional V identity.  The CDR3 start is our right-hand boundary.  Long
+    /// homopolymers are treated as upstream contamination and clipped away; if the
+    /// remaining V-adjacent sequence does not contain a stop-free coding suffix in
+    /// any frame, it is not credible enough to register as a V segment.
+    fn candidate_v_fragment(
+        receptor: &Receptor,
+        technical_detector: Option<&PrimerDetector>,
+    ) -> Option<String> {
+        if receptor.cdr3_nt.is_empty() {
+            return None;
+        }
+        let boundary = receptor.observed.find(&receptor.cdr3_nt)?;
+        let raw = &receptor.observed[..boundary];
+        if raw.len() < MIN_ORF_NT {
+            return None;
+        }
+
+        // sc_primer is the authority for known assay structure. If a complete
+        // selected-chemistry primer is embedded on the V side, discard everything
+        // through that technical structure and retain only the sequence toward CDR3.
+        // Failure to recognize a primer is not itself a reason to reject biological
+        // evidence: the remaining sanity checks still apply.
+        let technical_start = ReferenceModels::technical_prefix_end(raw.as_bytes(), technical_detector).unwrap_or(0);
+        let raw = &raw[technical_start..];
+        if raw.len() < MIN_ORF_NT {
+            return None;
+        }
+
+        // A long homopolymer is not a novel germline feature.  Because the V
+        // contribution must end immediately before CDR3, salvage only the suffix
+        // after the last such run.  If that leaves too little sequence, reject it.
+        let start = ReferenceModels::last_homopolymer_end(raw.as_bytes(), HOMOPOLYMER_CLIP).unwrap_or(0);
+        let clipped = &raw[start..];
+        if clipped.len() < MIN_ORF_NT {
+            return None;
+        }
+
+        // We do not assume the frame supplied by the old reference is trustworthy.
+        // Ask only whether *some* frame has a stop-free coding suffix adjacent to
+        // the recombination boundary.  Keep that suffix; this simultaneously clips
+        // non-coding 5' junk without inventing genomic coordinates.
+        let start = ReferenceModels::longest_stop_free_suffix_start(clipped.as_bytes())?;
+        let candidate = &clipped[start..];
+        (candidate.len() >= MIN_ORF_NT).then(|| candidate.to_string())
     }
 
-    // sc_primer is the authority for known assay structure. If a complete
-    // selected-chemistry primer is embedded on the V side, discard everything
-    // through that technical structure and retain only the sequence toward CDR3.
-    // Failure to recognize a primer is not itself a reason to reject biological
-    // evidence: the remaining sanity checks still apply.
-    let technical_start = technical_prefix_end(raw.as_bytes(), technical_detector).unwrap_or(0);
-    let raw = &raw[technical_start..];
-    if raw.len() < MIN_ORF_NT {
-        return None;
+    fn technical_prefix_end(seq: &[u8], detector: Option<&PrimerDetector>) -> Option<usize> {
+        let detector = detector?;
+        let qual = vec![b'I'; seq.len()];
+        detector
+            .detect_all(seq, &qual)
+            .ok()?
+            .into_iter()
+            // We are clipping an upstream technical structure, not arbitrary
+            // sequence near the recombination boundary. Keep the rightmost end of
+            // any complete primer that starts in the upstream half of the candidate.
+            .filter(|hit| hit.primer_start < seq.len() / 2)
+            .map(|hit| hit.primer_end)
+            .filter(|&end| end <= seq.len())
+            .max()
     }
 
-    // A long homopolymer is not a novel germline feature.  Because the V
-    // contribution must end immediately before CDR3, salvage only the suffix
-    // after the last such run.  If that leaves too little sequence, reject it.
-    let start = last_homopolymer_end(raw.as_bytes(), HOMOPOLYMER_CLIP).unwrap_or(0);
-    let clipped = &raw[start..];
-    if clipped.len() < MIN_ORF_NT {
-        return None;
-    }
-
-    // We do not assume the frame supplied by the old reference is trustworthy.
-    // Ask only whether *some* frame has a stop-free coding suffix adjacent to
-    // the recombination boundary.  Keep that suffix; this simultaneously clips
-    // non-coding 5' junk without inventing genomic coordinates.
-    let start = longest_stop_free_suffix_start(clipped.as_bytes())?;
-    let candidate = &clipped[start..];
-    (candidate.len() >= MIN_ORF_NT).then(|| candidate.to_string())
-}
-
-fn technical_prefix_end(seq: &[u8], detector: Option<&PrimerDetector>) -> Option<usize> {
-    let detector = detector?;
-    let qual = vec![b'I'; seq.len()];
-    detector
-        .detect_all(seq, &qual)
-        .ok()?
-        .into_iter()
-        // We are clipping an upstream technical structure, not arbitrary
-        // sequence near the recombination boundary. Keep the rightmost end of
-        // any complete primer that starts in the upstream half of the candidate.
-        .filter(|hit| hit.primer_start < seq.len() / 2)
-        .map(|hit| hit.primer_end)
-        .filter(|&end| end <= seq.len())
-        .max()
-}
-
-fn last_homopolymer_end(seq: &[u8], min_run: usize) -> Option<usize> {
-    if seq.is_empty() {
-        return None;
-    }
-    let mut last = None;
-    let mut run_start = 0usize;
-    for i in 1..=seq.len() {
-        if i == seq.len() || seq[i] != seq[run_start] {
-            if i - run_start >= min_run {
-                last = Some(i);
+    fn last_homopolymer_end(seq: &[u8], min_run: usize) -> Option<usize> {
+        if seq.is_empty() {
+            return None;
+        }
+        let mut last = None;
+        let mut run_start = 0usize;
+        for i in 1..=seq.len() {
+            if i == seq.len() || seq[i] != seq[run_start] {
+                if i - run_start >= min_run {
+                    last = Some(i);
+                }
+                run_start = i;
             }
-            run_start = i;
         }
+        last
     }
-    last
-}
 
-fn longest_stop_free_suffix_start(seq: &[u8]) -> Option<usize> {
-    let mut best: Option<(usize, usize)> = None; // (length, start)
-    for frame in 0..3 {
-        if frame >= seq.len() {
-            continue;
-        }
-        let mut last_stop_end = frame;
-        let mut i = frame;
-        while i + 3 <= seq.len() {
-            if matches!(&seq[i..i + 3], b"TAA" | b"TAG" | b"TGA") {
-                last_stop_end = i + 3;
+    fn longest_stop_free_suffix_start(seq: &[u8]) -> Option<usize> {
+        let mut best: Option<(usize, usize)> = None; // (length, start)
+        for frame in 0..3 {
+            if frame >= seq.len() {
+                continue;
             }
-            i += 3;
-        }
-        let len = seq.len().saturating_sub(last_stop_end);
-        if best.is_none_or(|(best_len, _)| len > best_len) {
-            best = Some((len, last_stop_end));
-        }
-    }
-    best.map(|(_, start)| start)
-}
-
-fn splice_v_prefix(old_naive: &str, novel_fragment: &str, cdr3_nt: &str) -> Option<String> {
-    if cdr3_nt.is_empty() || novel_fragment.is_empty() {
-        return None;
-    }
-    let naive_boundary = old_naive.find(cdr3_nt)?;
-    let old_v = &old_naive[..naive_boundary];
-
-    // `novel_fragment` is an *observed fragment* of the V side, not necessarily
-    // a full-length V sequence.  The old implementation simply prepended it to
-    // the J/CDR3 suffix.  A partial observation therefore shortened the effective
-    // germline and turned missing coverage into a giant apparent indel/SHM load.
-    //
-    // Place the candidate semi-globally on the supplied V prefix and replace only
-    // the coordinates actually covered by the candidate.  Unobserved sequence is
-    // retained from the supplied germline.  Candidate insertions/deletions inside
-    // the covered interval remain part of the hypothetical germline model.
-    let path = fragment_path(old_v.as_bytes(), novel_fragment.as_bytes())?;
-    let first_old = path.iter().find_map(|(ai, _)| *ai)?;
-    let last_old = path.iter().rev().find_map(|(ai, _)| *ai)?;
-
-    let mut out = String::with_capacity(old_naive.len() + novel_fragment.len());
-    out.push_str(&old_v[..first_old]);
-
-    for (ai, bj) in path {
-        match (ai, bj) {
-            (Some(ai), Some(bj)) if ai >= first_old && ai <= last_old => {
-                out.push(novel_fragment.as_bytes()[bj] as char);
+            let mut last_stop_end = frame;
+            let mut i = frame;
+            while i + 3 <= seq.len() {
+                if matches!(&seq[i..i + 3], b"TAA" | b"TAG" | b"TGA") {
+                    last_stop_end = i + 3;
+                }
+                i += 3;
             }
-            (None, Some(bj)) => out.push(novel_fragment.as_bytes()[bj] as char),
-            (Some(_), None) => {
-                // Deletion relative to the supplied germline is part of the
-                // candidate reference and is therefore deliberately omitted.
+            let len = seq.len().saturating_sub(last_stop_end);
+            if best.is_none_or(|(best_len, _)| len > best_len) {
+                best = Some((len, last_stop_end));
             }
-            _ => {}
         }
+        best.map(|(_, start)| start)
     }
 
-    out.push_str(&old_v[last_old + 1..]);
-    out.push_str(&old_naive[naive_boundary..]);
-    Some(out)
+    fn splice_v_prefix(old_naive: &str, novel_fragment: &str, cdr3_nt: &str) -> Option<String> {
+        if cdr3_nt.is_empty() || novel_fragment.is_empty() {
+            return None;
+        }
+        let naive_boundary = old_naive.find(cdr3_nt)?;
+        let old_v = &old_naive[..naive_boundary];
+
+        // `novel_fragment` is an *observed fragment* of the V side, not necessarily
+        // a full-length V sequence.  The old implementation simply prepended it to
+        // the J/CDR3 suffix.  A partial observation therefore shortened the effective
+        // germline and turned missing coverage into a giant apparent indel/SHM load.
+        //
+        // Place the candidate semi-globally on the supplied V prefix and replace only
+        // the coordinates actually covered by the candidate.  Unobserved sequence is
+        // retained from the supplied germline.  Candidate insertions/deletions inside
+        // the covered interval remain part of the hypothetical germline model.
+        let path = MutationMeasurement::fragment_path(old_v.as_bytes(), novel_fragment.as_bytes())?;
+        let first_old = path.iter().find_map(|(ai, _)| *ai)?;
+        let last_old = path.iter().rev().find_map(|(ai, _)| *ai)?;
+
+        let mut out = String::with_capacity(old_naive.len() + novel_fragment.len());
+        out.push_str(&old_v[..first_old]);
+
+        for (ai, bj) in path {
+            match (ai, bj) {
+                (Some(ai), Some(bj)) if ai >= first_old && ai <= last_old => {
+                    out.push(novel_fragment.as_bytes()[bj] as char);
+                }
+                (None, Some(bj)) => out.push(novel_fragment.as_bytes()[bj] as char),
+                (Some(_), None) => {
+                    // Deletion relative to the supplied germline is part of the
+                    // candidate reference and is therefore deliberately omitted.
+                }
+                _ => {}
+            }
+        }
+
+        out.push_str(&old_v[last_old + 1..]);
+        out.push_str(&old_naive[naive_boundary..]);
+        Some(out)
+    }
 }
 
 #[cfg(test)]
@@ -387,7 +390,7 @@ mod tests {
     fn partial_hypothetical_v_keeps_unobserved_germline_prefix() {
         let old = "AAAACCCCGGGGTTTTCDR3";
         let novel = "GGGGAATT";
-        let effective = splice_v_prefix(old, novel, "CDR3").unwrap();
+        let effective = ReferenceModels::splice_v_prefix(old, novel, "CDR3").unwrap();
         assert_eq!(effective, "AAAACCCCGGGGAATTCDR3");
     }
 
@@ -395,7 +398,7 @@ mod tests {
     fn full_hypothetical_v_still_replaces_full_v_prefix() {
         let old = "AAAACCCCGGGGTTTTCDR3";
         let novel = "AAAATCCCGGAGTTTT";
-        let effective = splice_v_prefix(old, novel, "CDR3").unwrap();
+        let effective = ReferenceModels::splice_v_prefix(old, novel, "CDR3").unwrap();
         assert_eq!(effective, "AAAATCCCGGAGTTTTCDR3");
     }
 

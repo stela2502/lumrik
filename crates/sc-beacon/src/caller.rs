@@ -49,7 +49,7 @@ impl GuideCalls {
             .observations
             .iter()
             .map(|state| {
-                let obs = state.observation;
+                let obs = state;
 
                 let lambda = model.lambda_by_cell[&obs.cell_id];
 
@@ -64,7 +64,7 @@ impl GuideCalls {
         let mut flat = Vec::with_capacity(model.observations.len());
 
         for ((state, p_value), q_value) in model.observations.iter().zip(pvalues).zip(qvalues) {
-            let obs = state.observation;
+            let obs = state;
 
             let lambda = model.lambda_by_cell[&obs.cell_id];
 

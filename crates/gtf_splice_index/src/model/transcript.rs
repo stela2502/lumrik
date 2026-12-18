@@ -1,4 +1,4 @@
-use crate::capabilities::{Axis, CoordinateMapper, Identifiable, Plottable, compact_positions};
+use crate::capabilities::{Axis, CoordinateMapper, Identifiable, Plottable};
 use crate::model::types::{MatchClass, MatchHit, MatchOptions, PlacementAudit, TranscriptId};
 use crate::types::{RefBlock, SplicedRead, Strand};
 use serde::{Deserialize, Serialize};
@@ -6,20 +6,22 @@ use serde::{Deserialize, Serialize};
 use int_to_dna::IntToDna;
 use int_to_prot::IntToProt;
 
-fn add_alias_with_unversioned(names: &mut Vec<String>, value: &str) {
-    let value = value.trim();
-    if value.is_empty() {
-        return;
-    }
-    if !names.iter().any(|known| known == value) {
-        names.push(value.to_owned());
-    }
-    if let Some((base, version)) = value.rsplit_once('.') {
-        if !base.is_empty()
-            && version.chars().all(|c| c.is_ascii_digit())
-            && !names.iter().any(|known| known == base)
-        {
-            names.push(base.to_owned());
+impl Transcript {
+    fn add_alias_with_unversioned(names: &mut Vec<String>, value: &str) {
+        let value = value.trim();
+        if value.is_empty() {
+            return;
+        }
+        if !names.iter().any(|known| known == value) {
+            names.push(value.to_owned());
+        }
+        if let Some((base, version)) = value.rsplit_once('.') {
+            if !base.is_empty()
+                && version.chars().all(|c| c.is_ascii_digit())
+                && !names.iter().any(|known| known == base)
+            {
+                names.push(base.to_owned());
+            }
         }
     }
 }
@@ -78,7 +80,7 @@ impl CoordinateMapper for Transcript {
                     .flat_map(|b| b.start..b.end)
                     .filter_map(|p| self.transcript_position_of_genomic(p).map(|x| x as u32))
                     .collect();
-                Some(compact_positions(positions))
+                Some(RefBlock::compact_positions(positions))
             }
             (Axis::Transcriptomic, Axis::Genomic) => {
                 let positions = blocks
@@ -86,7 +88,7 @@ impl CoordinateMapper for Transcript {
                     .flat_map(|b| b.start..b.end)
                     .filter_map(|p| self.genomic_position_of_transcript(p as usize))
                     .collect();
-                Some(compact_positions(positions))
+                Some(RefBlock::compact_positions(positions))
             }
             (Axis::Proteomic, Axis::Genomic) => {
                 let mut out = Vec::new();
@@ -155,12 +157,12 @@ impl Transcript {
     }
 
     pub fn add_name(&mut self, name: &str) {
-        add_alias_with_unversioned(&mut self.names, name);
+        Transcript::add_alias_with_unversioned(&mut self.names, name);
     }
 
     /// Retain a protein identifier explicitly supplied for this transcript.
     pub fn add_protein_name(&mut self, name: &str) {
-        add_alias_with_unversioned(&mut self.protein_names, name);
+        Transcript::add_alias_with_unversioned(&mut self.protein_names, name);
     }
 
     pub fn protein_aliases(&self) -> &[String] {
@@ -333,7 +335,7 @@ impl Transcript {
         match self.strand {
             Strand::Plus | Strand::Unknown => {
                 for exon in &self.exons {
-                    append_reference_block(&mut seq, chromosome, *exon)?;
+                    Transcript::append_reference_block(&mut seq, chromosome, *exon)?;
                 }
             }
             Strand::Minus => {
@@ -348,7 +350,7 @@ impl Transcript {
                             chromosome.len()
                         )
                     })?;
-                    seq.extend(bases.iter().rev().map(|&b| complement(b)));
+                    seq.extend(bases.iter().rev().map(|&b| Transcript::complement(b)));
                 }
             }
         }
@@ -430,9 +432,9 @@ impl Transcript {
         let read_end = read.blocks.last().map(|b| b.end).unwrap_or(0);
         let (transcript_start, transcript_end) = self.span().unwrap_or((0, 0));
 
-        let exonic_bases = overlap_bases(&read.blocks, &self.exons);
+        let exonic_bases = Transcript::overlap_bases(&read.blocks, &self.exons);
         let introns = self.intron_blocks();
-        let intronic_bases = overlap_bases(&read.blocks, &introns);
+        let intronic_bases = Transcript::overlap_bases(&read.blocks, &introns);
         let read_junctions =
             RefBlock::junctions_from_blocks(&read.blocks, opts.allowed_intronic_gap_size);
         let tx_junctions = self.junctions();
@@ -795,25 +797,28 @@ impl Transcript {
     }
 }
 
-fn append_reference_block(
-    out: &mut Vec<u8>,
-    chromosome: &[u8],
-    block: RefBlock,
-) -> Result<(), String> {
-    let start = block.start as usize;
-    let end = block.end as usize;
-    let bases = chromosome.get(start..end).ok_or_else(|| {
-        format!(
-            "exon {}..{} exceeds reference length {}",
-            start,
-            end,
-            chromosome.len()
-        )
-    })?;
-    out.extend_from_slice(bases);
-    Ok(())
+impl Transcript {
+    fn append_reference_block(
+        out: &mut Vec<u8>,
+        chromosome: &[u8],
+        block: RefBlock,
+    ) -> Result<(), String> {
+        let start = block.start as usize;
+        let end = block.end as usize;
+        let bases = chromosome.get(start..end).ok_or_else(|| {
+            format!(
+                "exon {}..{} exceeds reference length {}",
+                start,
+                end,
+                chromosome.len()
+            )
+        })?;
+        out.extend_from_slice(bases);
+        Ok(())
+    }
 }
 
+impl Transcript {
 #[inline]
 fn overlap_bases(read_blocks: &[RefBlock], feature_blocks: &[RefBlock]) -> u32 {
     read_blocks
@@ -822,15 +827,18 @@ fn overlap_bases(read_blocks: &[RefBlock], feature_blocks: &[RefBlock]) -> u32 {
         .map(|(r, f)| r.end.min(f.end).saturating_sub(r.start.max(f.start)))
         .sum()
 }
+}
 
-fn complement(base: u8) -> u8 {
-    match base.to_ascii_uppercase() {
-        b'A' => b'T',
-        b'C' => b'G',
-        b'G' => b'C',
-        b'T' => b'A',
-        b'N' => b'N',
-        other => other,
+impl Transcript {
+    fn complement(base: u8) -> u8 {
+        match base.to_ascii_uppercase() {
+            b'A' => b'T',
+            b'C' => b'G',
+            b'G' => b'C',
+            b'T' => b'A',
+            b'N' => b'N',
+            other => other,
+        }
     }
 }
 

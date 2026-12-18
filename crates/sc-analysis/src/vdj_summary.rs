@@ -12,6 +12,7 @@ pub(crate) struct CellVdj {
     chains: [u64; 7],
     good: [u64; 7],
 }
+impl Summary {
 fn locus(row: &AirrRecord) -> Option<usize> {
     if let Some(s) = row.get("locus").filter(|s| !s.trim().is_empty()) {
         return LOCI.iter().position(|l| s.trim().eq_ignore_ascii_case(l));
@@ -29,13 +30,14 @@ fn locus(row: &AirrRecord) -> Option<usize> {
     }
     None
 }
+}
 impl CellVdj {
     pub fn new(available: bool, rows: &[AirrRecord]) -> Self {
         let mut c = Self { available, n: rows.len() as u64, ..Self::default() };
         for row in rows {
             let productive = row.get("productive").is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "t" | "true" | "1"));
             c.productive += productive as u64;
-            if let Some(i) = locus(row) { c.chains[i] += 1; c.good[i] += productive as u64; }
+            if let Some(i) = Summary::locus(row) { c.chains[i] += 1; c.good[i] += productive as u64; }
         }
         c
     }
@@ -73,6 +75,7 @@ impl Summary {
         for (n,v) in self.chains.iter_mut().zip(c.chains) { *n += v; }
     }
 }
+impl Summary {
 fn plot(path: &Path, groups: &BTreeMap<(String,String), Summary>, composition: bool) -> Result<()> {
     let rows: Vec<_> = groups.iter().filter(|(_,s)| s.counts[1]>0).collect();
     if rows.is_empty() { return Ok(()); }
@@ -95,6 +98,7 @@ fn plot(path: &Path, groups: &BTreeMap<(String,String), Summary>, composition: b
     root.present()?;
     Ok(())
 }
+}
 pub(crate) fn report(dir: &Path, kind: &str, samples: &[String], labels: Option<&[String]>, cells: &[CellVdj]) -> Result<()> {
     ensure!(samples.len()==cells.len() && labels.map_or(true, |v| v.len()==cells.len()), "VDJ summary length mismatch");
     let mut groups = BTreeMap::<(String,String),Summary>::new();
@@ -109,8 +113,8 @@ pub(crate) fn report(dir: &Path, kind: &str, samples: &[String], labels: Option<
         w.write_record(row)?;
     }
     w.flush()?;
-    if labels.is_some() { plot(&dir.join(format!("vdj_{kind}_detection.svg")),&groups,false)?; }
-    if kind=="cell_type" { plot(&dir.join("vdj_cell_type_chains.svg"),&groups,true)?; }
+    if labels.is_some() { Summary::plot(&dir.join(format!("vdj_{kind}_detection.svg")),&groups,false)?; }
+    if kind=="cell_type" { Summary::plot(&dir.join("vdj_cell_type_chains.svg"),&groups,true)?; }
     Ok(())
 }
 

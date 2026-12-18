@@ -22,6 +22,7 @@ pub struct BamAlignmentEvidence {
     pub supplementary: bool,
 }
 
+impl BamAlignmentEvidence {
 pub fn read_alignment_evidence(path: impl AsRef<Path>) -> Result<Vec<BamAlignmentEvidence>> {
     let path = path.as_ref();
     let mut reader =
@@ -93,4 +94,5 @@ pub fn read_alignment_evidence(path: impl AsRef<Path>) -> Result<Vec<BamAlignmen
         });
     }
     Ok(out)
+}
 }

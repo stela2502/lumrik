@@ -1,6 +1,6 @@
 use crate::fastq::{record::FastqRecord, writer::FastqWriter};
 use crate::ngs_normalizer::{
-    CHUNK_SIZE, NgsNormalizerSupport, NormalizedMolecule,
+    CHUNK_SIZE, NormalizerPartial, NormalizedMolecule,
 };
 use crate::ont_normalizer::cli::Cli;
 use crate::{AdditionalFeatureSource, FeatureTagCounts};
@@ -56,7 +56,7 @@ impl OntNormalizerConfig {
         out.stats.report("reads_processed");
 
         // ONT-only: reject extreme low-complexity reads before cassette detection.
-        if is_low_complexity(&read.seq) {
+        if OntNormalizer::is_low_complexity(&read.seq) {
             out.stats.report("low_complexity");
             out.stats.report("low_complexity_filtered");
             return;
@@ -120,9 +120,9 @@ impl OntNormalizerConfig {
                 }
             };
 
-            NgsNormalizerSupport::report_orientation(&mut out.stats, primer_match.orientation);
+            NormalizedMolecule::report_orientation(&mut out.stats, primer_match.orientation);
 
-            let insert_id = NgsNormalizerSupport::normalized_molecule_id(&read.id, match_index);
+            let insert_id = NormalizedMolecule::normalized_molecule_id(&read.id, match_index);
             let mut insert_record = FastqRecord {
                 id: insert_id,
                 seq: insert.seq.to_vec(),
@@ -196,7 +196,7 @@ impl OntPartial {
         Self {
             candidates: Vec::new(),
             stats: RunStats::new(None, 0.0, 0),
-            feature_tag_table: NgsNormalizerSupport::new_feature_tag_table(),
+            feature_tag_table: NormalizerPartial::new_feature_tag_table(),
         }
     }
 }
@@ -218,7 +218,7 @@ impl OntNormalizer {
 
         Ok(Self {
             config,
-            stats: NgsNormalizerSupport::new_stats(),
+            stats: NormalizerPartial::new_stats(),
             read_tags: ReadTagTable::new(),
             feature_tag_counts,
             seen: HashSet::new(),
@@ -357,7 +357,7 @@ impl OntNormalizer {
                 // that this chunk has already been processed.
                 report_progress(&self.stats);
 
-                NgsNormalizerSupport::prepare_emit_batch(&mut output, &mut self.read_tags)?;
+                NormalizedMolecule::prepare_emit_batch(&mut output, &mut self.read_tags)?;
 
                 if !output.is_empty() && !emit(&output)? {
                     return Ok(());
@@ -381,7 +381,7 @@ impl OntNormalizer {
 
             report_progress(&self.stats);
 
-            NgsNormalizerSupport::prepare_emit_batch(&mut output, &mut self.read_tags)?;
+            NormalizedMolecule::prepare_emit_batch(&mut output, &mut self.read_tags)?;
 
             if !output.is_empty() && !emit(&output)? {
                 return Ok(());
@@ -410,7 +410,7 @@ impl OntNormalizer {
         let mut bin_counts = [[0usize; 5]; 7];
         for read in reads {
             let seq = &read.seq;
-            let scores = complexity_scores(seq);
+            let scores = OntNormalizer::complexity_scores(seq);
             let low_complexity = scores.is_some_and(|(fraction, _)| fraction > 0.6);
             let matches = self.config.primer.detect_all(seq, &read.qual).ok();
             let no_cassette = matches.as_ref().is_none_or(|m| m.is_empty());
@@ -422,8 +422,8 @@ impl OntNormalizer {
             let populations = [true, has_cell_id, !has_cell_id && !low_complexity, no_cassette && !low_complexity, low_complexity];
             let len = seq.len();
             let bin = match len { 0..=249 => 0, 250..=499 => 1, 500..=999 => 2, 1000..=1999 => 3, 2000..=4999 => 4, 5000..=9999 => 5, _ => 6 };
-            let homopolymer = longest_homopolymer(seq) as f64;
-            let repeat_coverage = tandem_repeat_coverage(seq) as f64;
+            let homopolymer = OntNormalizer::longest_homopolymer(seq) as f64;
+            let repeat_coverage = OntNormalizer::tandem_repeat_coverage(seq) as f64;
             let metrics = [Some(len as f64), scores.map(|(_, h)| h), scores.map(|(f, _)| f), Some(homopolymer), Some(repeat_coverage)];
             for (pop, included) in populations.into_iter().enumerate() {
                 if !included { continue; }
@@ -476,8 +476,8 @@ impl OntNormalizer {
         let mut best: Vec<(&FastqRecord, &'static str, f64, f64)> = Vec::with_capacity(limit.min(reads.len()));
         for read in reads {
             if !(500..=2000).contains(&read.len()) { continue; }
-            let Some((low_fraction, entropy)) = complexity_scores(&read.seq) else { continue; };
-            if !entropy.is_finite() || low_fraction > 0.05 || tandem_repeat_coverage(&read.seq) > 0.05 { continue; }
+            let Some((low_fraction, entropy)) = OntNormalizer::complexity_scores(&read.seq) else { continue; };
+            if !entropy.is_finite() || low_fraction > 0.05 || OntNormalizer::tandem_repeat_coverage(&read.seq) > 0.05 { continue; }
             let matches = match self.config.primer.detect_all(&read.seq, &read.qual) {
                 Ok(m) => m,
                 Err(_) => continue,
@@ -745,130 +745,134 @@ too short insert       : {too_short}
     }
 }
 
+impl OntNormalizer {
 /// Reject reads whose bodies are dominated by low 4-mer Shannon entropy.
 /// Uses IntToDna's packed 2-bit encoding (four bases per byte), with a
 /// fixed 256-bin frequency table for each sampled 200-base window.
 fn is_low_complexity(seq: &[u8]) -> bool {
-    complexity_scores(seq).is_some_and(|(fraction, _)| fraction > 0.6)
+    OntNormalizer::complexity_scores(seq).is_some_and(|(fraction, _)| fraction > 0.6)
+}
 }
 
-/// Returns (fraction of windows below 4.0 bits, mean 4-mer entropy).
-/// Uses precisely the same windows and entropy calculation as the filter.
-fn complexity_scores(seq: &[u8]) -> Option<(f64, f64)> {
-    const WINDOW: usize = 200;
-    const STEP: usize = 100;
-    const ENTROPY_LIMIT: f64 = 4.0;
-    if seq.len() < WINDOW {
-        return None;
-    }
-
-    // IntToDna encodes N as A. Avoid false low-entropy calls on ambiguous
-    // windows by excluding them from the denominator altogether.
-    let Ok(packed) = IntToDna::enc_bytes(seq) else {
-        return None;
-    };
-    let mut low = 0usize;
-    let mut total = 0usize;
-    let mut entropy_sum = 0.0;
-    const KMERS: usize = WINDOW - 3;
-    // c * log2(c), precomputed once, no logarithms in the window loop.
-    static C_LOG_C: std::sync::OnceLock<[f64; KMERS + 1]> = std::sync::OnceLock::new();
-    let lookup = C_LOG_C.get_or_init(|| {
-        let mut table = [0.0; KMERS + 1];
-        for (c, value) in table.iter_mut().enumerate().skip(1) {
-            *value = c as f64 * (c as f64).log2();
+impl OntNormalizer {
+    /// Returns (fraction of windows below 4.0 bits, mean 4-mer entropy).
+    /// Uses precisely the same windows and entropy calculation as the filter.
+    fn complexity_scores(seq: &[u8]) -> Option<(f64, f64)> {
+        const WINDOW: usize = 200;
+        const STEP: usize = 100;
+        const ENTROPY_LIMIT: f64 = 4.0;
+        if seq.len() < WINDOW {
+            return None;
         }
-        table
-    });
-    let max_weighted_sum = KMERS as f64 * ((KMERS as f64).log2() - ENTROPY_LIMIT);
 
-    for start in (0..=seq.len() - WINDOW).step_by(STEP) {
-        if seq[start..start + WINDOW]
-            .iter()
-            .any(|&base| !matches!(base, b'A' | b'a' | b'C' | b'c' | b'G' | b'g' | b'T' | b't'))
-        {
-            continue;
-        }
-        let mut counts = [0u8; 256];
-        let mut kmer = 0u8;
-        for pos in start..start + WINDOW {
-            let base = (packed[pos / 4] >> ((pos % 4) * 2)) & 3;
-            kmer = (kmer << 2) | base;
-            if pos >= start + 3 {
-                counts[kmer as usize] += 1;
+        // IntToDna encodes N as A. Avoid false low-entropy calls on ambiguous
+        // windows by excluding them from the denominator altogether.
+        let Ok(packed) = IntToDna::enc_bytes(seq) else {
+            return None;
+        };
+        let mut low = 0usize;
+        let mut total = 0usize;
+        let mut entropy_sum = 0.0;
+        const KMERS: usize = WINDOW - 3;
+        // c * log2(c), precomputed once, no logarithms in the window loop.
+        static C_LOG_C: std::sync::OnceLock<[f64; KMERS + 1]> = std::sync::OnceLock::new();
+        let lookup = C_LOG_C.get_or_init(|| {
+            let mut table = [0.0; KMERS + 1];
+            for (c, value) in table.iter_mut().enumerate().skip(1) {
+                *value = c as f64 * (c as f64).log2();
+            }
+            table
+        });
+        let max_weighted_sum = KMERS as f64 * ((KMERS as f64).log2() - ENTROPY_LIMIT);
+
+        for start in (0..=seq.len() - WINDOW).step_by(STEP) {
+            if seq[start..start + WINDOW]
+                .iter()
+                .any(|&base| !matches!(base, b'A' | b'a' | b'C' | b'c' | b'G' | b'g' | b'T' | b't'))
+            {
+                continue;
+            }
+            let mut counts = [0u8; 256];
+            let mut kmer = 0u8;
+            for pos in start..start + WINDOW {
+                let base = (packed[pos / 4] >> ((pos % 4) * 2)) & 3;
+                kmer = (kmer << 2) | base;
+                if pos >= start + 3 {
+                    counts[kmer as usize] += 1;
+                }
+            }
+            let weighted_sum: f64 = counts.iter().map(|&count| lookup[count as usize]).sum();
+            total += 1;
+            entropy_sum += (KMERS as f64).log2() - weighted_sum / KMERS as f64;
+            if weighted_sum > max_weighted_sum {
+                low += 1;
             }
         }
-        let weighted_sum: f64 = counts.iter().map(|&count| lookup[count as usize]).sum();
-        total += 1;
-        entropy_sum += (KMERS as f64).log2() - weighted_sum / KMERS as f64;
-        if weighted_sum > max_weighted_sum {
-            low += 1;
+        if total == 0 {
+            None
+        } else {
+            Some((low as f64 / total as f64, entropy_sum / total as f64))
         }
     }
-    if total == 0 {
-        None
-    } else {
-        Some((low as f64 / total as f64, entropy_sum / total as f64))
-    }
-}
 
-/// Longest identical-base run in the untrimmed read.
-fn longest_homopolymer(seq: &[u8]) -> usize {
-    let mut best = 0;
-    let mut current = 0;
-    let mut previous = 0;
-    for &base in seq {
-        current = if base == previous && matches!(base, b'A' | b'C' | b'G' | b'T' | b'a' | b'c' | b'g' | b't') { current + 1 } else { 1 };
-        previous = base;
-        best = best.max(current);
+    /// Longest identical-base run in the untrimmed read.
+    fn longest_homopolymer(seq: &[u8]) -> usize {
+        let mut best = 0;
+        let mut current = 0;
+        let mut previous = 0;
+        for &base in seq {
+            current = if base == previous && matches!(base, b'A' | b'C' | b'G' | b'T' | b'a' | b'c' | b'g' | b't') { current + 1 } else { 1 };
+            previous = base;
+            best = best.max(current);
+        }
+        best
     }
-    best
-}
 
-/// Fraction of bases in runs of >= 24 bp with a repeated motif of 1..=6 bp.
-/// A run is counted once even when multiple motif periods match.
-fn tandem_repeat_coverage(seq: &[u8]) -> f64 {
-    if seq.is_empty() { return 0.0; }
-    let mut covered = vec![false; seq.len()];
-    for period in 1..=6 {
-        if seq.len() < period + 24 { continue; }
-        let mut start = 0;
-        while start + period < seq.len() {
-            let mut end = start + period;
-            while end < seq.len() && seq[end] == seq[end - period] && matches!(seq[end], b'A' | b'C' | b'G' | b'T' | b'a' | b'c' | b'g' | b't') {
-                end += 1;
-            }
-            if end - start >= 24 {
-                covered[start..end].fill(true);
-                start = end;
-            } else {
-                start += 1;
+    /// Fraction of bases in runs of >= 24 bp with a repeated motif of 1..=6 bp.
+    /// A run is counted once even when multiple motif periods match.
+    fn tandem_repeat_coverage(seq: &[u8]) -> f64 {
+        if seq.is_empty() { return 0.0; }
+        let mut covered = vec![false; seq.len()];
+        for period in 1..=6 {
+            if seq.len() < period + 24 { continue; }
+            let mut start = 0;
+            while start + period < seq.len() {
+                let mut end = start + period;
+                while end < seq.len() && seq[end] == seq[end - period] && matches!(seq[end], b'A' | b'C' | b'G' | b'T' | b'a' | b'c' | b'g' | b't') {
+                    end += 1;
+                }
+                if end - start >= 24 {
+                    covered[start..end].fill(true);
+                    start = end;
+                } else {
+                    start += 1;
+                }
             }
         }
+        covered.iter().filter(|&&x| x).count() as f64 / seq.len() as f64
     }
-    covered.iter().filter(|&&x| x).count() as f64 / seq.len() as f64
 }
 
 #[cfg(test)]
 mod low_complexity_tests {
-    use super::is_low_complexity;
+    use super::OntNormalizer;
 
     #[test]
     fn rejects_simple_repeats() {
-        assert!(is_low_complexity(&b"AC".repeat(1000)));
-        assert!(is_low_complexity(&b"A".repeat(2000)));
-        assert!(is_low_complexity(&b"ATGGA".repeat(2000)));
+        assert!(OntNormalizer::is_low_complexity(&b"AC".repeat(1000)));
+        assert!(OntNormalizer::is_low_complexity(&b"A".repeat(2000)));
+        assert!(OntNormalizer::is_low_complexity(&b"ATGGA".repeat(2000)));
     }
 
     #[test]
     fn keeps_short_and_diverse_sequences() {
-        assert!(!is_low_complexity(&b"A".repeat(199)));
-        assert!(!is_low_complexity(&b"N".repeat(2000)));
+        assert!(!OntNormalizer::is_low_complexity(&b"A".repeat(199)));
+        assert!(!OntNormalizer::is_low_complexity(&b"N".repeat(2000)));
         let mut seq = Vec::new();
         for i in 0..2000u32 {
             let x = i.wrapping_mul(747796405).wrapping_add(2891336453);
             seq.push(b"ACGT"[((x ^ (x >> 13) ^ (x >> 19)) & 3) as usize]);
         }
-        assert!(!is_low_complexity(&seq));
+        assert!(!OntNormalizer::is_low_complexity(&seq));
     }
 }

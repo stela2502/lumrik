@@ -1,7 +1,7 @@
 use crate::IntToDna;
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GermlineAnchor<I> {
     pub segment_id: I,
     pub summary_start: isize,
@@ -31,7 +31,7 @@ pub struct EmergingSequence<I> {
 
 /// Original genomic blocks; assembled range describes the contributing fragment,
 /// not a base-by-base genomic alignment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GenomicOrigin {
     pub tid: i32,
     pub reverse: bool,
@@ -50,7 +50,7 @@ pub struct FinalizedSequence<I> {
     pub support_features: u32,
 }
 
-impl<I: Copy + Eq> EmergingSequence<I> {
+impl<I: Copy + Eq + std::hash::Hash> EmergingSequence<I> {
     pub fn len(&self) -> usize { self.base_counts.iter().map(Vec::len).max().unwrap_or(0) }
     /// Infer short insertion errors from a sharp internal coverage valley.
     /// Returns removed bases; coverage is evidence, not a direct gap count.
@@ -153,8 +153,8 @@ impl<I: Copy + Eq> EmergingSequence<I> {
             }
         }
 
-        self.origins = self.origins.iter().filter_map(|o| lift_origin(o, &self_to_new))
-            .chain(other.origins.iter().filter_map(|o| lift_origin(o, &other_to_new))).collect();
+        self.origins = self.origins.iter().filter_map(|o| o.lift_origin(&self_to_new))
+            .chain(other.origins.iter().filter_map(|o| o.lift_origin(&other_to_new))).collect();
         self.base_counts = counts;
         self.base_max_qual = quals;
 
@@ -173,6 +173,7 @@ impl<I: Copy + Eq> EmergingSequence<I> {
                 anchor.summary_start += shift;
             }
         }
+        let mut seen: std::collections::HashSet<_> = self.germline_anchors.iter().copied().collect();
         for anchor in &other.germline_anchors {
             let mapped = if anchor.summary_start >= 0 {
                 other_to_new
@@ -188,16 +189,16 @@ impl<I: Copy + Eq> EmergingSequence<I> {
                     segment_id: anchor.segment_id,
                     summary_start,
                 };
-                if !self.germline_anchors.contains(&shifted) {
+                if seen.insert(shifted) {
                     self.germline_anchors.push(shifted);
                 }
             }
         }
         for &(id, n) in &other.segment_support {
-            add_segment_support(&mut self.segment_support, id, n);
+            self.add_segment_support(id, n);
         }
         self.support_features = self.support_features.saturating_add(other.support_features);
-        merge_umis(&mut self.supporting_umis, &other.supporting_umis);
+        self.supporting_umis.extend(other.supporting_umis.iter().cloned());
     }
     pub fn merge_at(&mut self, other: &Self, offset: isize) {
         let prepend = (-offset).max(0) as usize;
@@ -241,32 +242,37 @@ impl<I: Copy + Eq> EmergingSequence<I> {
             }
         }
         for &(id, n) in &other.segment_support {
-            add_segment_support(&mut self.segment_support, id, n);
+            self.add_segment_support(id, n);
         }
+        let mut seen: std::collections::HashSet<_> = self.germline_anchors.iter().copied().collect();
         for anchor in &other.germline_anchors {
             let shifted = GermlineAnchor {
                 segment_id: anchor.segment_id,
                 summary_start: anchor.summary_start + start as isize,
             };
-            if !self.germline_anchors.contains(&shifted) {
+            if seen.insert(shifted) {
                 self.germline_anchors.push(shifted);
             }
         }
         self.support_features = self.support_features.saturating_add(other.support_features);
-        merge_umis(&mut self.supporting_umis, &other.supporting_umis);
+        self.supporting_umis.extend(other.supporting_umis.iter().cloned());
     }
 }
-fn lift_origin(origin: &GenomicOrigin, map: &[Option<usize>]) -> Option<GenomicOrigin> {
-    let mut positions = map.get(origin.assembled.clone())?.iter().filter_map(|p| *p);
-    let start = positions.next()?;
-    let end = positions.last().unwrap_or(start) + 1;
-    let mut out = origin.clone(); out.assembled = start..end; Some(out)
+impl GenomicOrigin {
+    fn lift_origin(&self, map: &[Option<usize>]) -> Option<GenomicOrigin> {
+        let mut positions = map.get(self.assembled.clone())?.iter().filter_map(|p| *p);
+        let start = positions.next()?;
+        let end = positions.last().unwrap_or(start) + 1;
+        let mut out = self.clone(); out.assembled = start..end; Some(out)
+    }
 }
-fn add_segment_support<I: Copy + Eq>(dst: &mut Vec<(I, u32)>, id: I, n: u32) {
+impl<I: Copy + Eq + std::hash::Hash> EmergingSequence<I> {
+fn add_segment_support(&mut self, id: I, n: u32) {
+    let dst = &mut self.segment_support;
     if let Some((_, count)) = dst.iter_mut().find(|(x, _)| *x == id) { *count = count.saturating_add(n); }
     else { dst.push((id, n)); }
 }
-fn merge_umis(dst: &mut BTreeSet<Vec<u8>>, src: &BTreeSet<Vec<u8>>) { dst.extend(src.iter().cloned()); }
+}
 
 #[cfg(test)]
 mod insertion_tests {

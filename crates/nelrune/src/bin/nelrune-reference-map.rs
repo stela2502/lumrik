@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use bam_tide::{alignment_evidence::read_alignment_evidence, fastq::FastqRecord};
+use bam_tide::{alignment_evidence::BamAlignmentEvidence, fastq::FastqRecord};
 use clap::Parser;
 use reference_curator::{Annotation, Producer, ReferenceCurator, Strand};
 use rust_htslib::bam;
@@ -75,7 +75,7 @@ fn main() -> Result<()> {
     }
     drop(writer);
 
-    let evidence = read_alignment_evidence(&bam_path)?;
+    let evidence = BamAlignmentEvidence::read_alignment_evidence(&bam_path)?;
     let producer = Producer {
         name: format!("{:?}", args.mapper.mapper),
         version: None,
@@ -128,7 +128,7 @@ fn open_writer(path: &PathBuf, mapper: &mut StreamingMapper) -> Result<bam::Writ
         .with_context(|| format!("creating {}", path.display()))
 }
 fn write_call(writer: &mut bam::Writer, call: MappingCall) -> Result<()> {
-    for rec in call.records.records {
+    for rec in call.records {
         writer.write(&rec.into_inner())?;
     }
     Ok(())

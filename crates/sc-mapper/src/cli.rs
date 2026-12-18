@@ -78,7 +78,7 @@ impl StreamingMapperCli {
             });
 
         let mut options = match &self.mapper_options {
-            Some(x) => split_mapper_options(x)
+            Some(x) => StreamingMapperCli::split_mapper_options(x)
                 .with_context(|| format!("Failed to parse --mapper-options: {x:?}"))?,
 
             None => Vec::new(),
@@ -86,7 +86,7 @@ impl StreamingMapperCli {
 
         match self.mapper {
             MapperKind::Star => {
-                prepare_star_options(&mut options)?;
+                StreamingMapperCli::prepare_star_options(&mut options)?;
             }
 
             MapperKind::Minimap2 => {
@@ -147,10 +147,13 @@ impl StreamingMapperCli {
     }
 }
 
+impl StreamingMapperCli {
 fn split_mapper_options(options: &str) -> Result<Vec<String>> {
     shell_words::split(options).with_context(|| format!("Invalid mapper options: {options:?}"))
 }
+}
 
+impl StreamingMapperCli {
 fn prepare_star_options(options: &mut Vec<String>) -> Result<()> {
     /*
      * These options are owned by sc-mapper.
@@ -204,6 +207,7 @@ fn prepare_star_options(options: &mut Vec<String>) -> Result<()> {
     ]);
 
     Ok(())
+}
 }
 
 #[cfg(test)]

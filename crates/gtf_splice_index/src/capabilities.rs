@@ -46,6 +46,7 @@ pub trait Connected {
     fn connections(&self) -> Vec<Connection<'_>>;
 }
 
+impl RefBlock {
 pub(crate) fn compact_positions(mut positions: Vec<u32>) -> Vec<RefBlock> {
     positions.sort_unstable();
     positions.dedup();
@@ -72,6 +73,7 @@ pub(crate) fn compact_positions(mut positions: Vec<u32>) -> Vec<RefBlock> {
         end: prev + 1,
     });
     out
+}
 }
 
 #[cfg(test)]

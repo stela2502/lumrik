@@ -8,6 +8,7 @@ pub struct RmskConversionSummary {
     pub output_rows: u64,
 }
 
+impl RmskConversionSummary {
 /// Convert a UCSC `rmsk.txt` table into a TE-oriented GTF.
 ///
 /// UCSC `rmsk` rows contain 17 tab-separated columns. The fields used here are:
@@ -60,9 +61,9 @@ pub fn convert_ucsc_rmsk_to_gtf<R: BufRead, W: Write>(
         let rep_class = fields[11];
         let rep_family = fields[12];
 
-        ensure_gtf_attribute_value(rep_name, "repName", line_no)?;
-        ensure_gtf_attribute_value(rep_class, "repClass", line_no)?;
-        ensure_gtf_attribute_value(rep_family, "repFamily", line_no)?;
+        RmskConversionSummary::ensure_gtf_attribute_value(rep_name, "repName", line_no)?;
+        RmskConversionSummary::ensure_gtf_attribute_value(rep_class, "repClass", line_no)?;
+        RmskConversionSummary::ensure_gtf_attribute_value(rep_family, "repFamily", line_no)?;
 
         // UCSC coordinates are 0-based half-open; GTF is 1-based inclusive.
         let gtf_start = start0 + 1;
@@ -80,7 +81,9 @@ pub fn convert_ucsc_rmsk_to_gtf<R: BufRead, W: Write>(
 
     Ok(summary)
 }
+}
 
+impl RmskConversionSummary {
 fn ensure_gtf_attribute_value(value: &str, field: &str, line_no: usize) -> Result<()> {
     if value.contains(['\t', '\n', '\r', '"']) {
         bail!(
@@ -88,6 +91,7 @@ fn ensure_gtf_attribute_value(value: &str, field: &str, line_no: usize) -> Resul
         );
     }
     Ok(())
+}
 }
 
 #[cfg(test)]
@@ -100,7 +104,7 @@ mod tests {
         let input = b"585\t4637\t195\t23\t0\tchr1\t3000000\t3000123\t-190000000\t-\tL1Md_A\tLINE\tL1\t1\t123\t0\t42\n";
         let mut output = Vec::new();
 
-        let summary = convert_ucsc_rmsk_to_gtf(Cursor::new(input), &mut output).unwrap();
+        let summary = RmskConversionSummary::convert_ucsc_rmsk_to_gtf(Cursor::new(input), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
 
         assert_eq!(summary.input_rows, 1);
@@ -115,7 +119,7 @@ mod tests {
     fn rejects_wrong_table_shape() {
         let mut output = Vec::new();
         let err =
-            convert_ucsc_rmsk_to_gtf(Cursor::new(b"too\tfew\tcolumns\n"), &mut output).unwrap_err();
+            RmskConversionSummary::convert_ucsc_rmsk_to_gtf(Cursor::new(b"too\tfew\tcolumns\n"), &mut output).unwrap_err();
         assert!(err.to_string().contains("expected at least 17"));
     }
 
@@ -123,7 +127,7 @@ mod tests {
     fn rejects_invalid_interval() {
         let input = b"0\t0\t0\t0\t0\tchr1\t100\t100\t0\t+\tB1\tSINE\tB4\t0\t0\t0\t1\n";
         let mut output = Vec::new();
-        let err = convert_ucsc_rmsk_to_gtf(Cursor::new(input), &mut output).unwrap_err();
+        let err = RmskConversionSummary::convert_ucsc_rmsk_to_gtf(Cursor::new(input), &mut output).unwrap_err();
         assert!(err.to_string().contains("invalid half-open interval"));
     }
 }

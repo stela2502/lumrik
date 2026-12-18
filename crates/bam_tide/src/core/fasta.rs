@@ -19,7 +19,7 @@ impl FastaRecord {
         self.seq.reverse();
 
         for base in self.seq.iter_mut() {
-            *base = complement(*base);
+            *base = FastaRecord::complement(*base);
         }
 
         self
@@ -77,9 +77,10 @@ impl FastaRecord {
     }
 }
 
-#[inline(always)]
+impl FastaRecord {
 pub fn complement(base: u8) -> u8 {
     DNA_COMPLEMENT[base as usize]
+}
 }
 
 const DNA_COMPLEMENT: [u8; 256] = {

@@ -15,18 +15,20 @@ fn output(url: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+impl GencodeAnnotation {
 fn exists(url: &str) -> bool {
     Command::new("wget")
         .args(["--timeout=30", "--tries=2", "--quiet", "--spider", url])
         .status()
         .is_ok_and(|s| s.success())
 }
+}
 
 fn download(url: &str, path: &Path, required: bool) -> Result<bool> {
     if path.is_file() {
         return Ok(true);
     }
-    if !exists(url) {
+    if !GencodeAnnotation::exists(url) {
         if required {
             bail!("required UCSC resource unavailable: {url}");
         }
@@ -37,11 +39,13 @@ fn download(url: &str, path: &Path, required: bool) -> Result<bool> {
     Ok(true)
 }
 
+impl GencodeAnnotation {
 fn hrefs(index: &str) -> impl Iterator<Item = &str> {
     index
         .split("href=\"")
         .skip(1)
         .filter_map(|s| s.split('"').next())
+}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,7 @@ pub struct GencodeAnnotation {
     pub url: String,
 }
 
+impl GencodeAnnotation {
 fn gencode_series(assembly: &str) -> Option<(&'static str, &'static str)> {
     match assembly {
         "hg38" => Some(("Gencode_human", "")),
@@ -58,10 +63,12 @@ fn gencode_series(assembly: &str) -> Option<(&'static str, &'static str)> {
         _ => None,
     }
 }
+}
 
+impl GencodeAnnotation {
 fn latest_gencode_release(root: &str, prefix: &str) -> Result<String> {
     let index = output(root)?;
-    let mut releases = hrefs(&index)
+    let mut releases = GencodeAnnotation::hrefs(&index)
         .filter_map(|href| {
             href.strip_prefix("release_")
                 .and_then(|x| x.strip_suffix('/'))
@@ -84,13 +91,15 @@ fn latest_gencode_release(root: &str, prefix: &str) -> Result<String> {
         .pop()
         .with_context(|| format!("no GENCODE releases found under {root}"))
 }
+}
 
+impl GencodeAnnotation {
 pub fn fetch_gencode_annotation(
     assembly: &str,
     genes_dir: &Path,
     requested_release: Option<&str>,
 ) -> Result<Option<GencodeAnnotation>> {
-    let Some((series, prefix)) = gencode_series(assembly) else {
+    let Some((series, prefix)) = GencodeAnnotation::gencode_series(assembly) else {
         if requested_release.is_some() {
             bail!(
                 "GENCODE annotation is not configured for assembly {assembly}; use --gtf with an explicit annotation"
@@ -100,7 +109,7 @@ pub fn fetch_gencode_annotation(
     };
     let root = format!("https://ftp.ebi.ac.uk/pub/databases/gencode/{series}");
     let release = match requested_release {
-        None | Some("latest") => latest_gencode_release(&root, prefix)?,
+        None | Some("latest") => GencodeAnnotation::latest_gencode_release(&root, prefix)?,
         Some(value) => {
             let value = value.trim();
             if value.starts_with(prefix) {
@@ -121,6 +130,7 @@ pub fn fetch_gencode_annotation(
     let path = genes_dir.join(&name);
     download(&url, &path, true)?;
     Ok(Some(GencodeAnnotation { release, path, url }))
+}
 }
 
 pub fn fetch_from_base_with_gencode(
@@ -149,7 +159,7 @@ pub fn fetch_from_base_with_gencode(
         if genome_dir.join(&name).is_file() { continue; }
         let latest_url = format!("{latest}/{name}");
         let base_url = format!("{bigzips}/{name}");
-        let url = if exists(&latest_url) {
+        let url = if GencodeAnnotation::exists(&latest_url) {
             latest_url
         } else {
             base_url
@@ -181,7 +191,7 @@ pub fn fetch_from_base_with_gencode(
     // is resolved at build time to a concrete release; unsupported organisms
     // simply keep the UCSC/RefSeq annotation downloaded above.
     let gencode = if use_gencode {
-        match fetch_gencode_annotation(assembly, &genes_dir, gencode_release) {
+        match GencodeAnnotation::fetch_gencode_annotation(assembly, &genes_dir, gencode_release) {
             Ok(annotation) => annotation,
             Err(err) => { eprintln!("[ommverse] warning: {err:#}"); failures.push(format!("{err:#}")); None }
         }
@@ -195,7 +205,7 @@ pub fn fetch_from_base_with_gencode(
     let protein_result = (|| -> Result<()> {
     let uniprot_root = format!("{base_url}/goldenPath/archive/{assembly}/uniprot");
     let index = output(&format!("{uniprot_root}/"))?;
-    let mut releases: Vec<_> = hrefs(&index)
+    let mut releases: Vec<_> = GencodeAnnotation::hrefs(&index)
         .filter_map(|h| h.strip_suffix('/'))
         .filter(|h| {
             h.len() == 7

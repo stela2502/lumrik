@@ -4,12 +4,12 @@ use anyhow::Result;
 use run_stats::RunStats;
 use scdata::{FeatureIndex, GeneUmiHash, MatrixValueType, Scdata};
 
-use crate::model::fit_mixture;
 use crate::{
-    AmbientModel, BackgroundConfig, BeaconResult, CallConfig, CellGuideAssignments, FitConfig,
+    AmbientModel, BeaconResult, CallConfig, CellGuideAssignments, FitConfig,
     GuideCalls, GuideDataset, MultiGuideGapStats,
 };
 
+impl BeaconResult {
 /// Run Beacon directly on lumrik-native sparse data.
 ///
 /// `filtered` contains feature counts for retained cells and `background`
@@ -19,13 +19,13 @@ use crate::{
 /// The supplied `FeatureIndex` defines the real feature ids and their canonical
 /// order; Beacon uses dense model-local slots internally without assuming ids
 /// are contiguous.
-pub fn run_from_scdata<I>(
+pub fn from_scdata<I>(
     filtered: &Scdata,
     background: &Scdata,
     cells: &HashSet<u64>,
     cell_barcode_len: usize,
     feature_index: &I,
-    background_config: &BackgroundConfig,
+    ambient_alpha: f64,
     fit_config: &FitConfig,
     call_config: &CallConfig,
 ) -> Result<BeaconResult>
@@ -41,8 +41,8 @@ where
         cell_barcode_len,
     )?;
 
-    let ambient = AmbientModel::fit(&background, background_config)?;
-    let fitted = fit_mixture(&filtered, &ambient, fit_config)?;
+    let ambient = AmbientModel::fit(&background, ambient_alpha)?;
+    let fitted = filtered.fit_mixture(&ambient, fit_config)?;
     let calls = GuideCalls::from_model(&fitted, call_config);
 
     let assignments = CellGuideAssignments::new(feature_index, &filtered, &calls);
@@ -75,4 +75,5 @@ where
         multi_gap_stats,
         posteriors,
     })
+}
 }

@@ -354,7 +354,7 @@ impl OmmverseSchema {
     }
 
     pub fn save_for_index(&self, index: impl AsRef<Path>) -> Result<PathBuf> {
-        let path = schema_path(index);
+        let path = OmmverseSchema::schema_path(index);
         let file =
             File::create(&path).with_context(|| format!("creating schema {}", path.display()))?;
         serde_yaml::to_writer(file, self)?;
@@ -362,7 +362,7 @@ impl OmmverseSchema {
     }
 
     pub fn load_for_index(index: impl AsRef<Path>) -> Result<Self> {
-        let path = schema_path(index);
+        let path = OmmverseSchema::schema_path(index);
         let file = File::open(&path).with_context(|| {
             format!(
                 "opening Ommverse schema {}; rebuild the index to generate it",
@@ -384,11 +384,13 @@ impl OmmverseSchema {
     }
 }
 
+impl OmmverseSchema {
 pub fn schema_path(index: impl AsRef<Path>) -> PathBuf {
     let index = index.as_ref();
     let mut name = index.file_name().unwrap_or_default().to_os_string();
     name.push(".schema.yaml");
     index.with_file_name(name)
+}
 }
 
 #[cfg(test)]

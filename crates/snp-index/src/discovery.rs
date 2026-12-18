@@ -1,5 +1,5 @@
 //! Fragment-level SNV evidence in genomic orientation.
-use crate::{AlignedRead, Genome, ReadOpKind, SnpVcfReader};
+use crate::{AlignedRead, Genome, ReadOpKind, VcfReadOptions};
 use std::collections::BTreeMap;
 
 pub type Site = (usize, u32);
@@ -21,10 +21,12 @@ pub struct FragmentObservation {
     pub accepted: Option<(u8, u8)>,
     pub conflict: bool,
 }
+impl FragmentObservation {
 pub fn base_index(base: u8) -> Option<usize> { b"ACGT".iter().position(|&b| b == base) }
+}
 impl FragmentObservation {
     pub fn add(&mut self, base: u8, quality: u8, eligible: bool, duplicate: bool) {
-        let Some(i) = base_index(base) else { return };
+        let Some(i) = FragmentObservation::base_index(base) else { return };
         self.raw[i] += 1;
         self.duplicate += u32::from(duplicate);
         if !eligible || self.conflict { return; }
@@ -44,9 +46,9 @@ impl DiscoveryQuality {
                 let pos = op.ref_start0 + offset;
                 let qpos = op.read_start + offset;
                 let Some(reference) = genome.base(read.chr_id, pos) else { continue };
-                if !SnpVcfReader::is_acgt(reference) { continue; }
+                if !VcfReadOptions::is_acgt(reference) { continue; }
                 let Some(&base) = read.seq.get(qpos as usize) else { continue };
-                if base_index(base).is_none() { continue; }
+                if FragmentObservation::base_index(base).is_none() { continue; }
                 let q = read.qual.as_ref().and_then(|v| v.get(qpos as usize)).copied().unwrap_or(255);
                 let near_indel = self.indel_distance > 0 && read.ops.iter().any(|o| {
                     matches!(o.kind, ReadOpKind::Ins | ReadOpKind::Del) &&
@@ -77,7 +79,7 @@ impl SiteEvidence {
         self.conflicts += u64::from(obs.conflict);
         self.fragments += 1;
         if let Some((base, q)) = obs.accepted {
-            self.filtered[base_index(base).unwrap()] += 1;
+            self.filtered[FragmentObservation::base_index(base).unwrap()] += 1;
             self.expected_errors += 10f64.powf(-f64::from(q) / 10.0);
         }
     }

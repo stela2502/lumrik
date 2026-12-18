@@ -23,13 +23,14 @@ pub fn read_airr(path: &Path) -> Result<Vec<AirrRecord>> {
     Ok(rows)
 }
 
+impl crate::RecombinationId {
 /// Versioned, sequence-independent compact structural ID. Segment IDs are
 /// reference-index scoped; this is not a biological clonotype identifier.
-pub fn structural_id(id: &crate::RecombinationId, locus: &str) -> Result<String> {
+pub fn structural_id(&self, locus: &str) -> Result<String> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let chain = ["IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"].iter()
         .position(|c| *c == locus).context("unknown receptor locus")?;
-    let candidates = id.decode_numeric_candidates().map_err(anyhow::Error::msg)?;
+    let candidates = self.decode_numeric_candidates().map_err(anyhow::Error::msg)?;
     ensure!(candidates.len() == 1, "ambiguous structural recombination ID");
     let d = &candidates[0];
     ensure!(d.chain.is_none_or(|c| c.to_string() == locus), "recombination locus mismatch");
@@ -41,4 +42,5 @@ pub fn structural_id(id: &crate::RecombinationId, locus: &str) -> Result<String>
         bytes.extend_from_slice(&u16::try_from(value)?.to_be_bytes());
     }
     Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
 }

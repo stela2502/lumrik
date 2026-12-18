@@ -137,7 +137,7 @@ impl ReferenceCurator {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
         }
-        let tmp = temporary_path(path);
+        let tmp = ReferenceCurator::temporary_path(path);
         {
             let mut writer = BufWriter::new(
                 File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?,
@@ -158,7 +158,7 @@ impl ReferenceCurator {
         sequence: impl AsRef<[u8]>,
         observation: Observation,
     ) -> Result<CandidateId> {
-        let sequence = normalize_sequence(sequence.as_ref())?;
+        let sequence = ReferenceCurator::normalize_sequence(sequence.as_ref())?;
         if let Some(id) = self.sequence_index.get(&sequence).cloned() {
             self.candidates
                 .get_mut(&id)
@@ -315,28 +315,32 @@ impl Annotation {
     }
 }
 
-fn normalize_sequence(sequence: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(sequence.len());
-    for &base in sequence {
-        if base.is_ascii_whitespace() {
-            continue;
+impl ReferenceCurator {
+    fn normalize_sequence(sequence: &[u8]) -> Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(sequence.len());
+        for &base in sequence {
+            if base.is_ascii_whitespace() {
+                continue;
+            }
+            let base = base.to_ascii_uppercase();
+            if !matches!(base, b'A' | b'C' | b'G' | b'T' | b'N') {
+                bail!("unsupported sequence base {:?}", base as char);
+            }
+            out.push(base);
         }
-        let base = base.to_ascii_uppercase();
-        if !matches!(base, b'A' | b'C' | b'G' | b'T' | b'N') {
-            bail!("unsupported sequence base {:?}", base as char);
+        if out.is_empty() {
+            bail!("candidate sequence must not be empty");
         }
-        out.push(base);
+        Ok(out)
     }
-    if out.is_empty() {
-        bail!("candidate sequence must not be empty");
-    }
-    Ok(out)
 }
 
-fn temporary_path(path: &Path) -> PathBuf {
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    PathBuf::from(tmp)
+impl ReferenceCurator {
+    fn temporary_path(path: &Path) -> PathBuf {
+        let mut tmp = path.as_os_str().to_os_string();
+        tmp.push(".tmp");
+        PathBuf::from(tmp)
+    }
 }
 
 #[cfg(test)]

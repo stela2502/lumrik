@@ -13,6 +13,7 @@ pub enum ExonModification {
     AlternativeEnd { exon: usize, genomic_end: u32 },
 }
 
+impl Transcript {
 /// Construct a descriptive identifier. Changes are sorted so input order does
 /// not affect the result. The caller supplies the *reference* transcript name,
 /// not the newly constructed transcript's name.
@@ -39,24 +40,27 @@ pub fn modified_transcript_name(reference_name: &str, changes: &[ExonModificatio
     }).collect();
     Ok(format!("{reference_name}_mod_{}", suffixes.join("_")))
 }
+}
 
-/// Identify a single skipped exon relative to the reference exon chain.
-/// Requires the *complete* exon structures, not a partial read alignment.
-/// Returns None when the structure cannot be described as exactly one skip.
-pub fn single_exon_deletion(reference: &Transcript, candidate: &Transcript) -> Option<ExonModification> {
-    if reference.chr_id != candidate.chr_id || reference.strand != candidate.strand || reference.gene_id != candidate.gene_id {
-        return None;
-    }
-    let reference_exons = reference.exons();
-    let candidate_exons = candidate.exons();
-    if reference_exons.len() != candidate_exons.len() + 1 { return None; }
-    for idx in 0..reference_exons.len() {
-        if reference_exons[..idx] == candidate_exons[..idx] && reference_exons[idx+1..] == candidate_exons[idx..] {
-            let exon = if reference.strand == Strand::Minus { reference_exons.len() - idx } else { idx + 1 };
-            return Some(ExonModification::Delete { exon });
+impl Transcript {
+    /// Identify a single skipped exon relative to the reference exon chain.
+    /// Requires the *complete* exon structures, not a partial read alignment.
+    /// Returns None when the structure cannot be described as exactly one skip.
+    pub fn single_exon_deletion(&self, candidate: &Transcript) -> Option<ExonModification> {
+        if self.chr_id != candidate.chr_id || self.strand != candidate.strand || self.gene_id != candidate.gene_id {
+            return None;
         }
+        let reference_exons = self.exons();
+        let candidate_exons = candidate.exons();
+        if reference_exons.len() != candidate_exons.len() + 1 { return None; }
+        for idx in 0..reference_exons.len() {
+            if reference_exons[..idx] == candidate_exons[..idx] && reference_exons[idx+1..] == candidate_exons[idx..] {
+                let exon = if self.strand == Strand::Minus { reference_exons.len() - idx } else { idx + 1 };
+                return Some(ExonModification::Delete { exon });
+            }
+        }
+        None
     }
-    None
 }
 
 
@@ -70,6 +74,7 @@ pub struct GenomicExonEvent {
     pub genomic_end: u32,
 }
 
+impl Transcript {
 /// Gene-wide exon regions are connected components of overlapping exon intervals.
 /// Adjacent but non-overlapping exons remain separate. Numbers follow transcription
 /// order (descending genomic coordinates on the minus strand).
@@ -98,24 +103,27 @@ pub fn gene_exon_regions(transcripts: &[&Transcript]) -> Result<Vec<RefBlock>> {
     if first.strand == Strand::Minus { regions.reverse(); }
     Ok(regions)
 }
+}
 
-/// Resolve a transcript-relative exon to its exact genomic interval and
-/// gene-wide region number. The catalog must be constructed from all annotated
-/// transcripts of the same gene, not just this reference transcript.
-pub fn resolve_gene_exon(reference: &Transcript, transcript_exon: usize, regions: &[RefBlock]) -> Result<GenomicExonEvent> {
-    let exons = reference.exons();
-    if transcript_exon == 0 || transcript_exon > exons.len() {
-        bail!("transcript exon {} outside 1..={}", transcript_exon, exons.len());
+impl Transcript {
+    /// Resolve a transcript-relative exon to its exact genomic interval and
+    /// gene-wide region number. The catalog must be constructed from all annotated
+    /// transcripts of the same gene, not just this reference transcript.
+    pub fn resolve_gene_exon(&self, transcript_exon: usize, regions: &[RefBlock]) -> Result<GenomicExonEvent> {
+        let exons = self.exons();
+        if transcript_exon == 0 || transcript_exon > exons.len() {
+            bail!("transcript exon {} outside 1..={}", transcript_exon, exons.len());
+        }
+        let index = if self.strand == Strand::Minus { exons.len() - transcript_exon } else { transcript_exon - 1 };
+        let exon = exons[index];
+        let gene_exon = regions.iter().position(|region| region.contains(exon))
+            .ok_or_else(|| anyhow::anyhow!("exon interval not found in gene-wide catalog"))? + 1;
+        Ok(GenomicExonEvent {
+            transcript_exon, gene_exon,
+            genomic_start: exon.start + 1,
+            genomic_end: exon.end,
+        })
     }
-    let index = if reference.strand == Strand::Minus { exons.len() - transcript_exon } else { transcript_exon - 1 };
-    let exon = exons[index];
-    let gene_exon = regions.iter().position(|region| region.contains(exon))
-        .ok_or_else(|| anyhow::anyhow!("exon interval not found in gene-wide catalog"))? + 1;
-    Ok(GenomicExonEvent {
-        transcript_exon, gene_exon,
-        genomic_start: exon.start + 1,
-        genomic_end: exon.end,
-    })
 }
 
 #[cfg(test)]
@@ -123,11 +131,11 @@ mod tests {
     use super::*;
     #[test]
     fn descriptive_names_are_stable() {
-        assert_eq!(modified_transcript_name("TP53_205", &[ExonModification::Delete { exon: 5 }]).unwrap(), "TP53_205_mod_ex5_del");
+        assert_eq!(Transcript::modified_transcript_name("TP53_205", &[ExonModification::Delete { exon: 5 }]).unwrap(), "TP53_205_mod_ex5_del");
         let a = ExonModification::Delete { exon: 5 };
         let b = ExonModification::Add { after_exon: 6, interval: RefBlock::new(100, 150) };
-        assert_eq!(modified_transcript_name("TP53_205", &[a,b]).unwrap(), modified_transcript_name("TP53_205", &[b,a,a]).unwrap());
-        assert_ne!(modified_transcript_name("TP53_205", &[b]).unwrap(), modified_transcript_name("TP53_205", &[ExonModification::Add { after_exon: 6, interval: RefBlock::new(101, 150) }]).unwrap());
+        assert_eq!(Transcript::modified_transcript_name("TP53_205", &[a,b]).unwrap(), Transcript::modified_transcript_name("TP53_205", &[b,a,a]).unwrap());
+        assert_ne!(Transcript::modified_transcript_name("TP53_205", &[b]).unwrap(), Transcript::modified_transcript_name("TP53_205", &[ExonModification::Add { after_exon: 6, interval: RefBlock::new(101, 150) }]).unwrap());
     }
     #[test]
     fn detect_exon_skip_on_both_strands() {
@@ -139,7 +147,7 @@ mod tests {
                 if i != 1 { candidate.add_exon(block); }
             }
             reference.finalize(); candidate.finalize();
-            assert_eq!(single_exon_deletion(&reference, &candidate), Some(ExonModification::Delete { exon: expected }));
+            assert_eq!(reference.single_exon_deletion(&candidate), Some(ExonModification::Delete { exon: expected }));
         }
     }
     #[test]
@@ -149,7 +157,7 @@ mod tests {
         for block in [RefBlock::new(10,20), RefBlock::new(30,40), RefBlock::new(50,60)] { reference.add_exon(block); }
         candidate.add_exon(RefBlock::new(10,20));
         reference.finalize(); candidate.finalize();
-        assert_eq!(single_exon_deletion(&reference, &candidate), None);
+        assert_eq!(reference.single_exon_deletion(&candidate), None);
     }
 }
 
@@ -163,10 +171,10 @@ mod gene_exon_tests {
         for block in [RefBlock::new(100, 120), RefBlock::new(200, 220)] { a.add_exon(block); }
         for block in [RefBlock::new(105, 120), RefBlock::new(200, 225)] { b.add_exon(block); }
         a.finalize(); b.finalize();
-        let regions = gene_exon_regions(&[&a, &b]).unwrap();
+        let regions = Transcript::gene_exon_regions(&[&a, &b]).unwrap();
         assert_eq!(regions, vec![RefBlock::new(200,225), RefBlock::new(100,120)]);
-        let a_first = resolve_gene_exon(&a, 1, &regions).unwrap();
-        let b_first = resolve_gene_exon(&b, 1, &regions).unwrap();
+        let a_first = a.resolve_gene_exon(1, &regions).unwrap();
+        let b_first = b.resolve_gene_exon(1, &regions).unwrap();
         assert_eq!(a_first.gene_exon, 1);
         assert_eq!(b_first.gene_exon, 1);
         assert_eq!((a_first.genomic_start, a_first.genomic_end), (201,220));

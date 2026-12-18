@@ -153,7 +153,7 @@ fn write_mapping_call(
     };
 
     if let Some(out) = out_tsv.as_deref_mut() {
-        writeln!(out, "{}\t{}", call.read_id, call.records.records.len())?;
+        writeln!(out, "{}\t{}", call.read_id, call.records.len())?;
     }
 
     /*
@@ -178,7 +178,7 @@ fn write_mapping_call(
         .as_mut()
         .expect("BAM writer was initialized above");
 
-    for rec in &call.records.records {
+    for rec in &call.records {
         writer.write(&rec.record)?;
     }
 

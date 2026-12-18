@@ -101,7 +101,7 @@ fn run(args: Cli) -> Result<()> {
             .with_context(|| format!("creating mapper BAM directory {}", parent.display()))?;
     }
 
-    let (mut feature_counts, submitted) = if args.mapper.mapper == MapperKind::Minimap2 {
+    let (feature_counts, submitted) = if args.mapper.mapper == MapperKind::Minimap2 {
         let bam_input = args.bam.as_deref().ok_or_else(|| {
             anyhow::anyhow!("two-phase minimap2 currently requires ONT --bam input")
         })?;
@@ -285,7 +285,7 @@ pub(crate) fn quantify_mapped_bam(
     } else {
         println!("Running sc-beacon barcode-rank knee cell identification and QC...");
 
-        let calling = bam_tide::results::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
+        let calling = bam_tide::results::BeaconCellCalling::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
 
         std::fs::create_dir_all(&outpath)
             .with_context(|| format!("creating {}", outpath.display()))?;
@@ -805,7 +805,7 @@ impl MapperBamSink {
             .as_mut()
             .context("mapper BAM writer not initialized")?;
 
-        for record in call.records.records {
+        for record in call.records {
             let record = record.into_inner();
             writer.write(&record).context("writing mapper BAM record")?;
         }

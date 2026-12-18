@@ -6,7 +6,7 @@ use lumrik_status::{
 };
 use ommverse::{
     AaModelVault, ExactAaFeatureModel, InterProImportReport, Ommverse, ProteinFeatureKind,
-    ProteinFeatureModel, TopologyEvaluation, TopologyState, ingest_interpro_many,
+    ProteinFeatureModel, TopologyEvaluation, TopologyState,
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -1267,7 +1267,7 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            let reports = ingest_interpro_many(
+            let reports = Ommverse::ingest_interpro_many(
                 &mut ommverses,
                 &protein2ipr,
                 &entry_list,
@@ -1345,7 +1345,7 @@ fn main() -> Result<()> {
                     let options = ommverse::plot::GeneTranscriptPlotOptions {
                         vcf: vcf.as_ref().map(|path| path.as_path().to_path_buf()), highlight: highlight_range, ..Default::default()
                     };
-                    ommverse::plot::plot_gene_transcripts_with_options(&omm, gene, &plot_out, &options)?;
+                    omm.plot_gene_transcripts_with_options(gene, &plot_out, &options)?;
                 }
                 eprintln!("[ommverse] wrote {} genome plot(s)", genes.len());
             }
@@ -1363,18 +1363,18 @@ fn main() -> Result<()> {
                         .unwrap_or(std::path::Path::new("."))
                         .join("MSigDB")
                 });
-                ommverse::msigdb::download_collections(&cache, &release)?
+                ommverse::msigdb::Index::download_collections(&cache, &release)?
             } else {
                 gmt.into_iter().map(|p| p.into_path_buf()).collect()
             };
-            let count = ommverse::msigdb::ingest(&index, &paths, &release)?;
+            let count = ommverse::msigdb::Index::ingest(&index, &paths, &release)?;
             println!(
                 "[ommverse] indexed {count} MSigDB gene sets in {}",
-                ommverse::msigdb::sidecar(&index).display()
+                ommverse::msigdb::Index::sidecar(&index).display()
             );
         }
         Command::MsigdbGene { index, gene } => {
-            for row in ommverse::msigdb::find_gene(&index, &gene)? {
+            for row in ommverse::msigdb::Index::find_gene(&index, &gene)? {
                 println!(
                     "{}\t{}\t{}\t{}",
                     row.name, row.description, row.source, row.release
@@ -1382,7 +1382,7 @@ fn main() -> Result<()> {
             }
         }
         Command::MsigdbSet { index, set } => {
-            for row in ommverse::msigdb::find_set(&index, &set)? {
+            for row in ommverse::msigdb::Index::find_set(&index, &set)? {
                 println!(
                     "{}\t{}\t{}\t{}\t{}",
                     row.name,
@@ -1398,7 +1398,7 @@ fn main() -> Result<()> {
             let schema = ommverse::schema::OmmverseSchema::load_for_index(&index)?;
             schema.validate_query(&query)?;
             let omm = Ommverse::load(index)?;
-            for row in ommverse::query::execute(&omm, &query)? {
+            for row in omm.execute_query(&query)? {
                 println!("{row}");
             }
         }
@@ -1426,7 +1426,7 @@ fn main() -> Result<()> {
             links,
             out,
         } => {
-            ommverse::string_probe::probe_string(&index, &info, &links, &out)?;
+            ommverse::Ommverse::probe_string(&index, &info, &links, &out)?;
         }
         Command::Protein {
             index,

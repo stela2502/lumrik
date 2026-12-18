@@ -1,6 +1,6 @@
 use clap::Args;
 
-use sc_beacon::{BackgroundConfig, CallConfig, FitConfig};
+use sc_beacon::{CallConfig, FitConfig};
 
 #[derive(Debug, Clone, Args)]
 pub struct GuideModelCli {
@@ -62,12 +62,6 @@ pub struct GuideModelCli {
 }
 
 impl GuideModelCli {
-    pub fn background_config(&self) -> BackgroundConfig {
-        BackgroundConfig {
-            alpha: self.ambient_alpha,
-        }
-    }
-
     pub fn fit_config(&self) -> FitConfig {
         FitConfig {
             max_iterations: self.max_iterations,

@@ -9,4 +9,4 @@ pub use genome::Genome;
 pub use index::{DEFAULT_BIN_WIDTH, SnpIndex, SnpReadMatch};
 pub use locus::SnpLocus;
 pub use read::{AlignedRead, ObservedBase, ReadOp, ReadOpKind, RefineOptions, Strand};
-pub use vcf::{RawSnpRecord, SnpVcfReader, VcfReadOptions};
+pub use vcf::{RawSnpRecord, VcfReadOptions};

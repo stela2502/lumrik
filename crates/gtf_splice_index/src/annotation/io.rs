@@ -166,7 +166,7 @@ impl AnnotationRecord {
 
     /// Deterministic preview of current attributes (useful for structured errors).
     pub fn attrs_preview(&self, max: usize) -> String {
-        preview_attrs(&self.attrs, max)
+        AnnotationRecord::preview_attrs(&self.attrs, max)
     }
 }
 
@@ -220,7 +220,7 @@ impl<R: BufRead> AnnotationReader<R> {
                     continue;
                 }
 
-                return Some(parse_record_line_with_lineno(line, self.line_no));
+                return Some(AnnotationRecord::parse_record_line_with_lineno(line, self.line_no));
             }
         })
     }
@@ -230,12 +230,13 @@ impl<R: BufRead> AnnotationReader<R> {
 // Line parsing
 // ----------------------------
 
+impl AnnotationRecord {
 /// Parse a single non-comment line into an `AnnotationRecord` with a line number.
 pub fn parse_record_line_with_lineno(
     line: &str,
     line_no: usize,
 ) -> Result<AnnotationRecord, ParseError> {
-    let line_preview = preview_line(line, 320);
+    let line_preview = AnnotationRecord::preview_line(line, 320);
 
     // GTF/GFF have 9 tab-separated columns:
     // seqname source feature start end score strand phase attributes
@@ -266,13 +267,13 @@ pub fn parse_record_line_with_lineno(
     let start_1: u64 = start_s.parse().map_err(|_| ParseError::BadCoordinates {
         line_no: Some(line_no),
         problem: format!("start '{}' is not an integer", start_s),
-        line_preview: preview_line(line, 320),
+        line_preview: AnnotationRecord::preview_line(line, 320),
     })?;
 
     let end_1: u64 = end_s.parse().map_err(|_| ParseError::BadCoordinates {
         line_no: Some(line_no),
         problem: format!("end '{}' is not an integer", end_s),
-        line_preview: preview_line(line, 320),
+        line_preview: AnnotationRecord::preview_line(line, 320),
     })?;
 
     if start_1 == 0 || end_1 == 0 || end_1 < start_1 {
@@ -300,7 +301,7 @@ pub fn parse_record_line_with_lineno(
                     expected: "score column to be '.' or a float",
                     problem: format!("score '{}' is not a float", score_s),
                     details: Some("score is column 6".to_string()),
-                    line_preview: preview_line(line, 320),
+                    line_preview: AnnotationRecord::preview_line(line, 320),
                 })?,
         )
     };
@@ -328,7 +329,7 @@ pub fn parse_record_line_with_lineno(
             expected: "phase column to be '.' or 0/1/2",
             problem: format!("phase '{}' is not an integer", phase_s),
             details: Some("phase is column 8".to_string()),
-            line_preview: preview_line(line, 320),
+            line_preview: AnnotationRecord::preview_line(line, 320),
         })?;
 
         if p > 2 {
@@ -343,7 +344,7 @@ pub fn parse_record_line_with_lineno(
         Some(p)
     };
 
-    let (dialect, attrs) = parse_attributes(attrs_s).map_err(|mut e| {
+    let (dialect, attrs) = AnnotationRecord::parse_attributes(attrs_s).map_err(|mut e| {
         // Attach line number + line preview if needed
         match &mut e {
             ParseError::MalformedLine {
@@ -355,7 +356,7 @@ pub fn parse_record_line_with_lineno(
                     *ln = Some(line_no);
                 }
                 if lp.is_empty() {
-                    *lp = preview_line(line, 320);
+                    *lp = AnnotationRecord::preview_line(line, 320);
                 }
             }
             ParseError::BadCoordinates {
@@ -367,7 +368,7 @@ pub fn parse_record_line_with_lineno(
                     *ln = Some(line_no);
                 }
                 if lp.is_empty() {
-                    *lp = preview_line(line, 320);
+                    *lp = AnnotationRecord::preview_line(line, 320);
                 }
             }
             _ => {}
@@ -390,7 +391,9 @@ pub fn parse_record_line_with_lineno(
         line_preview,
     })
 }
+}
 
+impl AnnotationRecord {
 /// Parse attributes field for either GFF3 or GTF.
 ///
 /// Returns Result so it can fail *where the error occurs*.
@@ -415,7 +418,7 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                 expected: "GTF attributes with balanced double quotes",
                 problem: "unbalanced double quote in attributes field".to_string(),
                 details: Some(format!("found {} double-quote characters", q)),
-                line_preview: preview_line(raw, 240),
+                line_preview: AnnotationRecord::preview_line(raw, 240),
             });
         }
     }
@@ -435,8 +438,8 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                         line_no: None,
                         expected: "GFF3 attributes in the form key=value;key2=value2",
                         problem: "attribute segment missing '='".to_string(),
-                        details: Some(format!("segment: '{}'", preview_line(part, 120))),
-                        line_preview: preview_line(raw, 240),
+                        details: Some(format!("segment: '{}'", AnnotationRecord::preview_line(part, 120))),
+                        line_preview: AnnotationRecord::preview_line(raw, 240),
                     });
                 }
                 let mut kv = part.splitn(2, '=');
@@ -447,11 +450,11 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                         line_no: None,
                         expected: "GFF3 attribute keys to be non-empty",
                         problem: "empty attribute key".to_string(),
-                        details: Some(format!("segment: '{}'", preview_line(part, 120))),
-                        line_preview: preview_line(raw, 240),
+                        details: Some(format!("segment: '{}'", AnnotationRecord::preview_line(part, 120))),
+                        line_preview: AnnotationRecord::preview_line(raw, 240),
                     });
                 }
-                let v = unquote(v);
+                let v = AnnotationRecord::unquote(v);
                 if !v.is_empty() {
                     map.insert(k.to_string(), v);
                 }
@@ -474,8 +477,8 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                         line_no: None,
                         expected: "GTF attributes in the form key \"value\";",
                         problem: "empty attribute key".to_string(),
-                        details: Some(format!("segment: '{}'", preview_line(part, 120))),
-                        line_preview: preview_line(raw, 240),
+                        details: Some(format!("segment: '{}'", AnnotationRecord::preview_line(part, 120))),
+                        line_preview: AnnotationRecord::preview_line(raw, 240),
                     });
                 }
                 if rest.is_empty() {
@@ -484,11 +487,11 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                         expected: "GTF attributes in the form key \"value\"; (or key value;)",
                         problem: "attribute key without a value".to_string(),
                         details: Some(format!("key: '{}'", key)),
-                        line_preview: preview_line(raw, 240),
+                        line_preview: AnnotationRecord::preview_line(raw, 240),
                     });
                 }
 
-                let value = unquote(rest);
+                let value = AnnotationRecord::unquote(rest);
                 if !value.is_empty() {
                     map.insert(key.to_string(), value);
                 }
@@ -511,11 +514,11 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                             line_no: None,
                             expected: "attribute keys to be non-empty",
                             problem: "empty attribute key".to_string(),
-                            details: Some(format!("segment: '{}'", preview_line(part, 120))),
-                            line_preview: preview_line(raw, 240),
+                            details: Some(format!("segment: '{}'", AnnotationRecord::preview_line(part, 120))),
+                            line_preview: AnnotationRecord::preview_line(raw, 240),
                         });
                     }
-                    let v = unquote(v);
+                    let v = AnnotationRecord::unquote(v);
                     if !v.is_empty() {
                         map.insert(k.to_string(), v);
                     }
@@ -528,8 +531,8 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                             line_no: None,
                             expected: "attribute keys to be non-empty",
                             problem: "empty attribute key".to_string(),
-                            details: Some(format!("segment: '{}'", preview_line(part, 120))),
-                            line_preview: preview_line(raw, 240),
+                            details: Some(format!("segment: '{}'", AnnotationRecord::preview_line(part, 120))),
+                            line_preview: AnnotationRecord::preview_line(raw, 240),
                         });
                     }
                     if rest.is_empty() {
@@ -538,10 +541,10 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
                             expected: "attribute segment to contain a value",
                             problem: "attribute key without a value".to_string(),
                             details: Some(format!("key: '{}'", key)),
-                            line_preview: preview_line(raw, 240),
+                            line_preview: AnnotationRecord::preview_line(raw, 240),
                         });
                     }
-                    let value = unquote(rest);
+                    let value = AnnotationRecord::unquote(rest);
                     if !value.is_empty() {
                         map.insert(key.to_string(), value);
                     }
@@ -552,18 +555,22 @@ pub fn parse_attributes(s: &str) -> Result<(Dialect, HashMap<String, String>), P
 
     Ok((dialect, map))
 }
+}
 
 // ----------------------------
 // Helper functions
 // ----------------------------
 
+impl AnnotationRecord {
 fn unquote(v: &str) -> String {
     let v = v.trim();
     let v = v.strip_prefix('"').unwrap_or(v);
     let v = v.strip_suffix('"').unwrap_or(v);
     v.to_string()
 }
+}
 
+impl AnnotationRecord {
 fn preview_line(line: &str, max: usize) -> String {
     let mut s = line.trim_end().to_string();
     if s.len() > max {
@@ -572,7 +579,9 @@ fn preview_line(line: &str, max: usize) -> String {
     }
     s
 }
+}
 
+impl AnnotationRecord {
 fn preview_attrs(attrs: &HashMap<String, String>, max: usize) -> String {
     let mut kv: Vec<_> = attrs.iter().collect();
     kv.sort_by(|a, b| a.0.cmp(b.0));
@@ -598,6 +607,7 @@ fn preview_attrs(attrs: &HashMap<String, String>, max: usize) -> String {
         s
     }
 }
+}
 
 // ----------------------------
 // Tests
@@ -611,7 +621,7 @@ mod tests {
     #[test]
     fn parse_gtf_line_ok() {
         let line = "chr1\tsrc\texon\t101\t150\t.\t+\t.\tgene_id \"G1\"; transcript_id \"T1\"; exon_number \"1\";";
-        let rec = parse_record_line_with_lineno(line, 7).unwrap();
+        let rec = AnnotationRecord::parse_record_line_with_lineno(line, 7).unwrap();
 
         assert_eq!(rec.dialect, Dialect::Gtf);
         assert_eq!(rec.line_no, 7);
@@ -629,7 +639,7 @@ mod tests {
     #[test]
     fn parse_gff3_line_ok() {
         let line = "chr2\tsrc\texon\t5\t20\t.\t-\t.\tID=ex1;Parent=tx1;gene_id=G9";
-        let rec = parse_record_line_with_lineno(line, 1).unwrap();
+        let rec = AnnotationRecord::parse_record_line_with_lineno(line, 1).unwrap();
 
         assert_eq!(rec.dialect, Dialect::Gff3);
         assert_eq!(rec.seqname, "chr2");
@@ -668,7 +678,7 @@ chr1\tsrc\texon\t3\t4\t.\t+\t.\tgene_id \"G1\"; transcript_id \"T1\";
     fn parse_fails_on_wrong_column_count() {
         // 8 columns (missing attributes)
         let bad = "chr1\tsrc\texon\t101\t150\t.\t+\t.";
-        let err = parse_record_line_with_lineno(bad, 42).unwrap_err();
+        let err = AnnotationRecord::parse_record_line_with_lineno(bad, 42).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("wrong number of columns"));
         assert!(msg.contains("expected 9"));
@@ -678,7 +688,7 @@ chr1\tsrc\texon\t3\t4\t.\t+\t.\tgene_id \"G1\"; transcript_id \"T1\";
     #[test]
     fn parse_fails_on_unbalanced_gtf_quotes() {
         let bad_attrs = "gene_id \"G1; transcript_id \"T1\";";
-        let err = parse_attributes(bad_attrs).unwrap_err();
+        let err = AnnotationRecord::parse_attributes(bad_attrs).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("unbalanced double quote"));
     }
@@ -686,7 +696,7 @@ chr1\tsrc\texon\t3\t4\t.\t+\t.\tgene_id \"G1\"; transcript_id \"T1\";
     #[test]
     fn parse_fails_on_invalid_strand() {
         let bad = "chr1\tsrc\texon\t101\t150\t.\tX\t.\tgene_id \"G1\"; transcript_id \"T1\";";
-        let err = parse_record_line_with_lineno(bad, 9).unwrap_err();
+        let err = AnnotationRecord::parse_record_line_with_lineno(bad, 9).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("invalid strand"));
         assert!(msg.contains("line 9"));

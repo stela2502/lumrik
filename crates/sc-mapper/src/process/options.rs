@@ -1,3 +1,4 @@
+impl super::MapperProcess {
 /// Removes `option` and its following arguments.
 ///
 /// `Some(n)` removes exactly `n` arguments after the option.
@@ -16,7 +17,10 @@ pub fn remove_option(args: &mut Vec<String>, option: &str, n: Option<usize>) {
         args.drain(pos..end);
     }
 }
+}
 
+impl super::MapperProcess {
 pub fn has_option(args: &[String], option: &str) -> bool {
     args.iter().any(|arg| arg == option)
+}
 }

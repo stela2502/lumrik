@@ -1,47 +1,49 @@
-fn find_gtf(genes_dir: &Path) -> Result<PathBuf> {
-    if !genes_dir.is_dir() {
-        bail!(
-            "required UCSC Genes directory missing: {}",
-            genes_dir.display()
-        );
-    }
-
-    let mut gtfs = std::fs::read_dir(genes_dir)
-        .with_context(|| format!("reading Genes directory {}", genes_dir.display()))?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                return false;
-            };
-            path.is_file() && (name.ends_with(".gtf") || name.ends_with(".gtf.gz"))
-        })
-        .collect::<Vec<_>>();
-    // knownGene is transcript-centric: in its UCSC GTF export the `gene_id`
-    // can effectively identify individual knownGene transcripts.  That is useful
-    // for alignment, but disastrous for Ommverse gene identity (hg38 produced
-    // ~236k one-name "genes").  Prefer annotations that preserve a real gene
-    // hierarchy and human-readable gene names.
-    gtfs.sort_by_key(|path| {
-        let name = path.file_name().and_then(|x| x.to_str()).unwrap_or("");
-        if name.contains("gencode") {
-            0
-        } else if name.contains("ncbiRefSeq") {
-            1
-        } else if name == "refGene.gtf.gz" || name == "refGene.gtf" {
-            2
-        } else if name.contains("knownGene") {
-            3
-        } else {
-            4
+impl Ommverse {
+    fn find_gtf(genes_dir: &Path) -> Result<PathBuf> {
+        if !genes_dir.is_dir() {
+            bail!(
+                "required UCSC Genes directory missing: {}",
+                genes_dir.display()
+            );
         }
-    });
 
-    gtfs.into_iter().next().with_context(|| {
-        format!(
-            "no GTF annotation (*.gtf or *.gtf.gz) found in {}",
-            genes_dir.display()
-        )
-    })
+        let mut gtfs = std::fs::read_dir(genes_dir)
+            .with_context(|| format!("reading Genes directory {}", genes_dir.display()))?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    return false;
+                };
+                path.is_file() && (name.ends_with(".gtf") || name.ends_with(".gtf.gz"))
+            })
+            .collect::<Vec<_>>();
+        // knownGene is transcript-centric: in its UCSC GTF export the `gene_id`
+        // can effectively identify individual knownGene transcripts.  That is useful
+        // for alignment, but disastrous for Ommverse gene identity (hg38 produced
+        // ~236k one-name "genes").  Prefer annotations that preserve a real gene
+        // hierarchy and human-readable gene names.
+        gtfs.sort_by_key(|path| {
+            let name = path.file_name().and_then(|x| x.to_str()).unwrap_or("");
+            if name.contains("gencode") {
+                0
+            } else if name.contains("ncbiRefSeq") {
+                1
+            } else if name == "refGene.gtf.gz" || name == "refGene.gtf" {
+                2
+            } else if name.contains("knownGene") {
+                3
+            } else {
+                4
+            }
+        });
+
+        gtfs.into_iter().next().with_context(|| {
+            format!(
+                "no GTF annotation (*.gtf or *.gtf.gz) found in {}",
+                genes_dir.display()
+            )
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -67,21 +69,23 @@ struct SanitizedInterProFeature {
     description: &'static str,
 }
 
-fn sanitized_interpro_feature_name(description: &str) -> Option<SanitizedInterProFeature> {
-    let name = description.to_ascii_lowercase();
-    if name.contains("basic helix-loop-helix")
-        || name.contains("helix-loop-helix")
-        || name.contains("bhlh")
-    {
-        return Some(SanitizedInterProFeature { tag: "bHLH", description: "Basic helix-loop-helix DNA-binding domain" });
+impl Ommverse {
+    fn sanitized_interpro_feature_name(description: &str) -> Option<SanitizedInterProFeature> {
+        let name = description.to_ascii_lowercase();
+        if name.contains("basic helix-loop-helix")
+            || name.contains("helix-loop-helix")
+            || name.contains("bhlh")
+        {
+            return Some(SanitizedInterProFeature { tag: "bHLH", description: "Basic helix-loop-helix DNA-binding domain" });
+        }
+        if name.contains("pas domain")
+            || name.contains("pas fold")
+            || name.contains("pas-fold")
+        {
+            return Some(SanitizedInterProFeature { tag: "PAS", description: "PAS domain" });
+        }
+        None
     }
-    if name.contains("pas domain")
-        || name.contains("pas fold")
-        || name.contains("pas-fold")
-    {
-        return Some(SanitizedInterProFeature { tag: "PAS", description: "PAS domain" });
-    }
-    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,85 +96,69 @@ struct InterProFeatureSource {
     original_name: String,
 }
 
-fn interpro_architecture_kind(kind: ProteinFeatureKind) -> bool {
-    matches!(
-        kind,
-        ProteinFeatureKind::Domain
-            | ProteinFeatureKind::HomologousSuperfamily
-            | ProteinFeatureKind::Repeat
-            | ProteinFeatureKind::Other
-    )
-}
-
-fn interpro_kind_priority(kind: ProteinFeatureKind) -> u8 {
-    match kind {
-        ProteinFeatureKind::Domain => 5,
-        ProteinFeatureKind::Repeat => 4,
-        ProteinFeatureKind::HomologousSuperfamily => 2,
-        ProteinFeatureKind::Other => 1,
-        _ => 0,
+impl Ommverse {
+    fn interpro_architecture_kind(kind: ProteinFeatureKind) -> bool {
+        matches!(
+            kind,
+            ProteinFeatureKind::Domain
+                | ProteinFeatureKind::HomologousSuperfamily
+                | ProteinFeatureKind::Repeat
+                | ProteinFeatureKind::Other
+        )
     }
-}
 
-fn interpro_related(left: &str, right: &str, entries: &HashMap<String, InterProEntry>) -> bool {
-    if left == right {
-        return true;
+    fn interpro_kind_priority(kind: ProteinFeatureKind) -> u8 {
+        match kind {
+            ProteinFeatureKind::Domain => 5,
+            ProteinFeatureKind::Repeat => 4,
+            ProteinFeatureKind::HomologousSuperfamily => 2,
+            ProteinFeatureKind::Other => 1,
+            _ => 0,
+        }
     }
-    fn reaches(start: &str, target: &str, entries: &HashMap<String, InterProEntry>) -> bool {
-        let mut stack = vec![start];
-        let mut seen = HashSet::new();
-        while let Some(current) = stack.pop() {
-            if !seen.insert(current) {
-                continue;
+
+    fn interpro_related(left: &str, right: &str, entries: &HashMap<String, InterProEntry>) -> bool {
+        if left == right {
+            return true;
+        }
+
+        Ommverse::reaches(left, right, entries) || Ommverse::reaches(right, left, entries)
+    }
+
+    fn block_bases(blocks: &[RefBlock]) -> u64 {
+        blocks.iter().map(|block| (block.end - block.start) as u64).sum()
+    }
+
+    fn genomic_overlap_bases(a: &[RefBlock], b: &[RefBlock]) -> u64 {
+        let mut overlap = 0u64;
+        for left in a {
+            for right in b {
+                overlap += left
+                    .end
+                    .min(right.end)
+                    .saturating_sub(left.start.max(right.start)) as u64;
             }
-            let Some(entry) = entries.get(current) else {
-                continue;
-            };
-            for parent in &entry.parents {
-                if parent == target {
-                    return true;
-                }
-                stack.push(parent);
+        }
+        overlap
+    }
+
+    fn genomic_reciprocal_overlap(a: &[RefBlock], b: &[RefBlock]) -> f64 {
+        let a_len = Ommverse::block_bases(a);
+        let b_len = Ommverse::block_bases(b);
+        if a_len == 0 || b_len == 0 {
+            return 0.0;
+        }
+        let mut overlap = 0u64;
+        for left in a {
+            for right in b {
+                overlap += left
+                    .end
+                    .min(right.end)
+                    .saturating_sub(left.start.max(right.start)) as u64;
             }
         }
-        false
+        (overlap as f64 / a_len as f64).min(overlap as f64 / b_len as f64)
     }
-    reaches(left, right, entries) || reaches(right, left, entries)
-}
-
-fn block_bases(blocks: &[RefBlock]) -> u64 {
-    blocks.iter().map(|block| (block.end - block.start) as u64).sum()
-}
-
-fn genomic_overlap_bases(a: &[RefBlock], b: &[RefBlock]) -> u64 {
-    let mut overlap = 0u64;
-    for left in a {
-        for right in b {
-            overlap += left
-                .end
-                .min(right.end)
-                .saturating_sub(left.start.max(right.start)) as u64;
-        }
-    }
-    overlap
-}
-
-fn genomic_reciprocal_overlap(a: &[RefBlock], b: &[RefBlock]) -> f64 {
-    let a_len = block_bases(a);
-    let b_len = block_bases(b);
-    if a_len == 0 || b_len == 0 {
-        return 0.0;
-    }
-    let mut overlap = 0u64;
-    for left in a {
-        for right in b {
-            overlap += left
-                .end
-                .min(right.end)
-                .saturating_sub(left.start.max(right.start)) as u64;
-        }
-    }
-    (overlap as f64 / a_len as f64).min(overlap as f64 / b_len as f64)
 }
 
 #[derive(Clone)]
@@ -181,250 +169,242 @@ struct GeneInterProObservation {
     blocks: Vec<RefBlock>,
 }
 
-/// Collapse InterPro in the coordinate system that matters to Ommverse: one
-/// gene and all of its transcript/protein products.  InterPro protein-family
-/// entries are classification evidence, not physical architecture, and remain
-/// available in the external source rather than entering a transcript feature
-/// vector.  Architecture entries are compared after projection through CDS;
-/// related entries describing the same gene-local coding region become one
-/// canonical feature vocabulary shared by every protein product of that gene.
-fn collapse_interpro_by_gene(omm: &mut Ommverse) -> (usize, usize, Vec<InterProFeatureSource>) {
-    let mut observations = Vec::<GeneInterProObservation>::new();
+impl Ommverse {
+    /// Collapse InterPro in the coordinate system that matters to Ommverse: one
+    /// gene and all of its transcript/protein products.  InterPro protein-family
+    /// entries are classification evidence, not physical architecture, and remain
+    /// available in the external source rather than entering a transcript feature
+    /// vector.  Architecture entries are compared after projection through CDS;
+    /// related entries describing the same gene-local coding region become one
+    /// canonical feature vocabulary shared by every protein product of that gene.
+    fn collapse_interpro_by_gene(&mut self) -> (usize, usize, Vec<InterProFeatureSource>) {
+        let mut observations = Vec::<GeneInterProObservation>::new();
 
-    for (protein_id, protein) in omm.proteins.iter().enumerate() {
-        for (feature_index, feature) in protein.features.iter().enumerate() {
-            if !feature.source_db.eq_ignore_ascii_case("InterPro")
-                || feature.kind == ProteinFeatureKind::ProteinFamily
-            {
-                continue;
-            }
-            let Some((aa_start, aa_end)) = feature.protein_range else {
-                continue;
-            };
-            for &tx_id in &protein.transcript_ids {
-                let Some(tx) = omm.splice.transcripts.get(tx_id) else {
-                    continue;
-                };
-                let blocks = tx.protein_range_to_genomic_blocks(aa_start, aa_end);
-                if blocks.is_empty() {
-                    continue;
-                }
-                observations.push(GeneInterProObservation {
-                    protein_id,
-                    feature_index,
-                    gene_id: tx.gene_id,
-                    blocks,
-                });
-            }
-        }
-    }
-
-    let n = observations.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        i
-    }
-    fn union(parent: &mut [usize], a: usize, b: usize) {
-        let ra = root(parent, a);
-        let rb = root(parent, b);
-        if ra != rb {
-            parent[rb] = ra;
-        }
-    }
-
-    let mut by_gene = HashMap::<GeneId, Vec<usize>>::new();
-    for (i, observation) in observations.iter().enumerate() {
-        by_gene.entry(observation.gene_id).or_default().push(i);
-    }
-
-    for indices in by_gene.values() {
-        for (offset, &i) in indices.iter().enumerate() {
-            let a = &omm.proteins[observations[i].protein_id].features[observations[i].feature_index];
-            if !interpro_architecture_kind(a.kind) {
-                continue;
-            }
-            for &j in &indices[offset + 1..] {
-                let b = &omm.proteins[observations[j].protein_id].features[observations[j].feature_index];
-                if !interpro_architecture_kind(b.kind) {
-                    continue;
-                }
-                let a_name = omm
-                    .interpro_entries
-                    .get(&a.label)
-                    .map(|entry| entry.name.as_str())
-                    .unwrap_or(&a.description);
-                let b_name = omm
-                    .interpro_entries
-                    .get(&b.label)
-                    .map(|entry| entry.name.as_str())
-                    .unwrap_or(&b.description);
-                let same_sanitized_feature = match (
-                    sanitized_interpro_feature_name(a_name),
-                    sanitized_interpro_feature_name(b_name),
-                ) {
-                    (Some(left), Some(right)) => left.tag == right.tag,
-                    _ => false,
-                };
-                if !same_sanitized_feature
-                    && !interpro_related(&a.label, &b.label, &omm.interpro_entries)
+        for (protein_id, protein) in self.proteins.iter().enumerate() {
+            for (feature_index, feature) in protein.features.iter().enumerate() {
+                if !feature.source_db.eq_ignore_ascii_case("InterPro")
+                    || feature.kind == ProteinFeatureKind::ProteinFamily
                 {
                     continue;
                 }
-                let same_canonical_locus = same_sanitized_feature
-                    && genomic_overlap_bases(&observations[i].blocks, &observations[j].blocks) > 0;
-                let related_same_locus = !same_sanitized_feature
-                    && genomic_reciprocal_overlap(&observations[i].blocks, &observations[j].blocks)
-                        >= 0.80;
-                if same_canonical_locus || related_same_locus {
-                    union(&mut parent, i, j);
+                let Some((aa_start, aa_end)) = feature.protein_range else {
+                    continue;
+                };
+                for &tx_id in &protein.transcript_ids {
+                    let Some(tx) = self.splice.transcripts.get(tx_id) else {
+                        continue;
+                    };
+                    let blocks = tx.protein_range_to_genomic_blocks(aa_start, aa_end);
+                    if blocks.is_empty() {
+                        continue;
+                    }
+                    observations.push(GeneInterProObservation {
+                        protein_id,
+                        feature_index,
+                        gene_id: tx.gene_id,
+                        blocks,
+                    });
                 }
             }
         }
-    }
 
-    let mut groups = HashMap::<usize, Vec<usize>>::new();
-    for i in 0..n {
-        let r = root(&mut parent, i);
-        groups.entry(r).or_default().push(i);
-    }
+        let n = observations.len();
+        let mut parent: Vec<usize> = (0..n).collect();
 
-    // Canonicalize labels/descriptions gene-wide, but preserve each protein's
-    // own amino-acid interval.  Thus equal gene-local features compare equal
-    // across isoforms without pretending that fuzzy InterPro boundaries are
-    // identical protein coordinates.
-    let mut canonical = HashMap::<(usize, usize), (String, ProteinFeatureKind, String)>::new();
-    let mut collapsed = 0usize;
-    let mut sanitized = 0usize;
-    let mut source_register = Vec::<InterProFeatureSource>::new();
-    for members in groups.into_values() {
-        let mut unique_members = HashSet::<(usize, usize)>::new();
-        for &idx in &members {
-            unique_members.insert((observations[idx].protein_id, observations[idx].feature_index));
-        }
-        let mut best = members[0];
-        for &candidate in &members[1..] {
-            let a = &omm.proteins[observations[best].protein_id].features[observations[best].feature_index];
-            let b = &omm.proteins[observations[candidate].protein_id].features[observations[candidate].feature_index];
-            let a_score = interpro_kind_priority(a.kind);
-            let b_score = interpro_kind_priority(b.kind);
-            if b_score > a_score || (b_score == a_score && b.label < a.label) {
-                best = candidate;
-            }
-        }
-        let best_feature = &omm.proteins[observations[best].protein_id].features[observations[best].feature_index];
-        let sanitized_names = members
-            .iter()
-            .filter_map(|&idx| {
-                let feature = &omm.proteins[observations[idx].protein_id].features[observations[idx].feature_index];
-                let name = omm
-                    .interpro_entries
-                    .get(&feature.label)
-                    .map(|entry| entry.name.as_str())
-                    .unwrap_or(&feature.description);
-                sanitized_interpro_feature_name(name)
-            })
-            .collect::<Vec<_>>();
-        let sanitized_name = sanitized_names.first().copied().filter(|first| {
-            sanitized_names.iter().all(|candidate| candidate.tag == first.tag)
-        });
-        let sanitized_name = if sanitized_name.is_some() {
-            sanitized_name
-        } else {
-            None
-        };
-        let canonical_label = sanitized_name
-            .map(|feature| feature.tag.to_owned())
-            .unwrap_or_else(|| best_feature.label.clone());
-        let canonical_kind = if sanitized_name.is_some() {
-            ProteinFeatureKind::Domain
-        } else {
-            best_feature.kind
-        };
-        let description = if let Some(feature) = sanitized_name {
-            feature.description.to_owned()
-        } else if unique_members.len() > 1 {
-            format!("{} [gene-local InterPro consensus from {} annotations]", best_feature.description, unique_members.len())
-        } else {
-            best_feature.description.clone()
-        };
-        for key in unique_members.iter().copied() {
-            let feature = &omm.proteins[key.0].features[key.1];
-            if sanitized_name.is_some() {
-                sanitized += 1;
-            }
-            let original_name = omm
-                .interpro_entries
-                .get(&feature.label)
-                .map(|entry| entry.name.clone())
-                .unwrap_or_else(|| feature.description.clone());
-            source_register.push(InterProFeatureSource {
-                canonical: canonical_label.clone(),
-                ipr: feature.label.clone(),
-                kind: feature.kind,
-                original_name,
-            });
-            canonical.insert(key, (canonical_label.clone(), canonical_kind, description.clone()));
-        }
-        collapsed += unique_members.len().saturating_sub(1);
-    }
 
-    for (protein_id, protein) in omm.proteins.iter_mut().enumerate() {
-        let mut next = Vec::new();
-        for (feature_index, mut feature) in std::mem::take(&mut protein.features).into_iter().enumerate() {
-            if feature.source_db.eq_ignore_ascii_case("InterPro") {
-                if feature.kind == ProteinFeatureKind::ProteinFamily {
+
+        let mut by_gene = HashMap::<GeneId, Vec<usize>>::new();
+        for (i, observation) in observations.iter().enumerate() {
+            by_gene.entry(observation.gene_id).or_default().push(i);
+        }
+
+        for indices in by_gene.values() {
+            for (offset, &i) in indices.iter().enumerate() {
+                let a = &self.proteins[observations[i].protein_id].features[observations[i].feature_index];
+                if !Ommverse::interpro_architecture_kind(a.kind) {
                     continue;
                 }
-                if let Some((label, kind, description)) = canonical.get(&(protein_id, feature_index)) {
-                    feature.label = label.clone();
-                    feature.kind = *kind;
-                    feature.description = description.clone();
+                for &j in &indices[offset + 1..] {
+                    let b = &self.proteins[observations[j].protein_id].features[observations[j].feature_index];
+                    if !Ommverse::interpro_architecture_kind(b.kind) {
+                        continue;
+                    }
+                    let a_name = self
+                        .interpro_entries
+                        .get(&a.label)
+                        .map(|entry| entry.name.as_str())
+                        .unwrap_or(&a.description);
+                    let b_name = self
+                        .interpro_entries
+                        .get(&b.label)
+                        .map(|entry| entry.name.as_str())
+                        .unwrap_or(&b.description);
+                    let same_sanitized_feature = match (
+                        Ommverse::sanitized_interpro_feature_name(a_name),
+                        Ommverse::sanitized_interpro_feature_name(b_name),
+                    ) {
+                        (Some(left), Some(right)) => left.tag == right.tag,
+                        _ => false,
+                    };
+                    if !same_sanitized_feature
+                        && !Ommverse::interpro_related(&a.label, &b.label, &self.interpro_entries)
+                    {
+                        continue;
+                    }
+                    let same_canonical_locus = same_sanitized_feature
+                        && Ommverse::genomic_overlap_bases(&observations[i].blocks, &observations[j].blocks) > 0;
+                    let related_same_locus = !same_sanitized_feature
+                        && Ommverse::genomic_reciprocal_overlap(&observations[i].blocks, &observations[j].blocks)
+                            >= 0.80;
+                    if same_canonical_locus || related_same_locus {
+                        Ommverse::union(&mut parent, i, j);
+                    }
                 }
             }
-            if !next.contains(&feature) {
-                next.push(feature);
-            } else if feature.source_db.eq_ignore_ascii_case("InterPro") {
-                collapsed += 1;
-            }
         }
-        next.sort_by_key(|feature| (feature.protein_range.unwrap_or((u32::MAX, u32::MAX)), feature.label.clone()));
-        protein.features = next;
+
+        let mut groups = HashMap::<usize, Vec<usize>>::new();
+        for i in 0..n {
+            let r = Ommverse::root(&mut parent, i);
+            groups.entry(r).or_default().push(i);
+        }
+
+        // Canonicalize labels/descriptions gene-wide, but preserve each protein's
+        // own amino-acid interval.  Thus equal gene-local features compare equal
+        // across isoforms without pretending that fuzzy InterPro boundaries are
+        // identical protein coordinates.
+        let mut canonical = HashMap::<(usize, usize), (String, ProteinFeatureKind, String)>::new();
+        let mut collapsed = 0usize;
+        let mut sanitized = 0usize;
+        let mut source_register = Vec::<InterProFeatureSource>::new();
+        for members in groups.into_values() {
+            let mut unique_members = HashSet::<(usize, usize)>::new();
+            for &idx in &members {
+                unique_members.insert((observations[idx].protein_id, observations[idx].feature_index));
+            }
+            let mut best = members[0];
+            for &candidate in &members[1..] {
+                let a = &self.proteins[observations[best].protein_id].features[observations[best].feature_index];
+                let b = &self.proteins[observations[candidate].protein_id].features[observations[candidate].feature_index];
+                let a_score = Ommverse::interpro_kind_priority(a.kind);
+                let b_score = Ommverse::interpro_kind_priority(b.kind);
+                if b_score > a_score || (b_score == a_score && b.label < a.label) {
+                    best = candidate;
+                }
+            }
+            let best_feature = &self.proteins[observations[best].protein_id].features[observations[best].feature_index];
+            let sanitized_names = members
+                .iter()
+                .filter_map(|&idx| {
+                    let feature = &self.proteins[observations[idx].protein_id].features[observations[idx].feature_index];
+                    let name = self
+                        .interpro_entries
+                        .get(&feature.label)
+                        .map(|entry| entry.name.as_str())
+                        .unwrap_or(&feature.description);
+                    Ommverse::sanitized_interpro_feature_name(name)
+                })
+                .collect::<Vec<_>>();
+            let sanitized_name = sanitized_names.first().copied().filter(|first| {
+                sanitized_names.iter().all(|candidate| candidate.tag == first.tag)
+            });
+            let sanitized_name = if sanitized_name.is_some() {
+                sanitized_name
+            } else {
+                None
+            };
+            let canonical_label = sanitized_name
+                .map(|feature| feature.tag.to_owned())
+                .unwrap_or_else(|| best_feature.label.clone());
+            let canonical_kind = if sanitized_name.is_some() {
+                ProteinFeatureKind::Domain
+            } else {
+                best_feature.kind
+            };
+            let description = if let Some(feature) = sanitized_name {
+                feature.description.to_owned()
+            } else if unique_members.len() > 1 {
+                format!("{} [gene-local InterPro consensus from {} annotations]", best_feature.description, unique_members.len())
+            } else {
+                best_feature.description.clone()
+            };
+            for key in unique_members.iter().copied() {
+                let feature = &self.proteins[key.0].features[key.1];
+                if sanitized_name.is_some() {
+                    sanitized += 1;
+                }
+                let original_name = self
+                    .interpro_entries
+                    .get(&feature.label)
+                    .map(|entry| entry.name.clone())
+                    .unwrap_or_else(|| feature.description.clone());
+                source_register.push(InterProFeatureSource {
+                    canonical: canonical_label.clone(),
+                    ipr: feature.label.clone(),
+                    kind: feature.kind,
+                    original_name,
+                });
+                canonical.insert(key, (canonical_label.clone(), canonical_kind, description.clone()));
+            }
+            collapsed += unique_members.len().saturating_sub(1);
+        }
+
+        for (protein_id, protein) in self.proteins.iter_mut().enumerate() {
+            let mut next = Vec::new();
+            let mut seen = HashSet::new();
+            for (feature_index, mut feature) in std::mem::take(&mut protein.features).into_iter().enumerate() {
+                if feature.source_db.eq_ignore_ascii_case("InterPro") {
+                    if feature.kind == ProteinFeatureKind::ProteinFamily {
+                        continue;
+                    }
+                    if let Some((label, kind, description)) = canonical.get(&(protein_id, feature_index)) {
+                        feature.label = label.clone();
+                        feature.kind = *kind;
+                        feature.description = description.clone();
+                    }
+                }
+                if seen.insert(feature.clone()) {
+                    next.push(feature);
+                } else if feature.source_db.eq_ignore_ascii_case("InterPro") {
+                    collapsed += 1;
+                }
+            }
+            next.sort_by_key(|feature| (feature.protein_range.unwrap_or((u32::MAX, u32::MAX)), feature.label.clone()));
+            protein.features = next;
+        }
+
+        source_register.sort_by(|a, b| {
+            a.canonical
+                .cmp(&b.canonical)
+                .then_with(|| a.ipr.cmp(&b.ipr))
+                .then_with(|| Ommverse::interpro_kind_priority(a.kind).cmp(&Ommverse::interpro_kind_priority(b.kind)))
+                .then_with(|| a.original_name.cmp(&b.original_name))
+        });
+        source_register.dedup();
+        (collapsed, sanitized, source_register)
     }
 
-    source_register.sort_by(|a, b| {
-        a.canonical
-            .cmp(&b.canonical)
-            .then_with(|| a.ipr.cmp(&b.ipr))
-            .then_with(|| interpro_kind_priority(a.kind).cmp(&interpro_kind_priority(b.kind)))
-            .then_with(|| a.original_name.cmp(&b.original_name))
-    });
-    source_register.dedup();
-    (collapsed, sanitized, source_register)
-}
 
-
-fn interpro_feature_kind(value: &str) -> ProteinFeatureKind {
-    match value
-        .to_ascii_lowercase()
-        .replace(['-', '_', ' '], "")
-        .as_str()
-    {
-        "domain" => ProteinFeatureKind::Domain,
-        "family" => ProteinFeatureKind::ProteinFamily,
-        "homologoussuperfamily" => ProteinFeatureKind::HomologousSuperfamily,
-        "repeat" => ProteinFeatureKind::Repeat,
-        "activesite" => ProteinFeatureKind::ActiveSite,
-        "bindingsite" => ProteinFeatureKind::BindingSite,
-        "conservedsite" => ProteinFeatureKind::ConservedSite,
-        "ptm" | "ptmsite" => ProteinFeatureKind::PtmSite,
-        _ => ProteinFeatureKind::Other,
+    fn interpro_feature_kind(value: &str) -> ProteinFeatureKind {
+        match value
+            .to_ascii_lowercase()
+            .replace(['-', '_', ' '], "")
+            .as_str()
+        {
+            "domain" => ProteinFeatureKind::Domain,
+            "family" => ProteinFeatureKind::ProteinFamily,
+            "homologoussuperfamily" => ProteinFeatureKind::HomologousSuperfamily,
+            "repeat" => ProteinFeatureKind::Repeat,
+            "activesite" => ProteinFeatureKind::ActiveSite,
+            "bindingsite" => ProteinFeatureKind::BindingSite,
+            "conservedsite" => ProteinFeatureKind::ConservedSite,
+            "ptm" | "ptmsite" => ProteinFeatureKind::PtmSite,
+            _ => ProteinFeatureKind::Other,
+        }
     }
 }
 
+impl Ommverse {
 pub fn ingest_interpro_many<F>(
     ommverses: &mut [Ommverse],
     protein2ipr: &Path,
@@ -453,7 +433,7 @@ where
         let Some(ipr) = f.next().map(str::trim).filter(|x| !x.is_empty()) else {
             continue;
         };
-        let kind = interpro_feature_kind(f.next().unwrap_or("").trim());
+        let kind = Ommverse::interpro_feature_kind(f.next().unwrap_or("").trim());
         let name = f.next().unwrap_or("").trim().to_owned();
         entries.insert(ipr.to_owned(), (kind, name));
     }
@@ -474,6 +454,8 @@ where
                 File::open(tree).with_context(|| format!("opening {}", tree.display()))?,
             );
             let mut stack: Vec<String> = Vec::new();
+            let mut seen_parents: HashMap<String, HashSet<String>> = HashMap::new();
+            let mut seen_children: HashMap<String, HashSet<String>> = HashMap::new();
             for line in reader.lines() {
                 let line = line?;
                 if line.trim().is_empty() || line.starts_with('#') {
@@ -497,12 +479,12 @@ where
                 if depth > 0 {
                     if let Some(parent) = stack.get(depth - 1).cloned() {
                         if let Some(entry) = omm.interpro_entries.get_mut(ipr) {
-                            if !entry.parents.contains(&parent) {
+                            if seen_parents.entry(ipr.to_owned()).or_insert_with(|| entry.parents.iter().cloned().collect()).insert(parent.clone()) {
                                 entry.parents.push(parent.clone());
                             }
                         }
                         if let Some(entry) = omm.interpro_entries.get_mut(&parent) {
-                            if !entry.children.iter().any(|x| x == ipr) {
+                            if seen_children.entry(parent.clone()).or_insert_with(|| entry.children.iter().cloned().collect()).insert(ipr.to_owned()) {
                                 entry.children.push(ipr.to_owned());
                             }
                         }
@@ -519,7 +501,7 @@ where
     // import bridge from every protein identity, not just Protein::accession.
     // Keep it local to the importer: InterPro does not get to pollute or redefine
     // the central protein identity registry.
-    let mut locations = HashMap::<String, Vec<(usize, usize)>>::new();
+    let mut locations = HashMap::<String, std::collections::BTreeSet<(usize, usize)>>::new();
     for (oi, omm) in ommverses.iter().enumerate() {
         for (pi, protein) in omm.proteins.iter().enumerate() {
             let mut add = |identifier: &str| {
@@ -527,15 +509,11 @@ where
                     return;
                 }
                 let targets = locations.entry(identifier.to_owned()).or_default();
-                if !targets.contains(&(oi, pi)) {
-                    targets.push((oi, pi));
-                }
-                let stable = strip_version(identifier);
+                targets.insert((oi, pi));
+                let stable = Ommverse::strip_version(identifier);
                 if stable != identifier {
                     let targets = locations.entry(stable.to_owned()).or_default();
-                    if !targets.contains(&(oi, pi)) {
-                        targets.push((oi, pi));
-                    }
+                    targets.insert((oi, pi));
                 }
             };
             add(&protein.accession);
@@ -581,15 +559,13 @@ where
                 continue;
             }
             let ensp = node.split_once('.').map(|(_, id)| id).unwrap_or(node);
-            let stable = strip_version(ensp);
+            let stable = Ommverse::strip_version(ensp);
             let Some(targets) = locations.get(stable).cloned().or_else(|| locations.get(ensp).cloned()) else {
                 continue;
             };
             for target in targets.into_iter().filter(|(target_oi, _)| *target_oi == oi) {
                 let out = locations.entry(alias.to_owned()).or_default();
-                if !out.contains(&target) {
-                    out.push(target);
-                }
+                out.insert(target);
             }
         }
     }
@@ -627,6 +603,7 @@ where
     } else {
         None
     };
+    let mut seen_features: HashMap<(usize, usize), HashSet<ProteinFeature>> = HashMap::new();
     let mut streamed = 0usize;
     for line in reader.lines() {
         let line = line?;
@@ -697,7 +674,7 @@ where
                 source_db: "InterPro".to_owned(),
                 review_status: ReviewStatus::Other,
             };
-            if !ommverses[oi].proteins[pi].features.contains(&feature) {
+            if seen_features.entry((oi, pi)).or_insert_with(|| ommverses[oi].proteins[pi].features.iter().cloned().collect()).insert(feature.clone()) {
                 ommverses[oi].proteins[pi].features.push(feature);
             } else {
                 report.duplicate_features += 1;
@@ -713,7 +690,7 @@ where
     let mut all_feature_sources = Vec::<InterProFeatureSource>::new();
     for (omm, report) in ommverses.iter_mut().zip(reports.iter_mut()) {
         report.records_streamed = streamed;
-        let (collapsed, sanitized, feature_sources) = collapse_interpro_by_gene(omm);
+        let (collapsed, sanitized, feature_sources) = omm.collapse_interpro_by_gene();
         report.annotations_collapsed += collapsed;
         report.annotations_sanitized += sanitized;
         all_feature_sources.extend(feature_sources.iter().cloned());
@@ -769,7 +746,7 @@ where
             a.canonical
                 .cmp(&b.canonical)
                 .then_with(|| a.ipr.cmp(&b.ipr))
-                .then_with(|| interpro_kind_priority(a.kind).cmp(&interpro_kind_priority(b.kind)))
+                .then_with(|| Ommverse::interpro_kind_priority(a.kind).cmp(&Ommverse::interpro_kind_priority(b.kind)))
                 .then_with(|| a.original_name.cmp(&b.original_name))
         });
         all_feature_sources.dedup();
@@ -787,6 +764,7 @@ where
     }
     progress(streamed, &reports);
     Ok(reports)
+}
 }
 
 
@@ -817,7 +795,7 @@ impl Ommverse {
         mut progress: impl FnMut(&str, usize),
     ) -> Result<Self> {
         progress("resolving reference sources", 0);
-        let root = sources::fetch_assembly_with_annotation(assembly, cache_root.as_ref(), &annotation)?;
+        let root = sources::SourceManifest::fetch_assembly_with_annotation(assembly, cache_root.as_ref(), &annotation)?;
         Self::build_ucsc_with_gtf_and_progress(root, annotation.explicit_gtf.as_deref(), false, progress)
     }
 
@@ -935,7 +913,7 @@ impl Ommverse {
         let mut ctcf_source_peaks = 0usize;
         let mut imported = 0usize;
 
-        read_all_bigbed(&path, |chrom, start, end, rest| {
+        Ommverse::read_all_bigbed(&path, |chrom, start, end, rest| {
             let chromosome_id = if let Some(&id) = chromosome_ids.get(chrom) {
                 id
             } else {
@@ -1255,7 +1233,7 @@ impl Ommverse {
         let genes_dir = root.join("Genes");
         let gtf = match explicit_gtf {
             Some(path) => path.canonicalize().with_context(|| format!("GTF {}", path.display()))?,
-            None => find_gtf(&genes_dir)?,
+            None => Ommverse::find_gtf(&genes_dir)?,
         };
         let twobit = root.join("Genome").join(format!("{assembly}.2bit"));
         let protein_dir = root.join("Protein");
@@ -1279,16 +1257,17 @@ impl Ommverse {
         for tx in &splice.transcripts {
             for name in &tx.names {
                 tx_by_stable
-                    .entry(strip_version(name).to_owned())
+                    .entry(Ommverse::strip_version(name).to_owned())
                     .or_insert(tx.id);
             }
         }
 
         progress("mapping proteins", 0);
-        let (mapping, mapping_schema) = find_swissprot_mapping_bigbed(&protein_dir)?;
+        let (mapping, mapping_schema) = Ommverse::find_swissprot_mapping_bigbed(&protein_dir)?;
         let mut proteins = Vec::<Protein>::new();
         let mut protein_by_accession = HashMap::<String, usize>::new();
         let mut linked = HashSet::new();
+        let mut seen_transcripts = HashSet::new();
         let mut unlinked_mapping_records = 0usize;
 
         // GENCODE/GTF is authoritative for transcript -> protein identity.
@@ -1307,7 +1286,7 @@ impl Ommverse {
                 .or_else(|| {
                     tx.protein_aliases()
                         .iter()
-                        .find_map(|name| protein_by_accession.get(strip_version(name)).copied())
+                        .find_map(|name| protein_by_accession.get(Ommverse::strip_version(name)).copied())
                 });
             let idx = existing.unwrap_or_else(|| {
                 let idx = proteins.len();
@@ -1330,20 +1309,20 @@ impl Ommverse {
                 });
                 idx
             });
-            if !proteins[idx].transcript_ids.contains(&tx.id) {
+            if seen_transcripts.insert((idx, tx.id)) {
                 proteins[idx].transcript_ids.push(tx.id);
             }
             linked.insert(tx.id);
             for name in tx.protein_aliases() {
-                add_identifier(&mut proteins[idx].identifiers, name);
+                Ommverse::add_identifier(&mut proteins[idx].identifiers, name);
                 protein_by_accession.entry(name.clone()).or_insert(idx);
                 protein_by_accession
-                    .entry(strip_version(name).to_owned())
+                    .entry(Ommverse::strip_version(name).to_owned())
                     .or_insert(idx);
             }
         }
 
-        read_all_bigbed(&mapping, |_, _, _, rest| {
+        Ommverse::read_all_bigbed(&mapping, |_, _, _, rest| {
             let f: Vec<&str> = rest.split('\t').collect();
             // UCSC mapping schemas vary between assemblies and annotation
             // namespaces.  Do not assume the transcript identifier lives in a
@@ -1371,7 +1350,7 @@ impl Ommverse {
                         })
                         .rev()
                         .filter(|candidate| !candidate.is_empty())
-                        .find_map(|candidate| tx_by_stable.get(strip_version(candidate)).copied())
+                        .find_map(|candidate| tx_by_stable.get(Ommverse::strip_version(candidate)).copied())
                 }) else {
                     unlinked_mapping_records += 1;
                     return Ok(());
@@ -1391,7 +1370,7 @@ impl Ommverse {
                     tx.protein_aliases().iter().find_map(|name| {
                         protein_by_accession
                             .get(name)
-                            .or_else(|| protein_by_accession.get(strip_version(name)))
+                            .or_else(|| protein_by_accession.get(Ommverse::strip_version(name)))
                             .copied()
                     })
                 })
@@ -1412,7 +1391,7 @@ impl Ommverse {
                             String::new()
                         },
                         review_status: if mapping_schema == MappingSchema::EnsGene {
-                            review_status(f.get(23).copied().unwrap_or(""))
+                            Ommverse::review_status(f.get(23).copied().unwrap_or(""))
                         } else {
                             ReviewStatus::SwissProt
                         },
@@ -1428,7 +1407,7 @@ impl Ommverse {
                         },
                         identifiers: Vec::new(),
                         aliases: if mapping_schema == MappingSchema::EnsGene {
-                            parse_aliases(
+                            Ommverse::parse_aliases(
                                 f.get(30).copied().unwrap_or(""),
                                 f.get(31).copied().unwrap_or(""),
                             )
@@ -1436,12 +1415,12 @@ impl Ommverse {
                             Vec::new()
                         },
                         ensembl_gene: if mapping_schema == MappingSchema::EnsGene {
-                            nonempty(f.get(f.len().saturating_sub(3)).copied().unwrap_or(""))
+                            Ommverse::nonempty(f.get(f.len().saturating_sub(3)).copied().unwrap_or(""))
                         } else {
                             None
                         },
                         ensembl_protein: if mapping_schema == MappingSchema::EnsGene {
-                            nonempty(f.get(f.len().saturating_sub(2)).copied().unwrap_or(""))
+                            Ommverse::nonempty(f.get(f.len().saturating_sub(2)).copied().unwrap_or(""))
                         } else {
                             None
                         },
@@ -1451,7 +1430,7 @@ impl Ommverse {
                         idx
                     })
             };
-            add_identifier(&mut proteins[idx].identifiers, accession);
+            Ommverse::add_identifier(&mut proteins[idx].identifiers, accession);
             if proteins[idx].entry_name.is_empty() && mapping_schema == MappingSchema::EnsGene {
                 proteins[idx].entry_name = f.get(22).copied().unwrap_or("").to_owned();
             }
@@ -1462,13 +1441,13 @@ impl Ommverse {
                 proteins[idx].gene_symbol = f.get(27).copied().unwrap_or("").to_owned();
             }
             if proteins[idx].ensembl_gene.is_none() && mapping_schema == MappingSchema::EnsGene {
-                proteins[idx].ensembl_gene = nonempty(f.get(f.len().saturating_sub(3)).copied().unwrap_or(""));
+                proteins[idx].ensembl_gene = Ommverse::nonempty(f.get(f.len().saturating_sub(3)).copied().unwrap_or(""));
             }
             if proteins[idx].ensembl_protein.is_none() && mapping_schema == MappingSchema::EnsGene {
-                proteins[idx].ensembl_protein = nonempty(f.get(f.len().saturating_sub(2)).copied().unwrap_or(""));
+                proteins[idx].ensembl_protein = Ommverse::nonempty(f.get(f.len().saturating_sub(2)).copied().unwrap_or(""));
             }
             if let Some(tx_id) = tx_id {
-                if !proteins[idx].transcript_ids.contains(&tx_id) {
+                if seen_transcripts.insert((idx, tx_id)) {
                     proteins[idx].transcript_ids.push(tx_id);
                 }
             }
@@ -1509,7 +1488,7 @@ impl Ommverse {
                         })
                         .rev()
                         .filter(|candidate| !candidate.is_empty())
-                        .find_map(|candidate| tx_by_stable.get(strip_version(candidate)).copied())
+                        .find_map(|candidate| tx_by_stable.get(Ommverse::strip_version(candidate)).copied())
                 }) else {
                     continue;
                 };
@@ -1519,7 +1498,7 @@ impl Ommverse {
                     tx.protein_aliases().iter().find_map(|name| {
                         protein_by_accession
                             .get(name)
-                            .or_else(|| protein_by_accession.get(strip_version(name)))
+                            .or_else(|| protein_by_accession.get(Ommverse::strip_version(name)))
                             .copied()
                     })
                 });
@@ -1541,14 +1520,14 @@ impl Ommverse {
                             ensembl_gene: None,
                             ensembl_protein: None,
                             transcript_ids: Vec::new(),
-                            review_status: review_status(f.get(1).copied().unwrap_or("")),
+                            review_status: Ommverse::review_status(f.get(1).copied().unwrap_or("")),
                             features: Vec::new(),
                             });
                             idx
                         })
                 };
-                add_identifier(&mut proteins[idx].identifiers, accession);
-                if !proteins[idx].transcript_ids.contains(&tx_id) {
+                Ommverse::add_identifier(&mut proteins[idx].identifiers, accession);
+                if seen_transcripts.insert((idx, tx_id)) {
                     proteins[idx].transcript_ids.push(tx_id);
                 }
             }
@@ -1580,7 +1559,7 @@ impl Ommverse {
                 continue;
             }
             let mut failed_debug_printed = 0usize;
-            read_all_bigbed(&path, |chrom, start, end, rest| {
+            Ommverse::read_all_bigbed(&path, |chrom, start, end, rest| {
                 let f: Vec<&str> = rest.split('\t').collect();
                 if f.is_empty() {
                     return Ok(());
@@ -1592,7 +1571,7 @@ impl Ommverse {
                 // used as a schema/identity cross-check rather than as a rescue.
                 let accession = f.get(24).copied().unwrap_or("").trim();
                 let aa_text = f.get(19).copied().unwrap_or("");
-                let described_accession = protein_accession_from_feature_text(aa_text);
+                let described_accession = Ommverse::protein_accession_from_feature_text(aa_text);
                 let identity_consistent = !accession.is_empty()
                     && described_accession.map_or(true, |described| described == accession);
 
@@ -1627,18 +1606,18 @@ impl Ommverse {
                     protein.name = f.get(20).copied().unwrap_or("").to_owned();
                 }
                 if protein.aliases.is_empty() {
-                    protein.aliases = parse_aliases(f.get(21).copied().unwrap_or(""), "");
+                    protein.aliases = Ommverse::parse_aliases(f.get(21).copied().unwrap_or(""), "");
                 }
                 protein.features.push(ProteinFeature {
                     kind,
-                    protein_range: parse_amino_acid_range(aa_text),
+                    protein_range: Ommverse::parse_amino_acid_range(aa_text),
                     label,
                     description,
                     chromosome: chrom.to_owned(),
                     genomic_start: start,
                     genomic_end: end,
                     source_db,
-                    review_status: review_status(status_text),
+                    review_status: Ommverse::review_status(status_text),
                 });
                 feature_records += 1;
                 Ok(())
@@ -1651,15 +1630,15 @@ impl Ommverse {
             let accession = protein.accession.clone();
             let entry_name = protein.entry_name.clone();
             let ensembl_protein = protein.ensembl_protein.clone();
-            add_identifier(&mut protein.identifiers, &accession);
-            add_identifier(&mut protein.identifiers, &entry_name);
+            Ommverse::add_identifier(&mut protein.identifiers, &accession);
+            Ommverse::add_identifier(&mut protein.identifiers, &entry_name);
             if let Some(ensembl) = ensembl_protein.as_deref() {
-                add_identifier(&mut protein.identifiers, ensembl);
+                Ommverse::add_identifier(&mut protein.identifiers, ensembl);
             }
             for &tx_id in &protein.transcript_ids {
                 if let Some(tx) = splice.transcripts.get(tx_id) {
                     for protein_name in tx.protein_aliases() {
-                        add_identifier(&mut protein.identifiers, protein_name);
+                        Ommverse::add_identifier(&mut protein.identifiers, protein_name);
                     }
                 }
             }
@@ -1765,7 +1744,7 @@ impl Ommverse {
             };
             let kind_text = f.next().unwrap_or("").trim();
             let name = f.next().unwrap_or("").trim();
-            let kind = interpro_feature_kind(kind_text);
+            let kind = Ommverse::interpro_feature_kind(kind_text);
             entries.insert(ipr.to_owned(), (kind, name.to_owned()));
             self.interpro_entries
                 .entry(ipr.to_owned())
@@ -1781,6 +1760,8 @@ impl Ommverse {
                 File::open(tree).with_context(|| format!("opening {}", tree.display()))?,
             );
             let mut stack: Vec<String> = Vec::new();
+            let mut seen_parents: HashMap<String, HashSet<String>> = HashMap::new();
+            let mut seen_children: HashMap<String, HashSet<String>> = HashMap::new();
             for line in reader.lines() {
                 let line = line?;
                 if line.trim().is_empty() || line.starts_with('#') {
@@ -1804,12 +1785,12 @@ impl Ommverse {
                 if depth > 0 {
                     if let Some(parent) = stack.get(depth - 1).cloned() {
                         if let Some(entry) = self.interpro_entries.get_mut(ipr) {
-                            if !entry.parents.contains(&parent) {
+                            if seen_parents.entry(ipr.to_owned()).or_insert_with(|| entry.parents.iter().cloned().collect()).insert(parent.clone()) {
                                 entry.parents.push(parent.clone());
                             }
                         }
                         if let Some(entry) = self.interpro_entries.get_mut(&parent) {
-                            if !entry.children.iter().any(|x| x == ipr) {
+                            if seen_children.entry(parent.clone()).or_insert_with(|| entry.children.iter().cloned().collect()).insert(ipr.to_owned()) {
                                 entry.children.push(ipr.to_owned());
                             }
                         }
@@ -1819,6 +1800,7 @@ impl Ommverse {
             }
         }
 
+        let mut seen_features: HashMap<usize, HashSet<ProteinFeature>> = HashMap::new();
         let mut report = InterProImportReport {
             entries_loaded: entries.len(),
             ..Default::default()
@@ -1889,7 +1871,7 @@ impl Ommverse {
                 source_db: "InterPro".to_owned(),
                 review_status: ReviewStatus::Other,
             };
-            if !self.proteins[idx].features.contains(&feature) {
+            if seen_features.entry(idx).or_insert_with(|| self.proteins[idx].features.iter().cloned().collect()).insert(feature.clone()) {
                 self.proteins[idx].features.push(feature);
                 report.features_added += 1;
             } else {
@@ -1899,4 +1881,46 @@ impl Ommverse {
         self.report.feature_records += report.features_added;
         Ok(report)
     }
+}
+
+impl Ommverse {
+fn reaches(start: &str, target: &str, entries: &HashMap<String, InterProEntry>) -> bool {
+    let mut stack = vec![start];
+    let mut seen = HashSet::new();
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current) {
+            continue;
+        }
+        let Some(entry) = entries.get(current) else {
+            continue;
+        };
+        for parent in &entry.parents {
+            if parent == target {
+                return true;
+            }
+            stack.push(parent);
+        }
+    }
+    false
+}
+}
+
+impl Ommverse {
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+}
+
+impl Ommverse {
+fn union(parent: &mut [usize], a: usize, b: usize) {
+    let ra = Ommverse::root(parent, a);
+    let rb = Ommverse::root(parent, b);
+    if ra != rb {
+        parent[rb] = ra;
+    }
+}
 }

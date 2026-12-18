@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 
 use crate::core::{MapperLaunch, StreamingMapper};
-use crate::process::{MapperProcess, check_binary, has_option, remove_option};
+use crate::process::MapperProcess;
 use crate::traits::ExternalMapper;
 
 use rust_htslib::bam::{Header, header::HeaderRecord};
@@ -77,7 +77,7 @@ impl Star {
 
 impl ExternalMapper for Star {
     fn check(&self) -> Result<()> {
-        check_binary(&self.launch.mapper_bin, "STAR").with_context(|| {
+        MapperProcess::check_binary(&self.launch.mapper_bin, "STAR").with_context(|| {
             format!(
                 "failed to validate STAR binary: {}",
                 self.launch.mapper_bin.display()
@@ -107,16 +107,16 @@ impl ExternalMapper for Star {
 
         let mut args = self.launch.options.clone();
 
-        remove_option(&mut args, "--runThreadN", Some(1));
-        remove_option(&mut args, "--genomeDir", Some(1));
-        remove_option(
+        MapperProcess::remove_option(&mut args, "--runThreadN", Some(1));
+        MapperProcess::remove_option(&mut args, "--genomeDir", Some(1));
+        MapperProcess::remove_option(
             &mut args,
             "--readFilesIn",
             Some(if self.launch.paired { 2 } else { 1 }),
         );
-        remove_option(&mut args, "--outSAMtype", None);
-        remove_option(&mut args, "--outStd", Some(1));
-        remove_option(&mut args, "--outSAMunmapped", None);
+        MapperProcess::remove_option(&mut args, "--outSAMtype", None);
+        MapperProcess::remove_option(&mut args, "--outStd", Some(1));
+        MapperProcess::remove_option(&mut args, "--outSAMunmapped", None);
 
         /*
          * MapperProcess runs FIFO-based mappers in a private temporary
@@ -146,11 +146,11 @@ impl ExternalMapper for Star {
             "Within".into(),
         ]);
 
-        if !has_option(&args, "--outBAMcompression") {
+        if !MapperProcess::has_option(&args, "--outBAMcompression") {
             args.extend(["--outBAMcompression".into(), "0".into()]);
         }
 
-        if !has_option(&args, "--outSAMattributes") {
+        if !MapperProcess::has_option(&args, "--outSAMattributes") {
             args.extend([
                 "--outSAMattributes".into(),
                 "NH".into(),
@@ -160,7 +160,7 @@ impl ExternalMapper for Star {
             ]);
         }
 
-        if !has_option(&args, "--outReadsUnmapped") {
+        if !MapperProcess::has_option(&args, "--outReadsUnmapped") {
             args.extend(["--outReadsUnmapped".into(), "None".into()]);
         }
 

@@ -58,15 +58,15 @@ impl TwoBitReader {
             ));
         };
 
-        let version = read_u32(&mut reader, order)?;
+        let version = TwoBitReader::read_u32(&mut reader, order)?;
         if version != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported UCSC twoBit version {version}"),
             ));
         }
-        let sequence_count = read_u32(&mut reader, order)?;
-        let reserved = read_u32(&mut reader, order)?;
+        let sequence_count = TwoBitReader::read_u32(&mut reader, order)?;
+        let reserved = TwoBitReader::read_u32(&mut reader, order)?;
         if reserved != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -86,7 +86,7 @@ impl TwoBitReader {
                     "twoBit sequence name is not UTF-8",
                 )
             })?;
-            let offset = read_u32(&mut reader, order)? as u64;
+            let offset = TwoBitReader::read_u32(&mut reader, order)? as u64;
             index.insert(name, offset);
         }
 
@@ -136,7 +136,7 @@ impl TwoBitReader {
         // Convert complete UCSC bytes to IntToDna bytes first. Boundary bases
         // are then selected from this packed representation without strings.
         for byte in &mut packed {
-            *byte = ucsc_byte_to_int_to_dna(*byte);
+            *byte = TwoBitReader::ucsc_byte_to_int_to_dna(*byte);
         }
 
         let wanted = (end - start) as usize;
@@ -146,7 +146,7 @@ impl TwoBitReader {
             let absolute = offset + i;
             let src = packed[absolute / 4];
             let base = (src >> (2 * (absolute % 4))) & 0b11;
-            set_packed_base(&mut out, i, base);
+            TwoBitReader::set_packed_base(&mut out, i, base);
         }
 
         // N has no native representation in IntToDna. Preserve its established
@@ -157,7 +157,7 @@ impl TwoBitReader {
             let overlap_start = start.max(n_start);
             let overlap_end = end.min(n_end);
             for pos in overlap_start..overlap_end {
-                set_existing_packed_base(&mut out, (pos - start) as usize, 0);
+                TwoBitReader::set_existing_packed_base(&mut out, (pos - start) as usize, 0);
             }
         }
 
@@ -173,24 +173,24 @@ impl TwoBitReader {
                 )
             })?;
             self.reader.seek(SeekFrom::Start(offset))?;
-            let dna_size = read_u32(&mut self.reader, self.order)?;
-            let n_count = read_u32(&mut self.reader, self.order)? as usize;
+            let dna_size = TwoBitReader::read_u32(&mut self.reader, self.order)?;
+            let n_count = TwoBitReader::read_u32(&mut self.reader, self.order)? as usize;
             let mut n_starts = Vec::with_capacity(n_count);
             for _ in 0..n_count {
-                n_starts.push(read_u32(&mut self.reader, self.order)?);
+                n_starts.push(TwoBitReader::read_u32(&mut self.reader, self.order)?);
             }
             let mut n_sizes = Vec::with_capacity(n_count);
             for _ in 0..n_count {
-                n_sizes.push(read_u32(&mut self.reader, self.order)?);
+                n_sizes.push(TwoBitReader::read_u32(&mut self.reader, self.order)?);
             }
             let n_blocks = n_starts.into_iter().zip(n_sizes).collect();
 
-            let mask_count = read_u32(&mut self.reader, self.order)? as u64;
+            let mask_count = TwoBitReader::read_u32(&mut self.reader, self.order)? as u64;
             self.reader
                 .seek(SeekFrom::Current((mask_count * 4) as i64))?; // mask starts
             self.reader
                 .seek(SeekFrom::Current((mask_count * 4) as i64))?; // mask sizes
-            let reserved = read_u32(&mut self.reader, self.order)?;
+            let reserved = TwoBitReader::read_u32(&mut self.reader, self.order)?;
             if reserved != 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -211,57 +211,67 @@ impl TwoBitReader {
     }
 }
 
-fn read_u32(reader: &mut impl Read, order: ByteOrder) -> io::Result<u32> {
-    let mut bytes = [0u8; 4];
-    reader.read_exact(&mut bytes)?;
-    Ok(order.u32(bytes))
+impl TwoBitReader {
+    fn read_u32(reader: &mut impl Read, order: ByteOrder) -> io::Result<u32> {
+        let mut bytes = [0u8; 4];
+        reader.read_exact(&mut bytes)?;
+        Ok(order.u32(bytes))
+    }
 }
 
-const fn build_ucsc_byte_lut() -> [u8; 256] {
-    let mut lut = [0u8; 256];
-    let mut byte = 0usize;
-    while byte < 256 {
-        let mut out = 0u8;
-        let mut i = 0usize;
-        while i < 4 {
-            let ucsc = ((byte as u8) >> (6 - 2 * i)) & 0b11;
-            let base = match ucsc {
-                0 => 3, // T
-                1 => 1, // C
-                2 => 0, // A
-                3 => 2, // G
-                _ => 0,
-            };
-            out |= base << (2 * i);
-            i += 1;
+impl TwoBitReader {
+    const fn build_ucsc_byte_lut() -> [u8; 256] {
+        let mut lut = [0u8; 256];
+        let mut byte = 0usize;
+        while byte < 256 {
+            let mut out = 0u8;
+            let mut i = 0usize;
+            while i < 4 {
+                let ucsc = ((byte as u8) >> (6 - 2 * i)) & 0b11;
+                let base = match ucsc {
+                    0 => 3, // T
+                    1 => 1, // C
+                    2 => 0, // A
+                    3 => 2, // G
+                    _ => 0,
+                };
+                out |= base << (2 * i);
+                i += 1;
+            }
+            lut[byte] = out;
+            byte += 1;
         }
-        lut[byte] = out;
-        byte += 1;
+        lut
     }
-    lut
 }
 
-const UCSC_BYTE_TO_INT_TO_DNA: [u8; 256] = build_ucsc_byte_lut();
+const UCSC_BYTE_TO_INT_TO_DNA: [u8; 256] = TwoBitReader::build_ucsc_byte_lut();
 
-#[inline]
-fn ucsc_byte_to_int_to_dna(byte: u8) -> u8 {
-    UCSC_BYTE_TO_INT_TO_DNA[byte as usize]
-}
-
-#[inline]
-fn set_packed_base(out: &mut Vec<u8>, position: usize, base: u8) {
-    let byte = position / 4;
-    if byte == out.len() {
-        out.push(0);
+impl TwoBitReader {
+    #[inline]
+    fn ucsc_byte_to_int_to_dna(byte: u8) -> u8 {
+        UCSC_BYTE_TO_INT_TO_DNA[byte as usize]
     }
-    out[byte] |= base << (2 * (position % 4));
 }
 
-#[inline]
-fn set_existing_packed_base(out: &mut [u8], position: usize, base: u8) {
-    let byte = position / 4;
-    let shift = 2 * (position % 4);
-    out[byte] = (out[byte] & !(0b11 << shift)) | (base << shift);
+impl TwoBitReader {
+    #[inline]
+    fn set_packed_base(out: &mut Vec<u8>, position: usize, base: u8) {
+        let byte = position / 4;
+        if byte == out.len() {
+            out.push(0);
+        }
+        out[byte] |= base << (2 * (position % 4));
+    }
+}
+
+impl TwoBitReader {
+    #[inline]
+    fn set_existing_packed_base(out: &mut [u8], position: usize, base: u8) {
+        let byte = position / 4;
+        let shift = 2 * (position % 4);
+        out[byte] = (out[byte] & !(0b11 << shift)) | (base << shift);
+    }
 }
 
 #[cfg(test)]
@@ -309,7 +319,7 @@ mod tests {
 
     #[test]
     fn ucsc_byte_conversion_matches_int_to_dna_layout() {
-        let converted = ucsc_byte_to_int_to_dna(0b10_01_11_00); // ACGT
+        let converted = TwoBitReader::ucsc_byte_to_int_to_dna(0b10_01_11_00); // ACGT
         assert_eq!(
             IntToDna::from_packed_2bit(vec![converted], 4).to_string(4),
             "ACGT"

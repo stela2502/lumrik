@@ -3,9 +3,9 @@ use rust_htslib::bam;
 use rust_htslib::bam::header::HeaderRecord;
 use rust_htslib::bam::record::{Aux, Cigar, CigarString};
 use rust_htslib::bam::Writer;
-use sc_vdj::output::{write_run_stats, ReportWriter};
+use sc_vdj::output::ReportWriter;
 use sc_vdj::{
-    Chain, NelruneIdentityResolver, SegmentKind, Strand, VdjIndex, VdjRunner, VdjRunnerConfig,
+    Chain, NelruneIdentityResolver, SegmentKind, Strand, VdjIndex, VdjRunner,
     VdjSegment,
 };
 use std::collections::HashMap;
@@ -134,9 +134,7 @@ fn complex_fragmented_vdj_with_pn_d_and_constant_is_detected_from_bam() {
 
     let mut runner = VdjRunner::new(
         index,
-        VdjRunnerConfig {
-            min_sequence_overlap: 14,
-        },
+        14,
     );
     assert_eq!(
         runner
@@ -203,7 +201,7 @@ fn complex_fragmented_vdj_with_pn_d_and_constant_is_detected_from_bam() {
         .unwrap();
     report.finish().unwrap();
     let by_chain = HashMap::from([(String::from("IGH"), 1usize)]);
-    write_run_stats(out.join("vdj-mapping-info.txt"), 4, 1, 1, &by_chain).unwrap();
+    ReportWriter::write_run_stats(out.join("vdj-mapping-info.txt"), 4, 1, 1, &by_chain).unwrap();
     for name in [
         "vdj_calls.tsv",
         "vdj_receptors.tsv",

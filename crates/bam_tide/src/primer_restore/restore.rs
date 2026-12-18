@@ -146,7 +146,7 @@ struct FastqReader {
 
 impl FastqReader {
     fn from_path(path: &Path) -> Result<Self> {
-        let reader = open_maybe_gz(path)?;
+        let reader = FastqReader::open_maybe_gz(path)?;
         Ok(Self {
             reader: Box::new(BufReader::new(reader)),
             line: String::new(),
@@ -218,6 +218,7 @@ impl FastqReader {
     }
 }
 
+impl FastqReader {
 fn open_maybe_gz(path: &Path) -> Result<Box<dyn Read>> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
 
@@ -226,4 +227,5 @@ fn open_maybe_gz(path: &Path) -> Result<Box<dyn Read>> {
     } else {
         Ok(Box::new(file))
     }
+}
 }

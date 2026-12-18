@@ -188,13 +188,12 @@ fn star_maps_a_real_fastq_record() -> Result<()> {
     assert_eq!(call.read_id, "read_001");
 
     assert!(
-        !call.records.records.is_empty(),
+        !call.records.is_empty(),
         "STAR returned no SAM records"
     );
 
     assert!(
         call.records
-            .records
             .iter()
             .any(|rec| !rec.record.is_unmapped()),
         "read_001 should map to the tiny STAR reference"
@@ -245,7 +244,6 @@ fn star_keeps_unmapped_reads_in_bam_output() -> Result<()> {
     assert!(
         calls[0]
             .records
-            .records
             .iter()
             .any(|rec| rec.record.is_unmapped()),
         "STAR mapper BAM dropped the unmapped input read"
@@ -292,7 +290,7 @@ fn star_from_cli_maps_after_input_is_closed() -> Result<()> {
     assert_eq!(calls[0].read_id, "read_001");
 
     assert!(
-        !calls[0].records.records.is_empty(),
+        !calls[0].records.is_empty(),
         "STAR returned no SAM records"
     );
 
@@ -405,7 +403,6 @@ fn star_relative_index_survives_private_mapper_workdir() -> Result<()> {
     assert_eq!(calls[0].read_id, "read_relative_001");
     assert!(
         calls[0]
-            .records
             .records
             .iter()
             .any(|rec| !rec.record.is_unmapped()),

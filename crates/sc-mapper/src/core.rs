@@ -3,13 +3,7 @@ use bam_tide::fastq::FastqRecord;
 use rust_htslib::bam::Header;
 use std::path::PathBuf;
 
-use crate::process::SamReadCluster;
-
-#[derive(Debug, Clone)]
-pub struct SamRecord {
-    pub qname: String,
-    pub raw: String,
-}
+use crate::process::{MapperRecord, SamReadCluster};
 
 #[derive(Debug, Clone)]
 pub struct MapperLaunch {
@@ -67,10 +61,10 @@ impl StreamingMapper {
         };
 
         MappingCall {
-            read_id: cluster.read_id.clone(),
+            read_id: cluster.read_id,
             class,
             gene_name: None,
-            records: cluster,
+            records: cluster.records,
         }
     }
 
@@ -119,5 +113,5 @@ pub struct MappingCall {
     pub read_id: String,
     pub class: MappingClass,
     pub gene_name: Option<String>,
-    pub records: SamReadCluster,
+    pub records: Vec<MapperRecord>,
 }

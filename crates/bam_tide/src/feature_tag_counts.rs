@@ -9,9 +9,9 @@ use fast_tag_mapper::{BuiltinTagSet, FastTagMapper, FeatureEntry};
 use scdata::{FeatureIndex, Scdata};
 
 use crate::index::OwnedFeatureIndex;
-use crate::ngs_normalizer::NgsNormalizerSupport;
+use crate::ngs_normalizer::NormalizerPartial;
 
-use sc_beacon::{BackgroundConfig, CallConfig, FitConfig, run_from_scdata};
+use sc_beacon::{CallConfig, FitConfig, BeaconResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdditionalFeatureSource {
@@ -59,9 +59,24 @@ impl AdditionalFeatureSource {
         match self {
             Self::BdSampleHuman => Ok("bd_sample_human".to_string()),
             Self::BdSampleMouse => Ok("bd_sample_mouse".to_string()),
-            Self::Fasta(path) => fasta_feature_type(path),
+            Self::Fasta(path) => FeatureTagCounts::fasta_feature_type(path),
         }
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Observation {
+    cell: u64,
+    feature: u64,
+    umi: u64,
+}
+
+// The borrowed writer and owned reader use the same bincode field layout.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PreparedFeatureObservations<F, T> {
+    format: F,
+    features: T,
+    observations: Vec<Observation>,
 }
 
 /// Additional-feature counts collected during normalization.
@@ -79,7 +94,7 @@ pub struct FeatureTagCounts {
 impl FeatureTagCounts {
     pub fn empty() -> Self {
         Self {
-            data: NgsNormalizerSupport::new_feature_tag_table(),
+            data: NormalizerPartial::new_feature_tag_table(),
             mapper: FastTagMapper::new(),
             features: Vec::new(),
         }
@@ -111,7 +126,7 @@ impl FeatureTagCounts {
         let mapper = mapper.with_min_hits(min_hits);
         let features = mapper.features().to_vec();
         Ok(Self {
-            data: NgsNormalizerSupport::new_feature_tag_table(),
+            data: NormalizerPartial::new_feature_tag_table(),
             mapper,
             features,
         })
@@ -133,20 +148,6 @@ impl FeatureTagCounts {
     /// Persist raw observations together with the compact feature dictionary.
     /// Quantification must never reconstruct feature identity from CLI input.
     pub fn save_observations(&self, path: &Path) -> Result<()> {
-        #[derive(serde::Serialize)]
-        struct Observation {
-            cell: u64,
-            feature: u64,
-            umi: u64,
-        }
-
-        #[derive(serde::Serialize)]
-        struct PreparedFeatureObservations<'a> {
-            format: &'static str,
-            features: &'a [FeatureEntry],
-            observations: Vec<Observation>,
-        }
-
         let mut observations = Vec::new();
         for cell in self.data.values() {
             observations.extend(cell.seen.keys().map(|entry| Observation {
@@ -176,13 +177,6 @@ impl FeatureTagCounts {
         sources: &[AdditionalFeatureSource],
         min_hits: u32,
     ) -> Result<Self> {
-        #[derive(serde::Deserialize)]
-        struct Observation {
-            cell: u64,
-            feature: u64,
-            umi: u64,
-        }
-
         let reader = BufReader::new(
             File::open(path).with_context(|| format!("opening {}", path.display()))?,
         );
@@ -204,24 +198,10 @@ impl FeatureTagCounts {
     /// Old observation-only files are intentionally unsupported; regenerate or
     /// convert them before quantification.
     pub fn load_observations(path: &Path) -> Result<Self> {
-        #[derive(serde::Deserialize)]
-        struct Observation {
-            cell: u64,
-            feature: u64,
-            umi: u64,
-        }
-
-        #[derive(serde::Deserialize)]
-        struct PreparedFeatureObservations {
-            format: String,
-            features: Vec<FeatureEntry>,
-            observations: Vec<Observation>,
-        }
-
         let reader = BufReader::new(
             File::open(path).with_context(|| format!("opening {}", path.display()))?,
         );
-        let payload: PreparedFeatureObservations =
+        let payload: PreparedFeatureObservations<String, Vec<FeatureEntry>> =
             bincode::deserialize_from(reader).with_context(|| {
                 format!(
                     "reading {} (expected self-contained nelrune feature observations v2)",
@@ -235,7 +215,7 @@ impl FeatureTagCounts {
         );
 
         let mut ret = Self {
-            data: NgsNormalizerSupport::new_feature_tag_table(),
+            data: NormalizerPartial::new_feature_tag_table(),
             mapper: FastTagMapper::new(),
             features: payload.features,
         };
@@ -249,9 +229,6 @@ impl FeatureTagCounts {
         Ok(ret)
     }
 
-    pub(crate) fn data_mut(&mut self) -> &mut Scdata {
-        &mut self.data
-    }
 
     pub(crate) fn merge_table(&mut self, other: &Scdata) {
         self.data.merge(other);
@@ -278,7 +255,7 @@ impl FeatureTagCounts {
          */
         let raw = std::mem::replace(
             &mut self.data,
-            NgsNormalizerSupport::new_feature_tag_table(),
+            NormalizerPartial::new_feature_tag_table(),
         );
 
         let (filtered, background) = raw.split_by_cells(cells);
@@ -293,7 +270,7 @@ impl FeatureTagCounts {
             background.is_empty()
         );
 
-        let background_config = BackgroundConfig::default();
+        let ambient_alpha = 0.5;
         let fit_config = FitConfig::default();
         let call_config = CallConfig::default();
 
@@ -315,12 +292,12 @@ impl FeatureTagCounts {
             let feature_ids: HashSet<u64> =
                 feature_index.ordered_feature_ids().into_iter().collect();
 
-            let mut type_filtered = NgsNormalizerSupport::new_feature_tag_table();
+            let mut type_filtered = NormalizerPartial::new_feature_tag_table();
             type_filtered.merge(&filtered);
             type_filtered.retain_features(&feature_ids);
             type_filtered.finalize_for_cells(cells, &feature_index);
 
-            let mut type_background = NgsNormalizerSupport::new_feature_tag_table();
+            let mut type_background = NormalizerPartial::new_feature_tag_table();
             type_background.merge(&background);
             type_background.retain_features(&feature_ids);
 
@@ -342,13 +319,13 @@ impl FeatureTagCounts {
              * Both Scdata objects may contain several feature classes.
              * The type-specific FeatureIndex restricts Beacon to this block.
              */
-            match run_from_scdata(
+            match BeaconResult::from_scdata(
                 &type_filtered,
                 &type_background,
                 cells,
                 cell_barcode_len,
                 &feature_index,
-                &background_config,
+                ambient_alpha,
                 &fit_config,
                 &call_config,
             ) {
@@ -356,12 +333,12 @@ impl FeatureTagCounts {
                     let beacon_out = out_dir.join("beacon");
 
                     if let Err(err) = beacon.write(&beacon_out, &feature_index, cell_barcode_len) {
-                        write_beacon_error(&out_dir, &feature_type, "writing results", &err);
+                        FeatureTagCounts::write_beacon_error(&out_dir, &feature_type, "writing results", &err);
                     }
                 }
 
                 Err(err) => {
-                    write_beacon_error(&out_dir, &feature_type, "running model", &err);
+                    FeatureTagCounts::write_beacon_error(&out_dir, &feature_type, "running model", &err);
                 }
             }
         }
@@ -386,6 +363,7 @@ impl FeatureTagCounts {
     }
 }
 
+impl FeatureTagCounts {
 fn write_beacon_error(out_dir: &Path, feature_type: &str, phase: &str, err: &anyhow::Error) {
     let beacon_out = out_dir.join("beacon");
     let error_path = beacon_out.join("sc_beacon.error.log");
@@ -407,6 +385,7 @@ fn write_beacon_error(out_dir: &Path, feature_type: &str, phase: &str, err: &any
         );
     }
 }
+}
 
 impl Default for FeatureTagCounts {
     fn default() -> Self {
@@ -414,6 +393,7 @@ impl Default for FeatureTagCounts {
     }
 }
 
+impl FeatureTagCounts {
 fn fasta_feature_type(path: &Path) -> Result<String> {
     let filename = path.file_name().and_then(|x| x.to_str()).with_context(|| {
         format!(
@@ -442,4 +422,5 @@ fn fasta_feature_type(path: &Path) -> Result<String> {
     }
 
     Ok(name.to_string())
+}
 }

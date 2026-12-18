@@ -1,7 +1,7 @@
 //! Deterministic TP53/STRING/MSigDB projection onto experimental expression.
 //! STRING associations and MSigDB membership are not proof of direct regulation.
 use anyhow::{Context, Result, bail};
-use sc_analysis::{SingleCellData, write_group_stats};
+use sc_analysis::SingleCellData;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -195,7 +195,7 @@ pub fn run(c: Config<'_>) -> Result<()> {
         || !marker_dir.join("cluster_labels.tsv").is_file()
     {
         eprintln!("[traconmech] sc-analysis markers for {}", c.cluster);
-        write_group_stats(&marker_dir, c.data, c.cluster, 10)?;
+        SingleCellData::write_group_stats(&marker_dir, c.data, c.cluster, 10)?;
     }
     let clusters = c
         .data
@@ -392,7 +392,7 @@ pub fn run(c: Config<'_>) -> Result<()> {
     )?;
     let mut sets_out = BufWriter::new(File::create(c.out.join("regulatory_sets.tsv"))?);
     writeln!(sets_out, "regulator\tset\tsource\tgenes")?;
-    let regulatory_sets = ommverse::msigdb::all_sets(c.index)?;
+    let regulatory_sets = ommverse::msigdb::Index::all_sets(c.index)?;
     eprintln!(
         "[traconmech] loaded {} MSigDB sets from sidecar",
         regulatory_sets.len()

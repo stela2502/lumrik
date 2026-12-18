@@ -1,5 +1,5 @@
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReviewStatus {
     SwissProt,
     Trembl,
@@ -83,7 +83,7 @@ impl std::str::FromStr for ProteinFeatureKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProteinFeature {
     pub kind: ProteinFeatureKind,
     /// Protein coordinates, 0-based half-open. None when UCSC did not provide
@@ -225,13 +225,13 @@ pub struct FeatureEvaluation {
 
 impl FeatureEvaluation {
     pub fn precision(&self) -> f64 {
-        ratio(self.true_positive, self.true_positive + self.false_positive)
+        FeatureEvaluation::ratio(self.true_positive, self.true_positive + self.false_positive)
     }
     pub fn recall(&self) -> f64 {
-        ratio(self.true_positive, self.true_positive + self.false_negative)
+        FeatureEvaluation::ratio(self.true_positive, self.true_positive + self.false_negative)
     }
     pub fn specificity(&self) -> f64 {
-        ratio(self.true_negative, self.true_negative + self.false_positive)
+        FeatureEvaluation::ratio(self.true_negative, self.true_negative + self.false_positive)
     }
     pub fn f1(&self) -> f64 {
         let p = self.precision();
@@ -243,7 +243,7 @@ impl FeatureEvaluation {
         }
     }
     pub fn segment_recall(&self) -> f64 {
-        ratio(self.recovered_segments, self.truth_segments)
+        FeatureEvaluation::ratio(self.recovered_segments, self.truth_segments)
     }
 }
 

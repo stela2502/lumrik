@@ -6,7 +6,7 @@ use crate::annotation::io::{AnnotationReader, AnnotationRecord, ParseError};
 use crate::model::gene::Gene;
 use crate::model::transcript::Transcript;
 use crate::model::types::{GeneId, MatchClass, MatchHit, MatchOptions, TranscriptId};
-use crate::placement::{ChrBuckets, partition_point};
+use crate::placement::ChrBuckets;
 #[allow(unused_imports)]
 use crate::types::{RefBlock, SplicedRead, Strand};
 
@@ -827,6 +827,7 @@ impl SpliceIndex {
         // the transcript objects.
         let mut cds_by_tx: HashMap<String, (u32, u32)> = HashMap::new();
         let mut protein_names_by_tx: HashMap<String, Vec<String>> = HashMap::new();
+        let mut seen_protein_names: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
 
         for rec in AnnotationReader::new(reader).records() {
             let rec = rec?;
@@ -837,12 +838,13 @@ impl SpliceIndex {
                 .pick_first_attr(&keys.transcript_id_keys)
                 .or_else(|| rec.pick_first_attr(&keys.parent_keys))
             {
-                for tx_key in split_gff3_parent_list(&tx_key_raw) {
+                for tx_key in SpliceIndex::split_gff3_parent_list(&tx_key_raw) {
+                    let seen = seen_protein_names.entry(tx_key.clone()).or_default();
                     let values = protein_names_by_tx.entry(tx_key).or_default();
                     for key in &keys.protein_id_keys {
                         if let Some(value) = rec.attr(key) {
                             let value = value.trim();
-                            if !value.is_empty() && !values.iter().any(|known| known == value) {
+                            if !value.is_empty() && seen.insert(value.to_owned()) {
                                 values.push(value.to_owned());
                             }
                         }
@@ -855,7 +857,7 @@ impl SpliceIndex {
                     .pick_first_attr(&keys.transcript_id_keys)
                     .or_else(|| rec.pick_first_attr(&keys.parent_keys))
                 {
-                    for tx_key in split_gff3_parent_list(&tx_key_raw) {
+                    for tx_key in SpliceIndex::split_gff3_parent_list(&tx_key_raw) {
                         cds_by_tx
                             .entry(tx_key)
                             .and_modify(|span| {
@@ -900,7 +902,7 @@ impl SpliceIndex {
                 })?;
 
             // Parent can be comma-separated in GFF3; support multi-parent exons.
-            let tx_keys: Vec<String> = split_gff3_parent_list(&tx_key_raw);
+            let tx_keys: Vec<String> = SpliceIndex::split_gff3_parent_list(&tx_key_raw);
 
             // Intern gene (create once)
             let gene_id = self.intern_gene(&rec, &keys, &gene_key, &mut gene_key_to_id);
@@ -1012,7 +1014,7 @@ impl SpliceIndex {
 
             // Binary search:
             // find first transcript where start >= end0
-            let cutoff = partition_point(transcripts_in_bin, |&tx_id| {
+            let cutoff = transcripts_in_bin.partition_point(|&tx_id| {
                 self.tx_span_start[tx_id] < end0
             });
 
@@ -1061,7 +1063,7 @@ impl SpliceIndex {
 
         for bin_idx in first_bin..=last_bin {
             let transcripts_in_bin = &chr_bins.bins[bin_idx];
-            let cutoff = partition_point(transcripts_in_bin, |&tx_id| {
+            let cutoff = transcripts_in_bin.partition_point(|&tx_id| {
                 self.tx_span_start[tx_id] < end0
             });
 
@@ -1433,7 +1435,7 @@ impl SpliceIndex {
         let mut idx: Self = if file_version == 2 {
             bincode::deserialize_from(&mut f)?
         } else {
-            compact_storage::read_bincode(&mut f)?
+            SpliceIndex::read_bincode(&mut f)?
         };
         idx.rebuild_exon_masks();
 
@@ -1471,6 +1473,7 @@ impl SpliceIndex {
     }
 }
 
+impl SpliceIndex {
 /// Split Parent= list (GFF3) by commas; also trim whitespace.
 fn split_gff3_parent_list(raw: &str) -> Vec<String> {
     let raw = raw.trim();
@@ -1483,6 +1486,7 @@ fn split_gff3_parent_list(raw: &str) -> Vec<String> {
     } else {
         vec![raw.to_string()]
     }
+}
 }
 
 /*

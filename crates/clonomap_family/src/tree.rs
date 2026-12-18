@@ -19,74 +19,77 @@ struct RootedLayout {
     children: Vec<Vec<usize>>,
 }
 
-fn categorical_palette() -> [RGBColor; 6] {
-    // Keep the actual colours brutally distinct.  Extra categorical capacity
-    // comes from rotating the split axis, not from adding hard-to-distinguish
-    // shades.
-    [
-        RGBColor(0, 0, 0),       // black
-        RGBColor(255, 255, 255), // white
-        RGBColor(230, 159, 0),   // orange
-        RGBColor(0, 114, 178),   // blue
-        RGBColor(255, 0, 0),     // bright red
-        RGBColor(190, 120, 255), // light purple
-    ]
-}
+impl MstTree {
+    fn categorical_palette() -> [RGBColor; 6] {
+        // Keep the actual colours brutally distinct.  Extra categorical capacity
+        // comes from rotating the split axis, not from adding hard-to-distinguish
+        // shades.
+        [
+            RGBColor(0, 0, 0),       // black
+            RGBColor(255, 255, 255), // white
+            RGBColor(230, 159, 0),   // orange
+            RGBColor(0, 114, 178),   // blue
+            RGBColor(255, 0, 0),     // bright red
+            RGBColor(190, 120, 255), // light purple
+        ]
+    }
 
-fn categorical_code(i: usize, palette: &[RGBColor]) -> (RGBColor, RGBColor, usize) {
-    // Use ordered colour pairs and four visibly different split axes:
-    // |, /, -, \.  Swapping the two colours is itself a visible code, so
-    // six strong colours provide 6 * 5 * 4 = 120 categorical symbols.
-    let mut pairs = Vec::new();
-    for a in 0..palette.len() {
-        for b in 0..palette.len() {
-            if a != b {
-                pairs.push((palette[a], palette[b]));
+    fn categorical_code(i: usize, palette: &[RGBColor]) -> (RGBColor, RGBColor, usize) {
+        // Use ordered colour pairs and four visibly different split axes:
+        // |, /, -, \.  Swapping the two colours is itself a visible code, so
+        // six strong colours provide 6 * 5 * 4 = 120 categorical symbols.
+        let mut pairs = Vec::new();
+        for a in 0..palette.len() {
+            for b in 0..palette.len() {
+                if a != b {
+                    pairs.push((palette[a], palette[b]));
+                }
             }
         }
+        let pair = pairs[(i / 4) % pairs.len()];
+        (pair.0, pair.1, i % 4)
     }
-    let pair = pairs[(i / 4) % pairs.len()];
-    (pair.0, pair.1, i % 4)
-}
 
-fn split_tilt(axis: usize) -> f64 {
-    // Angle of the diameter separating the two coloured halves.
-    match axis % 4 {
-        0 => 90.0f64.to_radians(),  // |
-        1 => 45.0f64.to_radians(),  // /
-        2 => 0.0f64,                // -
-        _ => -45.0f64.to_radians(), // \
+    fn split_tilt(axis: usize) -> f64 {
+        // Angle of the diameter separating the two coloured halves.
+        match axis % 4 {
+            0 => 90.0f64.to_radians(),  // |
+            1 => 45.0f64.to_radians(),  // /
+            2 => 0.0f64,                // -
+            _ => -45.0f64.to_radians(), // \
+        }
     }
-}
 
-fn abundance_radius(n: usize, max_n: usize) -> i32 {
-    (5.0 + 10.0 * ((n.max(1) as f64 / max_n.max(1) as f64).sqrt())).round() as i32
-}
-
-fn blue_yellow_red(value: f32, min_value: f32, max_value: f32) -> RGBColor {
-    let t = if max_value > min_value {
-        ((value - min_value) / (max_value - min_value)).clamp(0.0, 1.0)
-    } else {
-        0.5
-    };
-    let lerp =
-        |a: u8, b: u8, u: f32| -> u8 { (a as f32 + (b as f32 - a as f32) * u).round() as u8 };
-    if t <= 0.5 {
-        let u = t * 2.0;
-        RGBColor(lerp(0, 255, u), lerp(114, 220, u), lerp(178, 0, u))
-    } else {
-        let u = (t - 0.5) * 2.0;
-        RGBColor(255, lerp(220, 0, u), 0)
+    fn abundance_radius(n: usize, max_n: usize) -> i32 {
+        (5.0 + 10.0 * ((n.max(1) as f64 / max_n.max(1) as f64).sqrt())).round() as i32
     }
-}
 
-fn rgb_hex(c: RGBColor) -> String {
-    format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)
+    fn blue_yellow_red(value: f32, min_value: f32, max_value: f32) -> RGBColor {
+        let t = if max_value > min_value {
+            ((value - min_value) / (max_value - min_value)).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let lerp =
+            |a: u8, b: u8, u: f32| -> u8 { (a as f32 + (b as f32 - a as f32) * u).round() as u8 };
+        if t <= 0.5 {
+            let u = t * 2.0;
+            RGBColor(lerp(0, 255, u), lerp(114, 220, u), lerp(178, 0, u))
+        } else {
+            let u = (t - 0.5) * 2.0;
+            RGBColor(255, lerp(220, 0, u), 0)
+        }
+    }
+
+    fn rgb_hex(c: RGBColor) -> String {
+        format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)
+    }
 }
 
 /// Return the exact categorical colour codes used by the rooted SVG renderer.
 /// Split nodes are represented as `#RRGGBB/#RRGGBB`; the split orientation is
 /// deliberately not folded into the colour string.
+impl MstTree {
 pub fn rooted_categorical_hex(
     categories: &[String],
     category_order: Option<&[String]>,
@@ -100,19 +103,20 @@ pub fn rooted_categorical_hex(
         .map(|(_, c)| c.clone())
         .collect();
     let mut ordered = Vec::with_capacity(cats.len());
+    let mut seen = std::collections::HashSet::with_capacity(cats.len());
     if let Some(preferred) = category_order {
         for c in preferred {
-            if cats.contains(c) && !ordered.contains(c) {
+            if cats.contains(c) && seen.insert(c.clone()) {
                 ordered.push(c.clone());
             }
         }
     }
     for c in &cats {
-        if !ordered.contains(c) {
+        if seen.insert(c.clone()) {
             ordered.push(c.clone());
         }
     }
-    let palette = categorical_palette();
+    let palette = MstTree::categorical_palette();
     let cmap: BTreeMap<String, (RGBColor, RGBColor, usize)> = ordered
         .into_iter()
         .enumerate()
@@ -120,7 +124,7 @@ pub fn rooted_categorical_hex(
             if c == "unpaired" || c == "HC NAIVE" {
                 (c, (RGBColor(170, 170, 170), RGBColor(170, 170, 170), 0))
             } else {
-                (c, categorical_code(i, &palette))
+                (c, MstTree::categorical_code(i, &palette))
             }
         })
         .collect();
@@ -132,12 +136,14 @@ pub fn rooted_categorical_hex(
                 return "#AAAAAA".to_string();
             }
             let (a, b, _) = cmap.get(c).copied().unwrap_or((BLACK, WHITE, 0));
-            format!("{}/{}", rgb_hex(a), rgb_hex(b))
+            format!("{}/{}", MstTree::rgb_hex(a), MstTree::rgb_hex(b))
         })
         .collect()
 }
+}
 
 /// Return the exact continuous colour used by the rooted SVG renderer.
+impl MstTree {
 pub fn rooted_continuous_hex(values: &[Option<f32>], root_node: usize) -> Vec<String> {
     let vmax = values
         .iter()
@@ -153,207 +159,210 @@ pub fn rooted_continuous_hex(values: &[Option<f32>], root_node: usize) -> Vec<St
             if i == root_node {
                 "#AAAAAA".to_string()
             } else {
-                v.map(|x| rgb_hex(blue_yellow_red(x, 0.0, vmax)))
+                v.map(|x| MstTree::rgb_hex(MstTree::blue_yellow_red(x, 0.0, vmax)))
                     .unwrap_or_else(|| "#AAAAAA".to_string())
             }
         })
         .collect()
 }
-
-fn radial_positions(layout: &RootedLayout, root_node: usize) -> Vec<(f32, f32)> {
-    fn assign_angles(v: usize, children: &[Vec<usize>], angles: &mut [f32], next: &mut f32) {
-        if children[v].is_empty() {
-            angles[v] = *next;
-            *next += 1.0;
-        } else {
-            for &c in &children[v] {
-                assign_angles(c, children, angles, next);
-            }
-            angles[v] =
-                children[v].iter().map(|&c| angles[c]).sum::<f32>() / children[v].len() as f32;
-        }
-    }
-    let n = layout.parent.len();
-    let mut angles = vec![0.0f32; n];
-    let mut leaves = 0.0;
-    assign_angles(root_node, &layout.children, &mut angles, &mut leaves);
-    let denom = leaves.max(1.0);
-    let max_depth = layout.depth.iter().copied().max().unwrap_or(0).max(1) as f32;
-    let mut out = vec![(0.0, 0.0); n];
-    for &v in &layout.order {
-        let theta =
-            std::f32::consts::TAU * ((angles[v] + 0.5) / denom) - std::f32::consts::FRAC_PI_2;
-        // The observed root starts away from the virtual NAIVE centre; each
-        // additional MST depth occupies another ring.
-        let radius = 0.18 + 0.78 * (layout.depth[v] as f32 / max_depth);
-        out[v] = (radius * theta.cos(), radius * theta.sin());
-    }
-    out
 }
 
-fn layered_positions(
-    layout: &RootedLayout,
-    root_node: usize,
-    abundance: &[usize],
-    max_abundance: usize,
-) -> (Vec<(f32, f32)>, u32) {
-    const NODE_GAP_PX: f32 = 10.0; // deliberately generous test clearance
-
-    let n = layout.parent.len();
-    let radii: Vec<f32> = (0..n)
-        .map(|v| {
-            if v == root_node {
-                9.0
+impl RootedLayout {
+    fn radial_positions(&self, root_node: usize) -> Vec<(f32, f32)> {
+        fn assign_angles(v: usize, children: &[Vec<usize>], angles: &mut [f32], next: &mut f32) {
+            if children[v].is_empty() {
+                angles[v] = *next;
+                *next += 1.0;
             } else {
-                abundance_radius(abundance[v], max_abundance) as f32
+                for &c in &children[v] {
+                    assign_angles(c, children, angles, next);
+                }
+                angles[v] =
+                    children[v].iter().map(|&c| angles[c]).sum::<f32>() / children[v].len() as f32;
             }
-        })
-        .collect();
-
-    // Horizontal columns are MST depths.  Give every depth the radius of its
-    // largest node, then separate adjacent depth centres by R[a] + R[b] + gap.
-    // This keeps a whole depth column aligned while preventing a large node in
-    // one column from colliding with the next column.
-    let max_depth = layout.depth.iter().copied().max().unwrap_or(0);
-    let mut depth_radius = vec![0.0f32; max_depth + 1];
-    for &v in &layout.order {
-        depth_radius[layout.depth[v]] = depth_radius[layout.depth[v]].max(radii[v]);
-    }
-    let mut depth_x = vec![0.0f32; max_depth + 1];
-    for d in 1..=max_depth {
-        depth_x[d] = depth_x[d - 1] + depth_radius[d - 1] + depth_radius[d] + NODE_GAP_PX;
-    }
-    let x_total = depth_x.last().copied().unwrap_or(0.0).max(1.0);
-
-    // Vertically, reserve a non-overlapping envelope for every branch.  A
-    // branch is at least as tall as its largest node and otherwise as tall as
-    // its child envelopes plus the requested circumference-to-circumference
-    // gaps.  This is the radius-aware equivalent of the old unit leaf spacing.
-    fn envelope(v: usize, children: &[Vec<usize>], radii: &[f32], half_height: &mut [f32]) -> f32 {
-        if children[v].is_empty() {
-            half_height[v] = radii[v];
-            return half_height[v];
         }
-        let child_height: f32 = children[v]
-            .iter()
-            .map(|&c| 2.0 * envelope(c, children, radii, half_height))
-            .sum::<f32>()
-            + NODE_GAP_PX * (children[v].len().saturating_sub(1) as f32);
-        half_height[v] = radii[v].max(child_height / 2.0);
-        half_height[v]
-    }
-
-    fn assign_y(
-        v: usize,
-        centre: f32,
-        children: &[Vec<usize>],
-        half_height: &[f32],
-        y: &mut [f32],
-    ) {
-        y[v] = centre;
-        if children[v].is_empty() {
-            return;
+        let n = self.parent.len();
+        let mut angles = vec![0.0f32; n];
+        let mut leaves = 0.0;
+        assign_angles(root_node, &self.children, &mut angles, &mut leaves);
+        let denom = leaves.max(1.0);
+        let max_depth = self.depth.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let mut out = vec![(0.0, 0.0); n];
+        for &v in &self.order {
+            let theta =
+                std::f32::consts::TAU * ((angles[v] + 0.5) / denom) - std::f32::consts::FRAC_PI_2;
+            // The observed root starts away from the virtual NAIVE centre; each
+            // additional MST depth occupies another ring.
+            let radius = 0.18 + 0.78 * (self.depth[v] as f32 / max_depth);
+            out[v] = (radius * theta.cos(), radius * theta.sin());
         }
-        let total: f32 = children[v]
-            .iter()
-            .map(|&c| 2.0 * half_height[c])
-            .sum::<f32>()
-            + NODE_GAP_PX * (children[v].len().saturating_sub(1) as f32);
-        let mut cursor = centre - total / 2.0;
-        for &c in &children[v] {
-            let child_centre = cursor + half_height[c];
-            assign_y(c, child_centre, children, half_height, y);
-            cursor += 2.0 * half_height[c] + NODE_GAP_PX;
-        }
+        out
     }
-
-    let mut half_height = vec![0.0f32; n];
-    envelope(root_node, &layout.children, &radii, &mut half_height);
-    let mut y = vec![0.0f32; n];
-    assign_y(root_node, 0.0, &layout.children, &half_height, &mut y);
-    let y_extent = half_height[root_node].max(1.0);
-
-    let mut out = vec![(0.0f32, 0.0f32); n];
-    for &v in &layout.order {
-        let x = -0.92 + 1.84 * depth_x[layout.depth[v]] / x_total;
-        let yy = 0.98 * y[v] / y_extent;
-        out[v] = (x, yy);
-    }
-    // The branch envelopes above are in rendered-pixel radii.  A fixed-height
-    // canvas would squeeze those coordinates back together during the chart
-    // transform and undo the collision calculation. Grow the layered canvas
-    // with the required vertical envelope instead.
-    let canvas_height = (2.5 * y_extent + 160.0).ceil().max(1000.0) as u32;
-    (out, canvas_height)
 }
 
-fn draw_split_legend_node<DB: DrawingBackend>(
-    area: &DrawingArea<DB, plotters::coord::Shift>,
-    centre: (i32, i32),
-    r: i32,
-    c1: RGBColor,
-    c2: RGBColor,
-    axis: usize,
-) -> Result<(), DrawingAreaErrorKind<DB::ErrorType>> {
-    let tilt = split_tilt(axis);
-    let half = |offset: f64| {
-        let mut pts = vec![centre];
-        for step in 0..=18 {
-            let a = tilt + offset + std::f64::consts::PI * step as f64 / 18.0;
-            pts.push((
-                centre.0 + (r as f64 * a.cos()).round() as i32,
-                centre.1 + (r as f64 * a.sin()).round() as i32,
-            ));
+impl RootedLayout {
+    fn layered_positions(&self, root_node: usize,
+        abundance: &[usize],
+        max_abundance: usize,
+    ) -> (Vec<(f32, f32)>, u32) {
+        const NODE_GAP_PX: f32 = 10.0; // deliberately generous test clearance
+
+        let n = self.parent.len();
+        let radii: Vec<f32> = (0..n)
+            .map(|v| {
+                if v == root_node {
+                    9.0
+                } else {
+                    MstTree::abundance_radius(abundance[v], max_abundance) as f32
+                }
+            })
+            .collect();
+
+        // Horizontal columns are MST depths.  Give every depth the radius of its
+        // largest node, then separate adjacent depth centres by R[a] + R[b] + gap.
+        // This keeps a whole depth column aligned while preventing a large node in
+        // one column from colliding with the next column.
+        let max_depth = self.depth.iter().copied().max().unwrap_or(0);
+        let mut depth_radius = vec![0.0f32; max_depth + 1];
+        for &v in &self.order {
+            depth_radius[self.depth[v]] = depth_radius[self.depth[v]].max(radii[v]);
         }
-        pts
-    };
-    area.draw(&Polygon::new(half(0.0), c1.filled()))?;
-    area.draw(&Polygon::new(half(std::f64::consts::PI), c2.filled()))?;
-    area.draw(&Circle::new(centre, r, BLACK.stroke_width(1)))?;
-    Ok(())
+        let mut depth_x = vec![0.0f32; max_depth + 1];
+        for d in 1..=max_depth {
+            depth_x[d] = depth_x[d - 1] + depth_radius[d - 1] + depth_radius[d] + NODE_GAP_PX;
+        }
+        let x_total = depth_x.last().copied().unwrap_or(0.0).max(1.0);
+
+        // Vertically, reserve a non-overlapping envelope for every branch.  A
+        // branch is at least as tall as its largest node and otherwise as tall as
+        // its child envelopes plus the requested circumference-to-circumference
+        // gaps.  This is the radius-aware equivalent of the old unit leaf spacing.
+        fn envelope(v: usize, children: &[Vec<usize>], radii: &[f32], half_height: &mut [f32]) -> f32 {
+            if children[v].is_empty() {
+                half_height[v] = radii[v];
+                return half_height[v];
+            }
+            let child_height: f32 = children[v]
+                .iter()
+                .map(|&c| 2.0 * envelope(c, children, radii, half_height))
+                .sum::<f32>()
+                + NODE_GAP_PX * (children[v].len().saturating_sub(1) as f32);
+            half_height[v] = radii[v].max(child_height / 2.0);
+            half_height[v]
+        }
+
+        fn assign_y(
+            v: usize,
+            centre: f32,
+            children: &[Vec<usize>],
+            half_height: &[f32],
+            y: &mut [f32],
+        ) {
+            y[v] = centre;
+            if children[v].is_empty() {
+                return;
+            }
+            let total: f32 = children[v]
+                .iter()
+                .map(|&c| 2.0 * half_height[c])
+                .sum::<f32>()
+                + NODE_GAP_PX * (children[v].len().saturating_sub(1) as f32);
+            let mut cursor = centre - total / 2.0;
+            for &c in &children[v] {
+                let child_centre = cursor + half_height[c];
+                assign_y(c, child_centre, children, half_height, y);
+                cursor += 2.0 * half_height[c] + NODE_GAP_PX;
+            }
+        }
+
+        let mut half_height = vec![0.0f32; n];
+        envelope(root_node, &self.children, &radii, &mut half_height);
+        let mut y = vec![0.0f32; n];
+        assign_y(root_node, 0.0, &self.children, &half_height, &mut y);
+        let y_extent = half_height[root_node].max(1.0);
+
+        let mut out = vec![(0.0f32, 0.0f32); n];
+        for &v in &self.order {
+            let x = -0.92 + 1.84 * depth_x[self.depth[v]] / x_total;
+            let yy = 0.98 * y[v] / y_extent;
+            out[v] = (x, yy);
+        }
+        // The branch envelopes above are in rendered-pixel radii.  A fixed-height
+        // canvas would squeeze those coordinates back together during the chart
+        // transform and undo the collision calculation. Grow the layered canvas
+        // with the required vertical envelope instead.
+        let canvas_height = (2.5 * y_extent + 160.0).ceil().max(1000.0) as u32;
+        (out, canvas_height)
+    }
 }
 
-fn draw_abundance_legend<DB: DrawingBackend>(
-    area: &DrawingArea<DB, plotters::coord::Shift>,
-    mut y: i32,
-    max_abundance: usize,
-) -> Result<i32, DrawingAreaErrorKind<DB::ErrorType>> {
-    area.draw(&Text::new(
-        "Clone/state size (cells)",
-        (10, y),
-        ("sans-serif", 15).into_font(),
-    ))?;
-    y += 28;
-    // Human-readable reference counts rather than an arbitrary sqrt(max)
-    // midpoint. Every circle still uses exactly the same radius transform as
-    // the plotted nodes.
-    let mut examples = vec![1usize];
-    for n in [10usize, 50usize] {
-        if n <= max_abundance {
-            examples.push(n);
-        }
+impl MstTree {
+    fn draw_split_legend_node<DB: DrawingBackend>(
+        area: &DrawingArea<DB, plotters::coord::Shift>,
+        centre: (i32, i32),
+        r: i32,
+        c1: RGBColor,
+        c2: RGBColor,
+        axis: usize,
+    ) -> Result<(), DrawingAreaErrorKind<DB::ErrorType>> {
+        let tilt = MstTree::split_tilt(axis);
+        let half = |offset: f64| {
+            let mut pts = vec![centre];
+            for step in 0..=18 {
+                let a = tilt + offset + std::f64::consts::PI * step as f64 / 18.0;
+                pts.push((
+                    centre.0 + (r as f64 * a.cos()).round() as i32,
+                    centre.1 + (r as f64 * a.sin()).round() as i32,
+                ));
+            }
+            pts
+        };
+        area.draw(&Polygon::new(half(0.0), c1.filled()))?;
+        area.draw(&Polygon::new(half(std::f64::consts::PI), c2.filled()))?;
+        area.draw(&Circle::new(centre, r, BLACK.stroke_width(1)))?;
+        Ok(())
     }
-    if max_abundance > 1 && !examples.contains(&max_abundance) {
-        examples.push(max_abundance);
-    }
-    examples.sort_unstable();
-    examples.dedup();
-    for n in examples {
-        let r = abundance_radius(n, max_abundance);
-        area.draw(&Circle::new((22, y), r, RGBColor(180, 180, 180).filled()))?;
-        area.draw(&Circle::new((22, y), r, BLACK.stroke_width(1)))?;
-        use plotters::style::text_anchor::{HPos, Pos, VPos};
-        let text_style = ("sans-serif", 15)
-            .into_text_style(area)
-            .pos(Pos::new(HPos::Left, VPos::Center));
+
+    fn draw_abundance_legend<DB: DrawingBackend>(
+        area: &DrawingArea<DB, plotters::coord::Shift>,
+        mut y: i32,
+        max_abundance: usize,
+    ) -> Result<i32, DrawingAreaErrorKind<DB::ErrorType>> {
         area.draw(&Text::new(
-            format!("{n} cell{}", if n == 1 { "" } else { "s" }),
-            (44, y),
-            text_style,
+            "Clone/state size (cells)",
+            (10, y),
+            ("sans-serif", 15).into_font(),
         ))?;
-        y += (2 * r + 12).max(26);
+        y += 28;
+        // Human-readable reference counts rather than an arbitrary sqrt(max)
+        // midpoint. Every circle still uses exactly the same radius transform as
+        // the plotted nodes.
+        let mut examples = std::collections::BTreeSet::from([1usize]);
+        for n in [10usize, 50usize] {
+            if n <= max_abundance {
+                examples.insert(n);
+            }
+        }
+        if max_abundance > 1 {
+            examples.insert(max_abundance);
+        }
+        for n in examples {
+            let r = MstTree::abundance_radius(n, max_abundance);
+            area.draw(&Circle::new((22, y), r, RGBColor(180, 180, 180).filled()))?;
+            area.draw(&Circle::new((22, y), r, BLACK.stroke_width(1)))?;
+            use plotters::style::text_anchor::{HPos, Pos, VPos};
+            let text_style = ("sans-serif", 15)
+                .into_text_style(area)
+                .pos(Pos::new(HPos::Left, VPos::Center));
+            area.draw(&Text::new(
+                format!("{n} cell{}", if n == 1 { "" } else { "s" }),
+                (44, y),
+                text_style,
+            ))?;
+            y += (2 * r + 12).max(26);
+        }
+        Ok(y + 6)
     }
-    Ok(y + 6)
 }
 
 impl MstTree {
@@ -418,9 +427,9 @@ impl MstTree {
         let rooted = self.rooted_layout(n_nodes, root_node);
         let max_abundance = abundance.iter().copied().max().unwrap_or(1).max(1);
         let (positions, canvas_height) = if radial_layout {
-            (radial_positions(&rooted, root_node), 1000u32)
+            (rooted.radial_positions(root_node), 1000u32)
         } else {
-            layered_positions(&rooted, root_node, abundance, max_abundance)
+            rooted.layered_positions(root_node, abundance, max_abundance)
         };
         let cats: BTreeSet<String> = categories
             .iter()
@@ -428,7 +437,7 @@ impl MstTree {
             .filter(|(i, _)| *i != root_node)
             .map(|(_, c)| c.clone())
             .collect();
-        let palette = categorical_palette();
+        let palette = MstTree::categorical_palette();
         let category_abundance: BTreeMap<String, usize> = categories
             .iter()
             .enumerate()
@@ -441,15 +450,16 @@ impl MstTree {
         // Valkyrn uses this for LC: neighbouring visual codes then represent
         // neighbouring LC CDR3 consensus sequences rather than lexical IDs.
         let mut ordered_cats = Vec::with_capacity(cats.len());
+        let mut seen = std::collections::HashSet::with_capacity(cats.len());
         if let Some(preferred) = category_order {
             for c in preferred {
-                if cats.contains(c) && !ordered_cats.contains(c) {
+                if cats.contains(c) && seen.insert(c.clone()) {
                     ordered_cats.push(c.clone());
                 }
             }
         }
         for c in &cats {
-            if !ordered_cats.contains(c) {
+            if seen.insert(c.clone()) {
                 ordered_cats.push(c.clone());
             }
         }
@@ -460,7 +470,7 @@ impl MstTree {
                 if c == "unpaired" || c == "HC NAIVE" {
                     (c, (RGBColor(170, 170, 170), RGBColor(170, 170, 170), 0))
                 } else {
-                    (c, categorical_code(i, &palette))
+                    (c, MstTree::categorical_code(i, &palette))
                 }
             })
             .collect();
@@ -492,7 +502,7 @@ impl MstTree {
             }
         }
         for &v in &rooted.order {
-            let r = abundance_radius(abundance[v], max_abundance);
+            let r = MstTree::abundance_radius(abundance[v], max_abundance);
             if v == root_node {
                 chart.draw_series([Circle::new(
                     positions[v],
@@ -520,7 +530,7 @@ impl MstTree {
                     let mut b = Vec::with_capacity(20);
                     // Diameter tilted 40 degrees. Each polygon includes the centre
                     // and one half of the circumference.
-                    let tilt = split_tilt(axis);
+                    let tilt = MstTree::split_tilt(axis);
                     a.push((0, 0));
                     b.push((0, 0));
                     for step in 0..=18 {
@@ -567,7 +577,7 @@ impl MstTree {
             let row = i % rows_per_column;
             let x = 10 + col as i32 * 220;
             let y = 67 + row as i32 * 24;
-            draw_split_legend_node(&legend, (x + 8, y), 7, *c1, *c2, *axis)?;
+            MstTree::draw_split_legend_node(&legend, (x + 8, y), 7, *c1, *c2, *axis)?;
             use plotters::style::text_anchor::{HPos, Pos, VPos};
             let text_style = ("sans-serif", 15)
                 .into_text_style(&legend)
@@ -580,7 +590,7 @@ impl MstTree {
             ))?;
         }
         let mut ly = 67 + rows_per_column as i32 * 24 + 18;
-        ly = draw_abundance_legend(&legend, ly, max_abundance)?;
+        ly = MstTree::draw_abundance_legend(&legend, ly, max_abundance)?;
         legend.draw(&Text::new(
             "Black ring = mixed state",
             (10, ly),
@@ -630,9 +640,9 @@ impl MstTree {
         let rooted = self.rooted_layout(n_nodes, root_node);
         let max_abundance = abundance.iter().copied().max().unwrap_or(1).max(1);
         let (positions, canvas_height) = if radial_layout {
-            (radial_positions(&rooted, root_node), 1000u32)
+            (rooted.radial_positions(root_node), 1000u32)
         } else {
-            layered_positions(&rooted, root_node, abundance, max_abundance)
+            rooted.layered_positions(root_node, abundance, max_abundance)
         };
         let observed_values: Vec<f32> = values
             .iter()
@@ -675,7 +685,7 @@ impl MstTree {
             }
         }
         for &v in &rooted.order {
-            let r = abundance_radius(abundance[v], max_abundance);
+            let r = MstTree::abundance_radius(abundance[v], max_abundance);
             if v == root_node {
                 chart.draw_series([Circle::new(
                     positions[v],
@@ -691,7 +701,7 @@ impl MstTree {
                 continue;
             }
             let style = match values[v] {
-                Some(x) => blue_yellow_red(x, vmin, vmax).filled(),
+                Some(x) => MstTree::blue_yellow_red(x, vmin, vmax).filled(),
                 None => RGBColor(170, 170, 170).filled(),
             };
             chart.draw_series([Circle::new(positions[v], r, style)])?;
@@ -715,7 +725,7 @@ impl MstTree {
             let value = vmin + t * (vmax - vmin);
             legend.draw(&Rectangle::new(
                 [(BAR_X + px, ly), (BAR_X + px + 1, ly + BAR_H)],
-                blue_yellow_red(value, vmin, vmax).filled(),
+                MstTree::blue_yellow_red(value, vmin, vmax).filled(),
             ))?;
         }
         legend.draw(&Rectangle::new(
@@ -737,7 +747,7 @@ impl MstTree {
             right_style,
         ))?;
         ly += 28;
-        ly = draw_abundance_legend(&legend, ly, max_abundance)?;
+        ly = MstTree::draw_abundance_legend(&legend, ly, max_abundance)?;
         legend.draw(&Text::new(
             "Grey HC NAIVE = inferred unmutated HC; LC empty",
             (10, ly),
@@ -1045,10 +1055,10 @@ impl MstTree {
         let mut x: Vec<f32> = self.edges.iter().map(|(_, _, d)| *d).collect();
         x.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
-        let med = median(&x);
+        let med = MstTree::median(&x);
 
         let dev: Vec<f32> = x.iter().map(|v| (v - med).abs()).collect();
-        let mad = median(&dev);
+        let mad = MstTree::median(&dev);
 
         Some(med + k * mad)
     }
@@ -1062,11 +1072,11 @@ impl MstTree {
         x.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
         // --- median ---
-        let med = median(&x);
+        let med = MstTree::median(&x);
 
         // --- MAD ---
         let dev: Vec<f32> = x.iter().map(|v| (v - med).abs()).collect();
-        let mad = median(&dev).max(1e-9);
+        let mad = MstTree::median(&dev).max(1e-9);
 
         // --- normalized tail weights ---
         // z-score-like: (x - median) / MAD
@@ -1216,12 +1226,14 @@ impl MstTree {
     }
 }
 
-fn median(v: &[f32]) -> f32 {
-    let m = v.len() / 2;
-    if v.len() % 2 == 0 {
-        (v[m - 1] + v[m]) / 2.0
-    } else {
-        v[m]
+impl MstTree {
+    fn median(v: &[f32]) -> f32 {
+        let m = v.len() / 2;
+        if v.len() % 2 == 0 {
+            (v[m - 1] + v[m]) / 2.0
+        } else {
+            v[m]
+        }
     }
 }
 
@@ -1232,25 +1244,25 @@ mod plot_encoding_tests {
 
     #[test]
     fn split_palette_supports_one_hundred_twenty_distinct_axis_codes() {
-        let palette = categorical_palette();
+        let palette = MstTree::categorical_palette();
         let codes: BTreeSet<_> = (0..120)
             .map(|i| {
-                let (a, b, axis) = categorical_code(i, &palette);
+                let (a, b, axis) = MstTree::categorical_code(i, &palette);
                 (a.0, a.1, a.2, b.0, b.1, b.2, axis)
             })
             .collect();
         assert_eq!(codes.len(), 120);
         assert!((0..120).all(|i| {
-            let (a, b, _) = categorical_code(i, &palette);
+            let (a, b, _) = MstTree::categorical_code(i, &palette);
             a != b
         }));
     }
 
     #[test]
     fn abundance_legend_uses_exact_node_radius_transform() {
-        assert_eq!(abundance_radius(1, 100), 6);
-        assert_eq!(abundance_radius(100, 100), 15);
-        assert!(abundance_radius(25, 100) > abundance_radius(1, 100));
+        assert_eq!(MstTree::abundance_radius(1, 100), 6);
+        assert_eq!(MstTree::abundance_radius(100, 100), 15);
+        assert!(MstTree::abundance_radius(25, 100) > MstTree::abundance_radius(1, 100));
     }
 
     #[test]
@@ -1262,7 +1274,7 @@ mod plot_encoding_tests {
             order: vec![0, 1, 2],
             children: vec![vec![1, 2], vec![], vec![]],
         };
-        for (x, y) in radial_positions(&layout, 0) {
+        for (x, y) in layout.radial_positions(0) {
             assert!((x * x + y * y).sqrt() >= 0.18 - f32::EPSILON);
         }
     }

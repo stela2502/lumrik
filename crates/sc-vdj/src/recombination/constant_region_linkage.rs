@@ -10,56 +10,58 @@ use crate::cellrep::CellEvidence;
 use crate::index::{Chain, SegmentId, VdjIndex};
 use std::collections::HashMap;
 
-pub(super) fn rescue_missing_constant_regions(
-    calls: &mut [Recombination],
-    cell: &CellEvidence,
-    index: &VdjIndex,
-    chain: Chain,
-) {
-    for call in calls.iter_mut().filter(|call| call.constant.is_none()) {
-        let Some((constant_id, supporting_fragments)) =
-            best_direct_constant_link(call, cell, chain)
-        else {
-            continue;
-        };
-        let Some(segment) = index.segment(constant_id) else {
-            continue;
-        };
+impl CellEvidence {
+    pub(super) fn rescue_missing_constant_regions(
+        &self,
+        calls: &mut [Recombination],
+        index: &VdjIndex,
+        chain: Chain,
+    ) {
+        for call in calls.iter_mut().filter(|call| call.constant.is_none()) {
+            let Some((constant_id, supporting_fragments)) =
+                self.best_direct_constant_link(call, chain)
+            else {
+                continue;
+            };
+            let Some(segment) = index.segment(constant_id) else {
+                continue;
+            };
 
-        call.constant = Some(ConstantRegionEvidence {
-            segment: constant_id,
-            supporting_features: supporting_fragments,
-            sequence: segment.sequence.clone(),
-        });
-    }
-}
-
-fn best_direct_constant_link(
-    call: &Recombination,
-    cell: &CellEvidence,
-    chain: Chain,
-) -> Option<(SegmentId, u32)> {
-    let mut support = HashMap::<SegmentId, u32>::new();
-
-    for (signature, &count) in cell.fragment_link_support() {
-        if signature.chain != chain || count == 0 {
-            continue;
-        }
-        // A constant call must be physically linked to the reconstructed J.
-        // V-only -> C linkage is too permissive for RNA data because abundant
-        // constant/sterile transcription can otherwise dominate assignment.
-        if !signature.receptor_segments.contains(&call.j) {
-            continue;
-        }
-        for &constant_id in &signature.constant_segments {
-            let n = support.entry(constant_id).or_default();
-            *n = n.saturating_add(count);
+            call.constant = Some(ConstantRegionEvidence {
+                segment: constant_id,
+                supporting_features: supporting_fragments,
+                sequence: segment.sequence.clone(),
+            });
         }
     }
 
-    support
-        .into_iter()
-        .max_by_key(|(segment_id, count)| (*count, std::cmp::Reverse(*segment_id)))
+    fn best_direct_constant_link(
+        &self,
+        call: &Recombination,
+        chain: Chain,
+    ) -> Option<(SegmentId, u32)> {
+        let mut support = HashMap::<SegmentId, u32>::new();
+
+        for (signature, &count) in self.fragment_link_support() {
+            if signature.chain != chain || count == 0 {
+                continue;
+            }
+            // A constant call must be physically linked to the reconstructed J.
+            // V-only -> C linkage is too permissive for RNA data because abundant
+            // constant/sterile transcription can otherwise dominate assignment.
+            if !signature.receptor_segments.contains(&call.j) {
+                continue;
+            }
+            for &constant_id in &signature.constant_segments {
+                let n = support.entry(constant_id).or_default();
+                *n = n.saturating_add(count);
+            }
+        }
+
+        support
+            .into_iter()
+            .max_by_key(|(segment_id, count)| (*count, std::cmp::Reverse(*segment_id)))
+    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@
 use crate::RawSnpRecord;
 use crate::locus::SnpLocus;
 use crate::read::{AlignedRead, ObservedBase};
-use crate::vcf::{SnpVcfReader, VcfReadOptions};
+use crate::vcf::{VcfReadOptions};
 use anyhow::{Context, Result, anyhow};
 use scdata::feature_index::FeatureIndex;
 use std::collections::HashMap;
@@ -59,14 +59,7 @@ pub struct ChrInfo {
 ///
 /// This intentionally does not know how to search.
 /// Search belongs to [`SnpIndex`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SnpLocusBin {
-    /// Indices into `SnpIndex::loci`.
-    ///
-    /// Invariant:
-    /// sorted by `(loci[id].pos0, loci[id].id)`.
-    pub locus_ids: Vec<usize>,
-}
+pub type SnpLocusBin = Vec<usize>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SnpReadMatch<'a> {
@@ -215,7 +208,7 @@ impl SnpIndex {
     ) -> Result<Self> {
         let chr_name_to_id = Self::build_chr_map(&chr_names);
 
-        let raw_loci = SnpVcfReader::read_path(path, &chr_name_to_id, options)
+        let raw_loci = VcfReadOptions::read_path(path, &chr_name_to_id, options)
             .context("failed to read SNP loci from VCF")?;
 
         Self::new(&chr_names, &chr_lengths, raw_loci, bin_width)
@@ -255,7 +248,7 @@ impl SnpIndex {
     pub fn locus_ids_in_global_bin(&self, global_bin: usize) -> Option<&[usize]> {
         self.bins
             .get(global_bin)
-            .map(|bin| bin.locus_ids.as_slice())
+            .map(|bin| bin.as_slice())
     }
 
     /// SNPs in one exact position.
@@ -268,7 +261,7 @@ impl SnpIndex {
             return SnpPosIter::empty(self);
         };
 
-        let ids = bin.locus_ids.as_slice();
+        let ids = bin.as_slice();
 
         let start = ids.partition_point(|&id| self.loci[id].pos0 < pos0);
         let end = ids.partition_point(|&id| self.loci[id].pos0 <= pos0);
@@ -636,7 +629,7 @@ impl SnpIndex {
                 ));
             };
 
-            bin.locus_ids.push(locus.id);
+            bin.push(locus.id);
         }
 
         Ok(())
@@ -644,7 +637,7 @@ impl SnpIndex {
 
     fn sort_bins(loci: &[SnpLocus], bins: &mut [SnpLocusBin]) {
         for bin in bins {
-            bin.locus_ids
+            bin
                 .sort_by_key(|&id| (loci[id].pos0, loci[id].id));
         }
     }
@@ -769,7 +762,7 @@ impl<'a> Iterator for SnpRangeIter<'a> {
             }
 
             let bin = &self.index.bins[self.current_global_bin];
-            self.current_ids = bin.locus_ids.as_slice();
+            self.current_ids = bin.as_slice();
             self.current_offset = 0;
             self.current_global_bin += 1;
         }
@@ -779,7 +772,6 @@ impl<'a> Iterator for SnpRangeIter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Genome;
     use crate::ReadOpKind::*;
     use crate::read::{AlignedRead, ReadOpKind, Strand};
 
@@ -1151,7 +1143,7 @@ impl fmt::Display for SnpIndex {
         let non_empty_bins = self
             .bins
             .iter()
-            .filter(|bin| !bin.locus_ids.is_empty())
+            .filter(|bin| !bin.is_empty())
             .count();
 
         writeln!(

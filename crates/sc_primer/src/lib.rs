@@ -15,7 +15,7 @@ pub use detector::PrimerDetector;
 pub use error::{PrimerError, PrimerResult};
 pub use grammar::{Grammar, GrammarOp, GrammarType, MoleculeIdentity};
 pub use model::{
-    BdPrimerDiagnostics, Orientation, PrimerMatch, PrimerMatchDiagnostics, PrimerSegment,
+    BdPrimerDiagnostics, Orientation, PrimerMatch, PrimerSegment,
     PrimerSlice,
 };
 pub use read_tag::ReadTagRecord;

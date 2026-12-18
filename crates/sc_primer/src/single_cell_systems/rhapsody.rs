@@ -20,6 +20,7 @@ const BD_V2_VDJ_LINKER_2: &[u8; 4] = b"CCAC";
 const BD_V2_VDJ_LINKERS: &[u8; 8] = b"AATGCCAC";
 const BD_V2_MAX_LINKER_MISMATCHES: u32 = 2;
 
+impl RhapsodyWhitelist {
 fn nearest_hamming(query: &[u8], whitelist: &[&'static [u8; 9]]) -> u32 {
     whitelist
         .iter()
@@ -32,6 +33,7 @@ fn nearest_hamming(query: &[u8], whitelist: &[&'static [u8; 9]]) -> u32 {
         })
         .min()
         .unwrap_or(query.len() as u32)
+}
 }
 
 pub struct BdCoords {
@@ -588,9 +590,9 @@ impl RhapsodyWhitelist {
 
             let profile = BdMismatchProfile {
                 shift,
-                c1_mismatches: nearest_hamming(&seq[coords.c1.0..coords.c1.1], &self.c1),
-                c2_mismatches: nearest_hamming(&seq[coords.c2.0..coords.c2.1], &self.c2),
-                c3_mismatches: nearest_hamming(&seq[coords.c3.0..coords.c3.1], &self.c3),
+                c1_mismatches: RhapsodyWhitelist::nearest_hamming(&seq[coords.c1.0..coords.c1.1], &self.c1),
+                c2_mismatches: RhapsodyWhitelist::nearest_hamming(&seq[coords.c2.0..coords.c2.1], &self.c2),
+                c3_mismatches: RhapsodyWhitelist::nearest_hamming(&seq[coords.c3.0..coords.c3.1], &self.c3),
             };
 
             if best.is_none_or(|current: BdMismatchProfile| {

@@ -6,7 +6,7 @@
 //! result; it does not decide family membership or recompute mutation depths.
 
 use crate::ReferenceModels;
-use onehot_dna::{compatible_masks, iupac_mask};
+use onehot_dna::OneHotSequence;
 use std::collections::BTreeSet;
 
 /// Independent biological receptor systems, shared by selection and family logic.
@@ -170,11 +170,11 @@ impl Family {
         cell: CellReceptor,
         cfg: &FamilyConfig,
     ) -> Result<(), CellReceptor> {
-        if !same_hc_labels(&self.root, &cell.hc)
+        if !self.root.same_hc_labels(&cell.hc)
             || self
                 .candidates
                 .iter()
-                .any(|x| edit_distance(&x.hc.cdr3_nt, &cell.hc.cdr3_nt) > cfg.max_cdr3_distance)
+                .any(|x| MutationMeasurement::edit_distance(&x.hc.cdr3_nt, &cell.hc.cdr3_nt) > cfg.max_cdr3_distance)
         {
             return Err(cell);
         }
@@ -190,13 +190,13 @@ impl Family {
         let mut measured = Vec::new();
         let mut ejected = Vec::new();
         for cell in candidates {
-            match align_fragment(&novel_v.effective_naive(&cell.hc), &cell.hc.observed) {
+            match MutationMeasurement::align_fragment(&novel_v.effective_naive(&cell.hc), &cell.hc.observed) {
                 Some(m) if m.identity >= cfg.min_alignment_identity => measured.push((cell, m)),
                 Some(_) | None => ejected.push(cell),
             }
         }
         let depths: Vec<usize> = measured.iter().map(|(_, m)| m.mutation_events()).collect();
-        let cutoff = robust_upper_cutoff(&depths, cfg);
+        let cutoff = Family::robust_upper_cutoff(&depths, cfg);
         self.members.clear();
         for (cell, m) in measured {
             if cutoff.is_some_and(|c| m.mutation_events() > c) {
@@ -226,16 +226,16 @@ impl Family {
         cfg: &FamilyConfig,
         novel_v: &ReferenceModels,
     ) -> Result<(), CellReceptor> {
-        if !same_hc_labels(&self.root, &cell.hc) {
+        if !self.root.same_hc_labels(&cell.hc) {
             return Err(cell);
         }
-        let Some(m) = align_fragment(&novel_v.effective_naive(&cell.hc), &cell.hc.observed) else {
+        let Some(m) = MutationMeasurement::align_fragment(&novel_v.effective_naive(&cell.hc), &cell.hc.observed) else {
             return Err(cell);
         };
         if m.identity < cfg.hard_alignment_identity {
             return Err(cell);
         }
-        if let Some(cutoff) = robust_upper_cutoff(
+        if let Some(cutoff) = Family::robust_upper_cutoff(
             &self
                 .members
                 .iter()
@@ -295,7 +295,7 @@ impl Family {
         // First collection is observation-driven. A bad/missing genomic V must
         // not prevent mutually compatible receptor observations from meeting.
         for (cell, receptor) in pending {
-            if let Some((i, _membership)) = best_light_clone(
+            if let Some((i, _membership)) = Family::best_light_clone(
                 &self.light_clones,
                 &receptor,
                 cfg,
@@ -304,7 +304,7 @@ impl Family {
                 true,
                 novel_v,
             ) {
-                let mutations = measure_receptor(&receptor, novel_v);
+                let mutations = receptor.measure_receptor(novel_v);
                 self.light_clones[i].members.push(LightMember {
                     cell,
                     receptor,
@@ -312,7 +312,7 @@ impl Family {
                 });
             } else {
                 self.light_clones
-                    .push(new_light_clone(cell, receptor, novel_v));
+                    .push(Family::new_light_clone(cell, receptor, novel_v));
             }
         }
 
@@ -333,7 +333,7 @@ impl Family {
                 .iter()
                 .map(|x| x.mutations.mutation_events())
                 .collect();
-            let cutoff = robust_upper_cutoff(&depths, cfg);
+            let cutoff = Family::robust_upper_cutoff(&depths, cfg);
             let Some(cutoff) = cutoff else {
                 continue;
             };
@@ -362,7 +362,7 @@ impl Family {
         });
 
         for (source, member) in ejected {
-            if let Some((i, _membership)) = best_light_clone(
+            if let Some((i, _membership)) = Family::best_light_clone(
                 &self.light_clones,
                 &member.receptor,
                 cfg,
@@ -371,7 +371,7 @@ impl Family {
                 false,
                 novel_v,
             ) {
-                let mutations = measure_receptor(&member.receptor, novel_v);
+                let mutations = member.receptor.measure_receptor(novel_v);
                 self.light_clones[i].members.push(LightMember {
                     cell: member.cell,
                     receptor: member.receptor,
@@ -379,7 +379,7 @@ impl Family {
                 });
             } else {
                 self.light_clones
-                    .push(new_light_clone(member.cell, member.receptor, novel_v));
+                    .push(Family::new_light_clone(member.cell, member.receptor, novel_v));
             }
         }
     }
@@ -398,7 +398,7 @@ impl Family {
             .iter()
             .flat_map(|clone| {
                 clone.members.iter().filter_map(move |member| {
-                    let (expected, observed, differences) = render_fragment_alignment(
+                    let (expected, observed, differences) = MutationMeasurement::render_fragment_alignment(
                         &novel_v.effective_naive(&member.receptor),
                         &member.receptor.observed,
                     )?;
@@ -498,7 +498,7 @@ impl Family {
             cells: self.members.len(),
             max_hc_mutations: self.max_hc_mutations,
             lc_clones: self.light_clones.len(),
-            lc_mutations: mutation_stats(
+            lc_mutations: Family::mutation_stats(
                 self.light_clones
                     .iter()
                     .flat_map(|c| c.members.iter())
@@ -546,251 +546,262 @@ pub struct MutationStats {
     pub max3: Vec<usize>,
 }
 
-fn mutation_stats<I>(depths: I) -> MutationStats
-where
-    I: IntoIterator<Item = usize>,
-{
-    let mut values: Vec<usize> = depths.into_iter().collect();
-    if values.is_empty() {
-        return MutationStats::default();
-    }
-
-    let n = values.len();
-    let mean = values.iter().map(|&x| x as f64).sum::<f64>() / n as f64;
-    // Population SD: this describes all LC observations in this finalized HC family.
-    let variance = values
-        .iter()
-        .map(|&x| {
-            let d = x as f64 - mean;
-            d * d
-        })
-        .sum::<f64>()
-        / n as f64;
-    let sd = variance.sqrt();
-
-    values.sort_unstable();
-    let keep_from = values.len().saturating_sub(3);
-    let max3 = values[keep_from..].to_vec();
-
-    MutationStats {
-        n,
-        mean: Some(mean),
-        sd: Some(sd),
-        max3,
-    }
-}
-
-fn new_light_clone(cell: String, receptor: Receptor, novel_v: &ReferenceModels) -> LightClone {
-    let measurement = measure_receptor(&receptor, novel_v);
-    /* fallback retained inside measure_receptor */
-    /*
-        substitutions: 0,
-        indels: Vec::new(),
-        informative_pairs: 0,
-        matching_pairs: 0,
-    */
-    let name = format!(
-        "LC:{}:{}:{}:{}",
-        receptor.chain, receptor.v, receptor.j, receptor.cdr3_nt
-    );
-    LightClone {
-        name,
-        root: receptor.clone(),
-        members: vec![LightMember {
-            cell,
-            receptor,
-            mutations: measurement,
-        }],
-    }
-}
-
-/// Find the best existing LC clone for a receptor. Mutation measurement is
-/// clone-relative: candidate observed sequence versus the clone root's naive
-/// sequence. This is the key distinction that makes LC redistribution real
-/// rather than re-measuring the same receptor against itself for every clone.
-fn best_light_clone(
-    clones: &[LightClone],
-    receptor: &Receptor,
-    cfg: &FamilyConfig,
-    exclude_name: Option<&str>,
-    enforce_target_cutoff: bool,
-    observed_seed: bool,
-    novel_v: &ReferenceModels,
-) -> Option<(usize, MutationMeasurement)> {
-    let mut best: Option<(usize, usize, MutationMeasurement)> = None;
-    for (i, clone) in clones.iter().enumerate() {
-        if exclude_name.is_some_and(|name| clone.name == name) {
-            continue;
-        }
-        if !same_lc_labels(&clone.root, receptor) {
-            continue;
-        }
-        let cdr3_distance = edit_distance(&clone.root.cdr3_nt, &receptor.cdr3_nt);
-        if cdr3_distance > cfg.max_cdr3_distance {
-            continue;
+impl Family {
+    fn mutation_stats<I>(depths: I) -> MutationStats
+    where
+        I: IntoIterator<Item = usize>,
+    {
+        let mut values: Vec<usize> = depths.into_iter().collect();
+        if values.is_empty() {
+            return MutationStats::default();
         }
 
-        let effective_root_naive;
-        let reference = if observed_seed {
-            clone.root.observed.as_str()
-        } else {
-            effective_root_naive = novel_v.effective_naive(&clone.root);
-            effective_root_naive.as_str()
-        };
-        let Some(measurement) = align_fragment(reference, &receptor.observed) else {
-            continue;
-        };
-        if measurement.identity < cfg.hard_alignment_identity {
-            continue;
-        }
+        let n = values.len();
+        let mean = values.iter().map(|&x| x as f64).sum::<f64>() / n as f64;
+        // Population SD: this describes all LC observations in this finalized HC family.
+        let variance = values
+            .iter()
+            .map(|&x| {
+                let d = x as f64 - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / n as f64;
+        let sd = variance.sqrt();
 
-        if enforce_target_cutoff {
-            let depths: Vec<usize> = clone
-                .members
-                .iter()
-                .map(|x| x.mutations.mutation_events())
-                .collect();
-            if let Some(cutoff) = robust_upper_cutoff(&depths, cfg) {
-                if measurement.mutation_events() > cutoff {
-                    continue;
-                }
-            }
-        }
+        values.sort_unstable();
+        let keep_from = values.len().saturating_sub(3);
+        let max3 = values[keep_from..].to_vec();
 
-        let replace = best.as_ref().is_none_or(|(_, old_distance, old)| {
-            (
-                measurement.mutation_events(),
-                cdr3_distance,
-                std::cmp::Reverse(measurement.matching_pairs),
-            ) < (
-                old.mutation_events(),
-                *old_distance,
-                std::cmp::Reverse(old.matching_pairs),
-            )
-        });
-        if replace {
-            best = Some((i, cdr3_distance, measurement));
+        MutationStats {
+            n,
+            mean: Some(mean),
+            sd: Some(sd),
+            max3,
         }
     }
-    best.map(|(i, _, measurement)| (i, measurement))
-}
 
-fn measure_receptor(receptor: &Receptor, novel_v: &ReferenceModels) -> MutationMeasurement {
-    align_fragment(&novel_v.effective_naive(receptor), &receptor.observed).unwrap_or(
-        MutationMeasurement {
+    fn new_light_clone(cell: String, receptor: Receptor, novel_v: &ReferenceModels) -> LightClone {
+        let measurement = receptor.measure_receptor(novel_v);
+        /* fallback retained inside measure_receptor */
+        /*
             substitutions: 0,
-            substitution_positions: Vec::new(),
             indels: Vec::new(),
             informative_pairs: 0,
             matching_pairs: 0,
-            identity: 0.0,
-        },
-    )
-}
-
-fn same_hc_labels(a: &Receptor, b: &Receptor) -> bool {
-    a.chain == b.chain && ReceptorSystem::is_primary(&a.chain) && a.v == b.v && a.j == b.j
-        && (a.chain == "IGH" || a.cdr3_nt == b.cdr3_nt)
-}
-fn same_lc_labels(a: &Receptor, b: &Receptor) -> bool {
-    a.chain == b.chain && ReceptorSystem::is_secondary(&a.chain) && a.v == b.v && a.j == b.j
-        && (matches!(a.chain.as_str(), "IGK" | "IGL") || a.cdr3_nt == b.cdr3_nt)
-}
-
-fn robust_upper_cutoff(depths: &[usize], cfg: &FamilyConfig) -> Option<usize> {
-    if depths.len() < 4 {
-        return None;
-    }
-    let med = median(depths);
-    let deviations: Vec<usize> = depths.iter().map(|x| x.abs_diff(med)).collect();
-    let mad = median(&deviations);
-    Some(
-        med + cfg
-            .mutation_min_extra
-            .max(mad.saturating_mul(cfg.mutation_mad_multiplier)),
-    )
-}
-fn median(xs: &[usize]) -> usize {
-    let mut v = xs.to_vec();
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
-    for (i, &x) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, &y) in b.iter().enumerate() {
-            cur[j + 1] = (prev[j] + usize::from(!x.eq_ignore_ascii_case(&y)))
-                .min(prev[j + 1] + 1)
-                .min(cur[j] + 1);
+        */
+        let name = format!(
+            "LC:{}:{}:{}:{}",
+            receptor.chain, receptor.v, receptor.j, receptor.cdr3_nt
+        );
+        LightClone {
+            name,
+            root: receptor.clone(),
+            members: vec![LightMember {
+                cell,
+                receptor,
+                mutations: measurement,
+            }],
         }
-        std::mem::swap(&mut prev, &mut cur);
     }
-    prev[b.len()]
+
+    /// Find the best existing LC clone for a receptor. Mutation measurement is
+    /// clone-relative: candidate observed sequence versus the clone root's naive
+    /// sequence. This is the key distinction that makes LC redistribution real
+    /// rather than re-measuring the same receptor against itself for every clone.
+    fn best_light_clone(
+        clones: &[LightClone],
+        receptor: &Receptor,
+        cfg: &FamilyConfig,
+        exclude_name: Option<&str>,
+        enforce_target_cutoff: bool,
+        observed_seed: bool,
+        novel_v: &ReferenceModels,
+    ) -> Option<(usize, MutationMeasurement)> {
+        let mut best: Option<(usize, usize, MutationMeasurement)> = None;
+        for (i, clone) in clones.iter().enumerate() {
+            if exclude_name.is_some_and(|name| clone.name == name) {
+                continue;
+            }
+            if !clone.root.same_lc_labels(receptor) {
+                continue;
+            }
+            let cdr3_distance = MutationMeasurement::edit_distance(&clone.root.cdr3_nt, &receptor.cdr3_nt);
+            if cdr3_distance > cfg.max_cdr3_distance {
+                continue;
+            }
+
+            let effective_root_naive;
+            let reference = if observed_seed {
+                clone.root.observed.as_str()
+            } else {
+                effective_root_naive = novel_v.effective_naive(&clone.root);
+                effective_root_naive.as_str()
+            };
+            let Some(measurement) = MutationMeasurement::align_fragment(reference, &receptor.observed) else {
+                continue;
+            };
+            if measurement.identity < cfg.hard_alignment_identity {
+                continue;
+            }
+
+            if enforce_target_cutoff {
+                let depths: Vec<usize> = clone
+                    .members
+                    .iter()
+                    .map(|x| x.mutations.mutation_events())
+                    .collect();
+                if let Some(cutoff) = Family::robust_upper_cutoff(&depths, cfg) {
+                    if measurement.mutation_events() > cutoff {
+                        continue;
+                    }
+                }
+            }
+
+            let replace = best.as_ref().is_none_or(|(_, old_distance, old)| {
+                (
+                    measurement.mutation_events(),
+                    cdr3_distance,
+                    std::cmp::Reverse(measurement.matching_pairs),
+                ) < (
+                    old.mutation_events(),
+                    *old_distance,
+                    std::cmp::Reverse(old.matching_pairs),
+                )
+            });
+            if replace {
+                best = Some((i, cdr3_distance, measurement));
+            }
+        }
+        best.map(|(i, _, measurement)| (i, measurement))
+    }
+}
+
+impl Receptor {
+    fn measure_receptor(&self, novel_v: &ReferenceModels) -> MutationMeasurement {
+        MutationMeasurement::align_fragment(&novel_v.effective_naive(self), &self.observed).unwrap_or(
+            MutationMeasurement {
+                substitutions: 0,
+                substitution_positions: Vec::new(),
+                indels: Vec::new(),
+                informative_pairs: 0,
+                matching_pairs: 0,
+                identity: 0.0,
+            },
+        )
+    }
+
+    fn same_hc_labels(&self, b: &Receptor) -> bool {
+        self.chain == b.chain && ReceptorSystem::is_primary(&self.chain) && self.v == b.v && self.j == b.j
+            && (self.chain == "IGH" || self.cdr3_nt == b.cdr3_nt)
+    }
+    fn same_lc_labels(&self, b: &Receptor) -> bool {
+        self.chain == b.chain && ReceptorSystem::is_secondary(&self.chain) && self.v == b.v && self.j == b.j
+            && (matches!(self.chain.as_str(), "IGK" | "IGL") || self.cdr3_nt == b.cdr3_nt)
+    }
+}
+
+impl Family {
+    fn robust_upper_cutoff(depths: &[usize], cfg: &FamilyConfig) -> Option<usize> {
+        if depths.len() < 4 {
+            return None;
+        }
+        let med = Family::median(depths);
+        let deviations: Vec<usize> = depths.iter().map(|x| x.abs_diff(med)).collect();
+        let mad = Family::median(&deviations);
+        Some(
+            med + cfg
+                .mutation_min_extra
+                .max(mad.saturating_mul(cfg.mutation_mad_multiplier)),
+        )
+    }
+    fn median(xs: &[usize]) -> usize {
+        let mut v = xs.to_vec();
+        v.sort_unstable();
+        v[v.len() / 2]
+    }
+}
+
+impl MutationMeasurement {
+    fn edit_distance(a: &str, b: &str) -> usize {
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        let mut cur = vec![0; b.len() + 1];
+        for (i, &x) in a.iter().enumerate() {
+            cur[0] = i + 1;
+            for (j, &y) in b.iter().enumerate() {
+                cur[j + 1] = (prev[j] + usize::from(!x.eq_ignore_ascii_case(&y)))
+                    .min(prev[j + 1] + 1)
+                    .min(cur[j] + 1);
+            }
+            std::mem::swap(&mut prev, &mut cur);
+        }
+        prev[b.len()]
+    }
 }
 
 const MAX_SHORT_INDEL: usize = 3;
 const INDEL_RESCUE_ANCHOR: usize = 4;
 
-fn rescue_anchor_matches(a: &[u8], b: &[u8], i: usize, j: usize) -> bool {
-    let available = (a.len() - i).min(b.len() - j);
-    if available < INDEL_RESCUE_ANCHOR {
-        return false;
-    }
-    (0..INDEL_RESCUE_ANCHOR).all(|k| {
-        let left = iupac_mask(a[i + k]);
-        let right = iupac_mask(b[j + k]);
-        left != 0 && right != 0 && compatible_masks(left, right)
-    })
-}
-
-fn walk_in_register(a: &[u8], b: &[u8]) -> Vec<(Option<usize>, Option<usize>)> {
-    let (mut i, mut j) = (0usize, 0usize);
-    let mut path = Vec::new();
-    while i < a.len() && j < b.len() {
-        if a[i].eq_ignore_ascii_case(&b[j]) {
-            path.push((Some(i), Some(j)));
-            i += 1;
-            j += 1;
-            continue;
+impl MutationMeasurement {
+    fn rescue_anchor_matches(a: &[u8], b: &[u8], i: usize, j: usize) -> bool {
+        let available = (a.len() - i).min(b.len() - j);
+        if available < INDEL_RESCUE_ANCHOR {
+            return false;
         }
+        (0..INDEL_RESCUE_ANCHOR).all(|k| {
+            let left = OneHotSequence::iupac_mask(a[i + k]);
+            let right = OneHotSequence::iupac_mask(b[j + k]);
+            left != 0 && right != 0 && OneHotSequence::compatible_masks(left, right)
+        })
+    }
 
-        let ins = (1..=MAX_SHORT_INDEL)
-            .find(|&d| j + d < b.len() && rescue_anchor_matches(a, b, i, j + d));
-        let del = (1..=MAX_SHORT_INDEL)
-            .find(|&d| i + d < a.len() && rescue_anchor_matches(a, b, i + d, j));
-        match (ins, del) {
-            (Some(di), Some(dd)) if di <= dd => {
-                for x in 0..di {
-                    path.push((None, Some(j + x)));
-                }
-                j += di;
-            }
-            (Some(_), Some(dd)) | (None, Some(dd)) => {
-                for x in 0..dd {
-                    path.push((Some(i + x), None));
-                }
-                i += dd;
-            }
-            (Some(di), None) => {
-                for x in 0..di {
-                    path.push((None, Some(j + x)));
-                }
-                j += di;
-            }
-            (None, None) => {
+    fn walk_in_register(a: &[u8], b: &[u8]) -> Vec<(Option<usize>, Option<usize>)> {
+        let (mut i, mut j) = (0usize, 0usize);
+        let mut path = Vec::new();
+        while i < a.len() && j < b.len() {
+            if a[i].eq_ignore_ascii_case(&b[j]) {
                 path.push((Some(i), Some(j)));
                 i += 1;
                 j += 1;
+                continue;
+            }
+
+            let ins = (1..=MAX_SHORT_INDEL)
+                .find(|&d| j + d < b.len() && MutationMeasurement::rescue_anchor_matches(a, b, i, j + d));
+            let del = (1..=MAX_SHORT_INDEL)
+                .find(|&d| i + d < a.len() && MutationMeasurement::rescue_anchor_matches(a, b, i + d, j));
+            match (ins, del) {
+                (Some(di), Some(dd)) if di <= dd => {
+                    for x in 0..di {
+                        path.push((None, Some(j + x)));
+                    }
+                    j += di;
+                }
+                (Some(_), Some(dd)) | (None, Some(dd)) => {
+                    for x in 0..dd {
+                        path.push((Some(i + x), None));
+                    }
+                    i += dd;
+                }
+                (Some(di), None) => {
+                    for x in 0..di {
+                        path.push((None, Some(j + x)));
+                    }
+                    j += di;
+                }
+                (None, None) => {
+                    path.push((Some(i), Some(j)));
+                    i += 1;
+                    j += 1;
+                }
             }
         }
+        path
     }
-    path
 }
 
+impl MutationMeasurement {
 /// Build a mutation-measurement path without allowing a global aligner to
 /// scatter terminal sequence through the opposite receptor as isolated gaps.
 /// The longest exact common block anchors the two receptor observations. From
@@ -834,7 +845,7 @@ pub(crate) fn fragment_path(
     // Walk the left side in reverse, then map it back to forward coordinates.
     let ar: Vec<u8> = reference[..seed_a].iter().rev().copied().collect();
     let br: Vec<u8> = observed[..seed_b].iter().rev().copied().collect();
-    let mut left = walk_in_register(&ar, &br)
+    let mut left = MutationMeasurement::walk_in_register(&ar, &br)
         .into_iter()
         .map(|(ai, bj)| (ai.map(|x| seed_a - 1 - x), bj.map(|x| seed_b - 1 - x)))
         .collect::<Vec<_>>();
@@ -845,7 +856,7 @@ pub(crate) fn fragment_path(
         path.push((Some(seed_a + k), Some(seed_b + k)));
     }
 
-    let right = walk_in_register(&reference[best_a_end..], &observed[best_b_end..]);
+    let right = MutationMeasurement::walk_in_register(&reference[best_a_end..], &observed[best_b_end..]);
     path.extend(
         right
             .into_iter()
@@ -853,7 +864,9 @@ pub(crate) fn fragment_path(
     );
     Some(path)
 }
+}
 
+impl MutationMeasurement {
 /// Reconstruct a length-matched mature receptor by applying only confidently
 /// aligned substitutions from the observed fragment to the inferred naive
 /// receptor. Unobserved sequence remains naive; indels are deliberately not
@@ -865,7 +878,7 @@ pub(crate) fn fragment_path(
 /// that validate clone states must inspect `MutationMeasurement::indels` as
 /// separate evidence rather than silently treating this projection as complete.
 pub fn project_observed_bases(reference: &str, observed: &str) -> Option<Vec<(usize, u8)>> {
-    let path = fragment_path(reference.as_bytes(), observed.as_bytes())?;
+    let path = MutationMeasurement::fragment_path(reference.as_bytes(), observed.as_bytes())?;
     let mut projected = Vec::new();
     for (ai, bj) in path {
         let (Some(ai), Some(bj)) = (ai, bj) else {
@@ -878,9 +891,11 @@ pub fn project_observed_bases(reference: &str, observed: &str) -> Option<Vec<(us
     }
     Some(projected)
 }
+}
 
+impl MutationMeasurement {
 pub fn reconstruct_substitutions(reference: &str, observed: &str) -> Option<String> {
-    let path = fragment_path(reference.as_bytes(), observed.as_bytes())?;
+    let path = MutationMeasurement::fragment_path(reference.as_bytes(), observed.as_bytes())?;
     let mut mature = reference.as_bytes().to_vec();
     for (ai, bj) in path {
         let (Some(ai), Some(bj)) = (ai, bj) else {
@@ -894,44 +909,48 @@ pub fn reconstruct_substitutions(reference: &str, observed: &str) -> Option<Stri
     }
     String::from_utf8(mature).ok()
 }
-
-/// Render the exact semi-global placement used by mutation measurement.
-/// The first line is the expected/naive sequence. The second line intentionally
-/// suppresses matching bases: only substitutions, insertions, and deletions are
-/// visible, at exactly the same columns as the expected sequence.
-fn render_fragment_alignment(reference: &str, observed: &str) -> Option<(String, String, String)> {
-    let a = reference.as_bytes();
-    let b = observed.as_bytes();
-    let path = fragment_path(a, b)?;
-
-    let mut expected = String::with_capacity(path.len());
-    let mut observed_line = String::with_capacity(path.len());
-    let mut differences = String::with_capacity(path.len());
-    for &(ai, bj) in &path {
-        match (ai, bj) {
-            (Some(ai), Some(bj)) => {
-                let x = a[ai].to_ascii_uppercase() as char;
-                let y = b[bj].to_ascii_uppercase() as char;
-                expected.push(x);
-                observed_line.push(y);
-                differences.push(if x.eq_ignore_ascii_case(&y) { ' ' } else { y });
-            }
-            (Some(ai), None) => {
-                expected.push(a[ai].to_ascii_uppercase() as char);
-                observed_line.push('-');
-                differences.push('-');
-            }
-            (None, Some(bj)) => {
-                expected.push('-');
-                observed_line.push(b[bj].to_ascii_uppercase() as char);
-                differences.push(b[bj].to_ascii_uppercase() as char);
-            }
-            (None, None) => unreachable!(),
-        }
-    }
-    Some((expected, observed_line, differences))
 }
 
+impl MutationMeasurement {
+    /// Render the exact semi-global placement used by mutation measurement.
+    /// The first line is the expected/naive sequence. The second line intentionally
+    /// suppresses matching bases: only substitutions, insertions, and deletions are
+    /// visible, at exactly the same columns as the expected sequence.
+    fn render_fragment_alignment(reference: &str, observed: &str) -> Option<(String, String, String)> {
+        let a = reference.as_bytes();
+        let b = observed.as_bytes();
+        let path = MutationMeasurement::fragment_path(a, b)?;
+
+        let mut expected = String::with_capacity(path.len());
+        let mut observed_line = String::with_capacity(path.len());
+        let mut differences = String::with_capacity(path.len());
+        for &(ai, bj) in &path {
+            match (ai, bj) {
+                (Some(ai), Some(bj)) => {
+                    let x = a[ai].to_ascii_uppercase() as char;
+                    let y = b[bj].to_ascii_uppercase() as char;
+                    expected.push(x);
+                    observed_line.push(y);
+                    differences.push(if x.eq_ignore_ascii_case(&y) { ' ' } else { y });
+                }
+                (Some(ai), None) => {
+                    expected.push(a[ai].to_ascii_uppercase() as char);
+                    observed_line.push('-');
+                    differences.push('-');
+                }
+                (None, Some(bj)) => {
+                    expected.push('-');
+                    observed_line.push(b[bj].to_ascii_uppercase() as char);
+                    differences.push(b[bj].to_ascii_uppercase() as char);
+                }
+                (None, None) => unreachable!(),
+            }
+        }
+        Some((expected, observed_line, differences))
+    }
+}
+
+impl MutationMeasurement {
 /// Fragment-aware mutation measurement for partial receptor observations.
 ///
 /// A longest exact common block anchors the two sequences. From that anchor we
@@ -944,7 +963,7 @@ fn render_fragment_alignment(reference: &str, observed: &str) -> Option<(String,
 pub fn align_fragment(reference: &str, observed: &str) -> Option<MutationMeasurement> {
     let a = reference.as_bytes();
     let b = observed.as_bytes();
-    let path = fragment_path(a, b)?;
+    let path = MutationMeasurement::fragment_path(a, b)?;
 
     let mut informative = 0;
     let mut matches = 0;
@@ -1013,6 +1032,7 @@ pub fn align_fragment(reference: &str, observed: &str) -> Option<MutationMeasure
         matching_pairs: matches,
         identity,
     })
+}
 }
 
 #[cfg(test)]
@@ -1088,7 +1108,7 @@ mod tests {
     }
     #[test]
     fn mutation_stats_reports_mean_sd_and_top_three() {
-        let s = mutation_stats([1, 2, 3, 4, 53]);
+        let s = Family::mutation_stats([1, 2, 3, 4, 53]);
         assert_eq!(s.n, 5);
         assert!((s.mean.unwrap() - 12.6).abs() < 1e-9);
         assert!((s.sd.unwrap() - 20.22473732833136).abs() < 1e-9);
@@ -1126,10 +1146,10 @@ mod tests {
             "TTTTCCCCGGGGAAAA",
         );
         let clones = vec![
-            new_light_clone("a".into(), root_a, &ReferenceModels::default()),
-            new_light_clone("b".into(), root_b, &ReferenceModels::default()),
+            Family::new_light_clone("a".into(), root_a, &ReferenceModels::default()),
+            Family::new_light_clone("b".into(), root_b, &ReferenceModels::default()),
         ];
-        let (i, m) = best_light_clone(
+        let (i, m) = Family::best_light_clone(
             &clones,
             &receptor,
             &cfg,
@@ -1146,46 +1166,46 @@ mod tests {
 
     #[test]
     fn fragment_alignment_ignores_reference_ends() {
-        let m = align_fragment("TTTTAAAACCCCGGGGAAAA", "AAAACCCCGGGG").unwrap();
+        let m = MutationMeasurement::align_fragment("TTTTAAAACCCCGGGGAAAA", "AAAACCCCGGGG").unwrap();
         assert_eq!(m.mutation_events(), 0);
         assert_eq!(m.identity, 1.0);
     }
     #[test]
     fn fragment_alignment_ignores_observed_ends() {
-        let m = align_fragment("AAAACCCCGGGG", "TTTTAAAACCCCGGGGAAAA").unwrap();
+        let m = MutationMeasurement::align_fragment("AAAACCCCGGGG", "TTTTAAAACCCCGGGGAAAA").unwrap();
         assert_eq!(m.mutation_events(), 0);
         assert_eq!(m.identity, 1.0);
         assert_eq!(m.informative_pairs, 12);
     }
     #[test]
     fn fragment_alignment_keeps_internal_indels() {
-        let m = align_fragment("AAAACCCCGGGG", "AAAACCCCAGGGG").unwrap();
+        let m = MutationMeasurement::align_fragment("AAAACCCCGGGG", "AAAACCCCAGGGG").unwrap();
         assert_eq!(m.indels.len(), 1);
         assert_eq!(m.identity, 1.0);
     }
     #[test]
     fn fragment_alignment_counts_supported_prefix_disagreement() {
-        let m = align_fragment("ATGATGAAAACCCCGGGG", "TATCGATCAAAAACCCCGGGG").unwrap();
+        let m = MutationMeasurement::align_fragment("ATGATGAAAACCCCGGGG", "TATCGATCAAAAACCCCGGGG").unwrap();
         assert_eq!(m.mutation_events(), 6);
         assert_eq!(m.informative_pairs, 18);
     }
     #[test]
     fn fragment_alignment_keeps_single_internal_substitution() {
-        let m = align_fragment("AAAACCCCGGGG", "AAAATCCCGGGG").unwrap();
+        let m = MutationMeasurement::align_fragment("AAAACCCCGGGG", "AAAATCCCGGGG").unwrap();
         assert_eq!(m.substitutions, 1);
         assert!(m.indels.is_empty());
         assert_eq!(m.informative_pairs, 12);
     }
     #[test]
     fn fragment_alignment_rescues_three_base_internal_insertion() {
-        let m = align_fragment("AAAACCCCGGGGTTTT", "AAAACCCAAACGGGGTTTT").unwrap();
+        let m = MutationMeasurement::align_fragment("AAAACCCCGGGGTTTT", "AAAACCCAAACGGGGTTTT").unwrap();
         assert_eq!(m.substitutions, 0);
         assert_eq!(m.indels.len(), 1);
         assert_eq!(m.indels[0].len, 3);
     }
     #[test]
     fn fragment_alignment_does_not_fish_matches_from_terminal_extension() {
-        let m = align_fragment("AAAACCCCGGGGAAAA", "AAAACCCCGGGGTTTTCCCC").unwrap();
+        let m = MutationMeasurement::align_fragment("AAAACCCCGGGGAAAA", "AAAACCCCGGGGTTTTCCCC").unwrap();
         assert_eq!(m.substitutions, 4);
         assert!(m.indels.is_empty());
         assert_eq!(m.informative_pairs, 16);
@@ -1193,9 +1213,67 @@ mod tests {
     #[test]
     fn difference_render_hides_matches() {
         let (expected, observed, diff) =
-            render_fragment_alignment("AAAACCCCGGGG", "AAAATCCCGGGG").unwrap();
+            MutationMeasurement::render_fragment_alignment("AAAACCCCGGGG", "AAAATCCCGGGG").unwrap();
         assert_eq!(expected, "AAAACCCCGGGG");
         assert_eq!(observed, "AAAATCCCGGGG");
         assert_eq!(diff, "    T       ");
+    }
+}
+
+impl MutationMeasurement {
+    pub fn mutation_distance(&self) -> usize {
+        self.substitutions + self.indels.iter().map(|x| x.len).sum::<usize>()
+    }
+}
+
+impl MutationMeasurement {
+    pub fn indel_signature(&self) -> String {
+        self.indels
+            .iter()
+            .map(|x| {
+                format!(
+                    "{}:{}:{}",
+                    x.naive_pos,
+                    if x.inserted { "ins" } else { "del" },
+                    x.len
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+impl MutationMeasurement {
+    pub fn mutation_signature(&self) -> String {
+        let substitutions = self
+            .substitution_positions
+            .iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let indels = self
+            .indels
+            .iter()
+            .map(|x| {
+                format!(
+                    "{}{}:{}",
+                    if x.inserted { "+" } else { "-" },
+                    x.naive_pos,
+                    x.len
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("S[{substitutions}]I[{indels}]")
+    }
+}
+
+impl Receptor {
+    pub fn receptor_complete(&self) -> bool {
+        !self.v.is_empty()
+            && !self.j.is_empty()
+            && !self.cdr3_nt.is_empty()
+            && !self.naive.is_empty()
+            && !self.observed.is_empty()
     }
 }

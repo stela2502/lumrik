@@ -21,11 +21,9 @@ mod report;
 pub mod snp;
 mod stats;
 pub use bioinformatics::{
-    AnalysisConfig, AnalysisSummary, analyze_exon_matrix, analyze_sample_matrices,
-    merge_sample_inputs,
+    AnalysisConfig, AnalysisSummary,
 };
 pub use data::{CellAnnotations, SingleCellData};
-pub use report::write_group_stats;
 
 /// Describe the analysis operations currently exposed to an AI investigator.
 /// This is a capability declaration, not a claim about any loaded dataset.

@@ -144,6 +144,7 @@ pub struct VdjIndex {
     precise_exon_blocks: bool,
     recognition: Option<RecognitionIndex>,
     imgt: Option<ImgtIndex>,
+    imgt_segment_ids: HashMap<u64, SegmentId>,
     sequence_mappers: HashMap<(Chain, SegmentKind), fast_tag_mapper::MultiHitMapper>,
 }
 
@@ -185,6 +186,7 @@ impl VdjIndex {
             precise_exon_blocks,
             recognition: None,
             imgt: None,
+            imgt_segment_ids: HashMap::new(),
             sequence_mappers: HashMap::new(),
         };
         out.rebuild_lookups();
@@ -208,7 +210,10 @@ impl VdjIndex {
             let mut builder = fast_tag_mapper::MultiHitBuilder::new(12)
                 .expect("valid VDJ seed length");
             for &id in ids {
-                builder.add_reference(u64::from(id), &self.segments[id as usize].sequence);
+                let segment = &self.segments[id as usize];
+                if !segment.chromosome.is_empty() {
+                    builder.add_reference(u64::from(id), &segment.sequence);
+                }
             }
             self.sequence_mappers.insert(key, builder.build());
         }
@@ -224,6 +229,41 @@ impl VdjIndex {
 
     pub fn attach_imgt(&mut self, fasta: &Path, root: &Path, species: &str, k: usize) -> Result<()> {
         self.imgt = Some(ImgtIndex::build(fasta, root, species, k)?);
+        self.install_imgt_segments()
+    }
+
+    /// Append sequence-only references without changing existing genomic IDs.
+    /// Recreated from the independent IMGT payload on load, never genomic coordinates.
+    pub(super) fn install_imgt_segments(&mut self) -> Result<()> {
+        let Some(imgt) = self.imgt.as_ref() else { return Ok(()); };
+        let mut reader = imgt.open_sequences()?;
+        let mut extra = Vec::new();
+        for r in &imgt.regions {
+            let Some(chain) = Chain::ALL.into_iter().find(|c| c.as_str() == r.locus()) else { continue; };
+            let kind = match r.region.as_str() {
+                "V-REGION" => SegmentKind::V,
+                "J-REGION" => SegmentKind::J,
+                _ => continue,
+            };
+            let sequence = reader.fragment(r.id, 0, r.length)?;
+            if sequence.is_empty() { continue; }
+            extra.push((u64::from(r.id), VdjSegment {
+                id: 0, name: r.allele.clone(), transcript_id: String::new(),
+                gene_id: r.gene().into(), chain, kind, chromosome: String::new(),
+                start: 0, end: 0, strand: Strand::Plus, exon_blocks: Vec::new(),
+                coding_start: (kind == SegmentKind::V).then_some(0), sequence,
+            }));
+        }
+        self.segments.retain(|s| !s.chromosome.is_empty());
+        anyhow::ensure!(self.segments.len() + extra.len() <= u16::MAX as usize,
+            "VDJ segment capacity exceeded with IMGT references");
+        self.imgt_segment_ids.clear();
+        for (region_id, mut segment) in extra {
+            segment.id = self.segments.len() as SegmentId;
+            self.imgt_segment_ids.insert(region_id, segment.id);
+            self.segments.push(segment);
+        }
+        self.rebuild_lookups();
         Ok(())
     }
 
@@ -257,6 +297,19 @@ impl VdjIndex {
     }
     /// Sequence candidates in the existing genomic SegmentId namespace.
     /// Keep all ties at the shortlist boundary; weak hits trigger legacy search.
+    pub(crate) fn imgt_sequence_candidates(&self, chain: Chain, kind: SegmentKind, query: &[u8]) -> Vec<SegmentId> {
+        let Some(imgt) = self.imgt() else { return Vec::new(); };
+        let hits: Vec<_> = imgt.candidates(query).into_iter().filter_map(|hit| {
+            let id = *self.imgt_segment_ids.get(&hit.reference_id)?;
+            let segment = self.segment(id)?;
+            (segment.chain == chain && segment.kind == kind).then_some((id, hit.seed_hits))
+        }).collect();
+        // IMGT uses longer seeds than the genomic mapper; retain even a single
+        // seed for short J segments. Alignment still enforces the same quality gate.
+        let cutoff = hits.get(7).map_or(1, |hit| hit.1.max(1));
+        hits.into_iter().take_while(|hit| hit.1 >= cutoff).map(|hit| hit.0).collect()
+    }
+
     pub(crate) fn sequence_candidates(&self, chain: Chain, kind: SegmentKind, query: &[u8]) -> Vec<SegmentId> {
         let Some(mapper) = self.sequence_mappers.get(&(chain, kind)) else {
             return Vec::new();
@@ -359,12 +412,7 @@ impl VdjIndex {
     pub fn local_count(&self, chain: Chain, kind: SegmentKind) -> usize {
         self.local_ordinals.get(&(chain, kind)).map_or(0, Vec::len)
     }
-    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        format::save(self, path.as_ref())
-    }
-    pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
-        format::load(path.as_ref())
-    }
+
 }
 
 #[derive(Debug, Clone)]
@@ -415,8 +463,8 @@ impl VdjIndexBuilder {
         let genome_fasta = genome_fasta.as_ref();
         let splice = SpliceIndex::from_path(gtf, self.max_feature_span, IdNameKeys::default())
             .with_context(|| format!("building splice index from {}", gtf.display()))?;
-        let immune = discover_immune_transcripts(gtf)?;
-        let genome = read_fasta(genome_fasta)?;
+        let immune = VdjIndexBuilder::discover_immune_transcripts(gtf)?;
+        let genome = VdjIndexBuilder::read_fasta(genome_fasta)?;
         let mut segments = Vec::with_capacity(immune.len());
         for entry in immune.values() {
             if self
@@ -489,12 +537,12 @@ impl VdjIndexBuilder {
                     strand,
                     coding_start: if entry.kind == SegmentKind::V {
                         tx.cds_span()
-                            .map(|span| project_cds_start(tx.exons(), tx.strand, span))
+                            .map(|span| VdjIndexBuilder::project_cds_start(tx.exons(), tx.strand, span))
                     } else {
                         None
                     },
                     exon_blocks,
-                    sequence: normalize_reference_dna(&sequence)?,
+                    sequence: VdjIndexBuilder::normalize_reference_dna(&sequence)?,
                 });
             }
         }
@@ -524,21 +572,23 @@ impl VdjIndexBuilder {
     }
 }
 
-fn project_cds_start(
-    exons: &[gtf_splice_index::RefBlock],
-    strand: GtfStrand,
-    cds: (u32, u32),
-) -> u32 {
-    match strand {
-        GtfStrand::Plus => exons
-            .iter()
-            .map(|e| e.end.min(cds.0).saturating_sub(e.start))
-            .sum(),
-        GtfStrand::Minus => exons
-            .iter()
-            .map(|e| e.end.saturating_sub(e.start.max(cds.1)))
-            .sum(),
-        _ => 0,
+impl VdjIndexBuilder {
+    fn project_cds_start(
+        exons: &[gtf_splice_index::RefBlock],
+        strand: GtfStrand,
+        cds: (u32, u32),
+    ) -> u32 {
+        match strand {
+            GtfStrand::Plus => exons
+                .iter()
+                .map(|e| e.end.min(cds.0).saturating_sub(e.start))
+                .sum(),
+            GtfStrand::Minus => exons
+                .iter()
+                .map(|e| e.end.saturating_sub(e.start.max(cds.1)))
+                .sum(),
+            _ => 0,
+        }
     }
 }
 
@@ -551,85 +601,88 @@ struct ImmuneTranscript {
     kind: SegmentKind,
 }
 
-fn open_maybe_gz(path: &Path) -> Result<Box<dyn Read>> {
-    let f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    if path.extension().and_then(|x| x.to_str()) == Some("gz") {
-        Ok(Box::new(MultiGzDecoder::new(f)))
-    } else {
-        Ok(Box::new(f))
-    }
-}
-fn read_fasta(path: &Path) -> Result<HashMap<String, Vec<u8>>> {
-    let mut out = HashMap::new();
-    let mut name = None::<String>;
-    let mut seq = Vec::new();
-    for line in BufReader::new(open_maybe_gz(path)?).lines() {
-        let line = line?;
-        if let Some(rest) = line.strip_prefix('>') {
-            if let Some(n) = name.take() {
-                out.insert(n, normalize_reference_dna(&seq)?);
-                seq.clear();
-            }
-            name = Some(rest.split_whitespace().next().unwrap_or("").to_string());
+impl VdjIndexBuilder {
+    fn open_maybe_gz(path: &Path) -> Result<Box<dyn Read>> {
+        let f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        if path.extension().and_then(|x| x.to_str()) == Some("gz") {
+            Ok(Box::new(MultiGzDecoder::new(f)))
         } else {
-            seq.extend_from_slice(line.trim().as_bytes());
+            Ok(Box::new(f))
         }
     }
-    if let Some(n) = name {
-        out.insert(n, normalize_reference_dna(&seq)?);
+    fn read_fasta(path: &Path) -> Result<HashMap<String, Vec<u8>>> {
+        let mut out = HashMap::new();
+        let mut name = None::<String>;
+        let mut seq = Vec::new();
+        for line in BufReader::new(VdjIndexBuilder::open_maybe_gz(path)?).lines() {
+            let line = line?;
+            if let Some(rest) = line.strip_prefix('>') {
+                if let Some(n) = name.take() {
+                    out.insert(n, VdjIndexBuilder::normalize_reference_dna(&seq)?);
+                    seq.clear();
+                }
+                name = Some(rest.split_whitespace().next().unwrap_or("").to_string());
+            } else {
+                seq.extend_from_slice(line.trim().as_bytes());
+            }
+        }
+        if let Some(n) = name {
+            out.insert(n, VdjIndexBuilder::normalize_reference_dna(&seq)?);
+        }
+        Ok(out)
     }
-    Ok(out)
-}
 
-fn discover_immune_transcripts(path: &Path) -> Result<HashMap<String, ImmuneTranscript>> {
-    let mut out = HashMap::new();
-    for line in BufReader::new(open_maybe_gz(path)?).lines() {
-        let line = line?;
-        if line.starts_with('#') {
-            continue;
+    fn discover_immune_transcripts(path: &Path) -> Result<HashMap<String, ImmuneTranscript>> {
+        let mut out = HashMap::new();
+        for line in BufReader::new(VdjIndexBuilder::open_maybe_gz(path)?).lines() {
+            let line = line?;
+            if line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.len() < 9 || fields[2] != "exon" {
+                continue;
+            }
+            let attrs = VdjIndexBuilder::parse_attrs(fields[8]);
+            let Some(tx) = attrs.get("transcript_id") else {
+                continue;
+            };
+            let gene_id = attrs.get("gene_id").cloned().unwrap_or_default();
+            let gene_name = attrs
+                .get("gene_name")
+                .or_else(|| attrs.get("gene"))
+                .cloned()
+                .unwrap_or_else(|| gene_id.clone());
+            let Some((chain, kind)) = Chain::classify_gene(&gene_name) else {
+                continue;
+            };
+            out.entry(tx.clone()).or_insert(ImmuneTranscript {
+                transcript_id: tx.clone(),
+                gene_id,
+                gene_name,
+                chain,
+                kind,
+            });
         }
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() < 9 || fields[2] != "exon" {
-            continue;
-        }
-        let attrs = parse_attrs(fields[8]);
-        let Some(tx) = attrs.get("transcript_id") else {
-            continue;
-        };
-        let gene_id = attrs.get("gene_id").cloned().unwrap_or_default();
-        let gene_name = attrs
-            .get("gene_name")
-            .or_else(|| attrs.get("gene"))
-            .cloned()
-            .unwrap_or_else(|| gene_id.clone());
-        let Some((chain, kind)) = classify_gene(&gene_name) else {
-            continue;
-        };
-        out.entry(tx.clone()).or_insert(ImmuneTranscript {
-            transcript_id: tx.clone(),
-            gene_id,
-            gene_name,
-            chain,
-            kind,
-        });
+        Ok(out)
     }
-    Ok(out)
-}
-fn parse_attrs(s: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for part in s.split(';') {
-        let p = part.trim();
-        if p.is_empty() {
-            continue;
+    fn parse_attrs(s: &str) -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        for part in s.split(';') {
+            let p = part.trim();
+            if p.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = p.split_once(' ') {
+                out.insert(k.trim().to_string(), v.trim().trim_matches('"').to_string());
+            } else if let Some((k, v)) = p.split_once('=') {
+                out.insert(k.trim().to_string(), v.trim().trim_matches('"').to_string());
+            }
         }
-        if let Some((k, v)) = p.split_once(' ') {
-            out.insert(k.trim().to_string(), v.trim().trim_matches('"').to_string());
-        } else if let Some((k, v)) = p.split_once('=') {
-            out.insert(k.trim().to_string(), v.trim().trim_matches('"').to_string());
-        }
+        out
     }
-    out
 }
+impl Chain {
 pub fn classify_gene(name: &str) -> Option<(Chain, SegmentKind)> {
     let n = name.to_ascii_uppercase();
     let chain = if n.starts_with("IGH") {
@@ -651,46 +704,49 @@ pub fn classify_gene(name: &str) -> Option<(Chain, SegmentKind)> {
     };
     let kind = if n == "IGHD" {
         SegmentKind::C
-    } else if variable_prefix(&n) {
+    } else if VdjIndexBuilder::variable_prefix(&n) {
         SegmentKind::V
-    } else if diversity_prefix(&n) {
+    } else if VdjIndexBuilder::diversity_prefix(&n) {
         SegmentKind::D
-    } else if joining_prefix(&n) {
+    } else if VdjIndexBuilder::joining_prefix(&n) {
         SegmentKind::J
-    } else if constant_prefix(&n) {
+    } else if VdjIndexBuilder::constant_prefix(&n) {
         SegmentKind::C
     } else {
         return None;
     };
     Some((chain, kind))
 }
-fn variable_prefix(n: &str) -> bool {
-    ["IGHV", "IGKV", "IGLV", "TRAV", "TRBV", "TRGV", "TRDV"]
+}
+impl VdjIndexBuilder {
+    fn variable_prefix(n: &str) -> bool {
+        ["IGHV", "IGKV", "IGLV", "TRAV", "TRBV", "TRGV", "TRDV"]
+            .iter()
+            .any(|p| n.starts_with(p))
+    }
+    fn diversity_prefix(n: &str) -> bool {
+        ["IGHD", "TRBD", "TRDD"].iter().any(|p| n.starts_with(p))
+    }
+    fn joining_prefix(n: &str) -> bool {
+        ["IGHJ", "IGKJ", "IGLJ", "TRAJ", "TRBJ", "TRGJ", "TRDJ"]
+            .iter()
+            .any(|p| n.starts_with(p))
+    }
+    fn constant_prefix(n: &str) -> bool {
+        [
+            "TRAC", "TRBC", "TRGC", "TRDC", "IGKC", "IGLC", "IGHM", "IGHG", "IGHA", "IGHE",
+        ]
         .iter()
-        .any(|p| n.starts_with(p))
-}
-fn diversity_prefix(n: &str) -> bool {
-    ["IGHD", "TRBD", "TRDD"].iter().any(|p| n.starts_with(p))
-}
-fn joining_prefix(n: &str) -> bool {
-    ["IGHJ", "IGKJ", "IGLJ", "TRAJ", "TRBJ", "TRGJ", "TRDJ"]
-        .iter()
-        .any(|p| n.starts_with(p))
-}
-fn constant_prefix(n: &str) -> bool {
-    [
-        "TRAC", "TRBC", "TRGC", "TRDC", "IGKC", "IGLC", "IGHM", "IGHG", "IGHA", "IGHE",
-    ]
-    .iter()
-    .any(|p| exact_or_numbered_family(n, p))
-}
-fn exact_or_numbered_family(n: &str, prefix: &str) -> bool {
-    let Some(rest) = n.strip_prefix(prefix) else {
-        return false;
-    };
-    rest.is_empty()
-        || (rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit())
-            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .any(|p| VdjIndexBuilder::exact_or_numbered_family(n, p))
+    }
+    fn exact_or_numbered_family(n: &str, prefix: &str) -> bool {
+        let Some(rest) = n.strip_prefix(prefix) else {
+            return false;
+        };
+        rest.is_empty()
+            || (rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit())
+                && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    }
 }
 
 pub(crate) fn reverse_complement(seq: &[u8]) -> Vec<u8> {
@@ -715,6 +771,7 @@ pub(crate) fn reverse_complement(seq: &[u8]) -> Vec<u8> {
         })
         .collect()
 }
+impl VdjIndexBuilder {
 pub(crate) fn normalize_reference_dna(seq: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(seq.len());
     for &raw in seq {
@@ -728,9 +785,8 @@ pub(crate) fn normalize_reference_dna(seq: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
-pub(crate) fn reference_base_matches(r: u8, q: u8) -> bool {
-    onehot_dna::compatible_masks(onehot_dna::iupac_mask(r), onehot_dna::iupac_mask(q))
 }
+
 
 #[cfg(test)]
 mod index_contract_tests {

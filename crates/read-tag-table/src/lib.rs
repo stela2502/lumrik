@@ -125,7 +125,7 @@ impl ReadTagTable {
     }
 
     pub fn from_path_or_config(config: &ReadTagTableConfig) -> Result<Self> {
-        if is_binary_read_tag_table(&config.path) {
+        if ReadTagTable::is_binary_read_tag_table(&config.path) {
             Self::load_binary(&config.path)
         } else {
             Self::from_config(config)
@@ -138,7 +138,7 @@ impl ReadTagTable {
 
     pub fn from_config(config: &ReadTagTableConfig) -> Result<Self> {
         let mut run_stats = RunStats::new(None, 0.0, 0);
-        let reader = open_maybe_gz(&config.path)?;
+        let reader = ReadTagTable::open_maybe_gz(&config.path)?;
 
         let mut rdr = csv::ReaderBuilder::new()
             .delimiter(b'\t')
@@ -148,14 +148,14 @@ impl ReadTagTable {
 
         let headers = rdr.headers()?.clone();
 
-        let read_id_ix = required_column_ix(&headers, &config.read_id_column)?;
-        let cell_ix = required_column_ix(&headers, &config.cell_column)?;
-        let umi_ix = required_column_ix(&headers, &config.umi_column)?;
+        let read_id_ix = ReadTagTable::required_column_ix(&headers, &config.read_id_column)?;
+        let cell_ix = ReadTagTable::required_column_ix(&headers, &config.cell_column)?;
+        let umi_ix = ReadTagTable::required_column_ix(&headers, &config.umi_column)?;
 
-        let original_read_id_ix = optional_column_ix(&headers, &config.original_read_id_column);
-        let cell_qual_ix = optional_column_ix(&headers, &config.cell_qual_column);
-        let umi_qual_ix = optional_column_ix(&headers, &config.umi_qual_column);
-        let grammar_type_ix = optional_column_ix(&headers, "grammar_type");
+        let original_read_id_ix = ReadTagTable::optional_column_ix(&headers, &config.original_read_id_column);
+        let cell_qual_ix = ReadTagTable::optional_column_ix(&headers, &config.cell_qual_column);
+        let umi_qual_ix = ReadTagTable::optional_column_ix(&headers, &config.umi_qual_column);
+        let grammar_type_ix = ReadTagTable::optional_column_ix(&headers, "grammar_type");
 
         let mut records = HashMap::new();
 
@@ -172,13 +172,13 @@ impl ReadTagTable {
 
             let mut record = ReadTagRecord::from_tsv_fields(
                 read_id.to_string(),
-                get_optional(&rec, original_read_id_ix),
+                ReadTagTable::get_optional(&rec, original_read_id_ix),
                 cell,
-                get_optional_ref(&rec, cell_qual_ix),
+                ReadTagTable::get_optional_ref(&rec, cell_qual_ix),
                 umi,
-                get_optional_ref(&rec, umi_qual_ix),
+                ReadTagTable::get_optional_ref(&rec, umi_qual_ix),
             );
-            if let Some(raw) = get_optional_ref(&rec, grammar_type_ix) {
+            if let Some(raw) = ReadTagTable::get_optional_ref(&rec, grammar_type_ix) {
                 record.grammar_type =
                     sc_primer::GrammarType::from_code(raw).with_context(|| {
                         format!("invalid grammar_type '{raw}' for read '{read_id}'")
@@ -289,10 +289,12 @@ impl ReadTagTable {
     }
 }
 
-fn is_binary_read_tag_table(path: &Path) -> bool {
-    path.extension()
-        .and_then(|x| x.to_str())
-        .is_some_and(|x| x.eq_ignore_ascii_case("bin"))
+impl ReadTagTable {
+    fn is_binary_read_tag_table(path: &Path) -> bool {
+        path.extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("bin"))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -358,8 +360,8 @@ impl PairStats {
             cell_entries: final_cell_to_umi_count.len(),
             unique_cell_umi_combos: final_pair_counts.len(),
             total_pair_observations,
-            umis_per_cell: summarize(umis_per_cell),
-            detections_per_cell_umi: summarize(final_pair_counts),
+            umis_per_cell: ReadTagTable::summarize(umis_per_cell),
+            detections_per_cell_umi: ReadTagTable::summarize(final_pair_counts),
         }
     }
 }
@@ -373,78 +375,80 @@ pub struct Summary {
     pub max: u64,
 }
 
-fn summarize(mut values: Vec<u64>) -> Summary {
-    if values.is_empty() {
-        return Summary {
-            n: 0,
-            mean: 0.0,
-            median: 0.0,
-            min: 0,
-            max: 0,
+impl ReadTagTable {
+    fn summarize(mut values: Vec<u64>) -> Summary {
+        if values.is_empty() {
+            return Summary {
+                n: 0,
+                mean: 0.0,
+                median: 0.0,
+                min: 0,
+                max: 0,
+            };
+        }
+
+        values.sort_unstable();
+
+        let n = values.len();
+        let min = values[0];
+        let max = values[n - 1];
+
+        let sum: u128 = values.iter().map(|&x| x as u128).sum();
+        let mean = sum as f64 / n as f64;
+
+        let median = if n % 2 == 0 {
+            let a = values[n / 2 - 1];
+            let b = values[n / 2];
+            (a as f64 + b as f64) / 2.0
+        } else {
+            values[n / 2] as f64
         };
+
+        Summary {
+            n,
+            mean,
+            median,
+            min,
+            max,
+        }
     }
 
-    values.sort_unstable();
-
-    let n = values.len();
-    let min = values[0];
-    let max = values[n - 1];
-
-    let sum: u128 = values.iter().map(|&x| x as u128).sum();
-    let mean = sum as f64 / n as f64;
-
-    let median = if n % 2 == 0 {
-        let a = values[n / 2 - 1];
-        let b = values[n / 2];
-        (a as f64 + b as f64) / 2.0
-    } else {
-        values[n / 2] as f64
-    };
-
-    Summary {
-        n,
-        mean,
-        median,
-        min,
-        max,
+    fn required_column_ix(headers: &csv::StringRecord, name: &str) -> Result<usize> {
+        headers
+            .iter()
+            .position(|h| h == name)
+            .with_context(|| format!("Could not find required column '{name}'"))
     }
-}
 
-fn required_column_ix(headers: &csv::StringRecord, name: &str) -> Result<usize> {
-    headers
-        .iter()
-        .position(|h| h == name)
-        .with_context(|| format!("Could not find required column '{name}'"))
-}
-
-fn optional_column_ix(headers: &csv::StringRecord, name: &str) -> Option<usize> {
-    headers.iter().position(|h| h == name)
-}
-
-fn get_optional(rec: &csv::StringRecord, ix: Option<usize>) -> Option<String> {
-    let value = rec.get(ix?)?.trim();
-
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
+    fn optional_column_ix(headers: &csv::StringRecord, name: &str) -> Option<usize> {
+        headers.iter().position(|h| h == name)
     }
-}
 
-fn get_optional_ref(rec: &csv::StringRecord, ix: Option<usize>) -> Option<&str> {
-    let value = rec.get(ix?)?.trim();
+    fn get_optional(rec: &csv::StringRecord, ix: Option<usize>) -> Option<String> {
+        let value = rec.get(ix?)?.trim();
 
-    if value.is_empty() { None } else { Some(value) }
-}
+        if value.is_empty() {
+            None
+        } else {
+            Some(value.to_string())
+        }
+    }
 
-fn open_maybe_gz(path: &Path) -> Result<Box<dyn Read>> {
-    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let reader = BufReader::new(file);
+    fn get_optional_ref(rec: &csv::StringRecord, ix: Option<usize>) -> Option<&str> {
+        let value = rec.get(ix?)?.trim();
 
-    if path.extension().is_some_and(|e| e == "gz") {
-        Ok(Box::new(MultiGzDecoder::new(reader)))
-    } else {
-        Ok(Box::new(reader))
+        if value.is_empty() { None } else { Some(value) }
+    }
+
+    fn open_maybe_gz(path: &Path) -> Result<Box<dyn Read>> {
+        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let reader = BufReader::new(file);
+
+        if path.extension().is_some_and(|e| e == "gz") {
+            Ok(Box::new(MultiGzDecoder::new(reader)))
+        } else {
+            Ok(Box::new(reader))
+        }
     }
 }
 

@@ -15,6 +15,7 @@ pub(crate) struct BeaconBlock {
     pub best_log_odds: Vec<String>,
 }
 
+impl BeaconBlock {
 fn has_mex(path: &Path) -> bool {
     ["matrix.mtx.gz", "matrix.mtx"]
         .iter()
@@ -26,7 +27,9 @@ fn has_mex(path: &Path) -> bool {
             .iter()
             .any(|x| path.join(x).is_file())
 }
+}
 
+impl BeaconBlock {
 /// Accept either the canonical expression MEX itself, a Nelrune output directory,
 /// or a Norn sample directory. Prefer the current `exprs` contract while retaining
 /// the historical `exonic` layouts for older runs.
@@ -43,7 +46,7 @@ pub(crate) fn resolve_exonic(input: &Path) -> Result<PathBuf> {
         input.join("nelrune/nelrune_out/exonic"),
     ];
     for candidate in candidates {
-        if has_mex(&candidate) {
+        if BeaconBlock::has_mex(&candidate) {
             return Ok(candidate);
         }
     }
@@ -52,6 +55,7 @@ pub(crate) fn resolve_exonic(input: &Path) -> Result<PathBuf> {
         input.display()
     )
 }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ClonomapBlock {
@@ -59,6 +63,7 @@ pub(crate) struct ClonomapBlock {
     pub columns: Vec<Vec<String>>,
 }
 
+impl ClonomapBlock {
 /// Find ClonoMap's authoritative per-cell result from a sample/Norn output root.
 /// ClonoMap is optional: samples without receptor analysis simply return None.
 pub(crate) fn resolve_clonomap_cells(input: &Path) -> Option<PathBuf> {
@@ -69,9 +74,11 @@ pub(crate) fn resolve_clonomap_cells(input: &Path) -> Option<PathBuf> {
     ];
     candidates.into_iter().find(|p| p.is_file())
 }
+}
 
+impl ClonomapBlock {
 pub(crate) fn load_clonomap(input: &Path, cells: &[String]) -> Result<Option<ClonomapBlock>> {
-    let Some(path) = resolve_clonomap_cells(input) else {
+    let Some(path) = ClonomapBlock::resolve_clonomap_cells(input) else {
         return Ok(None);
     };
     let cell_index = cells
@@ -92,7 +99,7 @@ pub(crate) fn load_clonomap(input: &Path, cells: &[String]) -> Result<Option<Clo
         .iter()
         .enumerate()
         .filter(|(_, h)| *h != "cell")
-        .map(|(i, h)| (i, format!("clonomap_{}", clean_name(h))))
+        .map(|(i, h)| (i, format!("clonomap_{}", BeaconBlock::clean_name(h))))
         .collect::<Vec<_>>();
     let headers = keep.iter().map(|(_, h)| h.clone()).collect::<Vec<_>>();
     let mut columns = vec![vec![String::new(); cells.len()]; keep.len()];
@@ -107,7 +114,9 @@ pub(crate) fn load_clonomap(input: &Path, cells: &[String]) -> Result<Option<Clo
     }
     Ok(Some(ClonomapBlock { headers, columns }))
 }
+}
 
+impl BeaconBlock {
 fn clean_name(s: &str) -> String {
     let x = s
         .chars()
@@ -121,7 +130,9 @@ fn clean_name(s: &str) -> String {
         .collect::<String>();
     x.trim_matches('_').to_ascii_lowercase()
 }
+}
 
+impl BeaconBlock {
 pub(crate) fn load_beacon_blocks(exonic: &Path, cells: &[String]) -> Result<Vec<BeaconBlock>> {
     let Some(base) = exonic.parent() else {
         return Ok(Vec::new());
@@ -184,7 +195,7 @@ pub(crate) fn load_beacon_blocks(exonic: &Path, cells: &[String]) -> Result<Vec<
             best_log_odds[i] = rec.get(odds_i).unwrap_or("").to_string();
         }
         blocks.push(BeaconBlock {
-            name: clean_name(&feature_type),
+            name: BeaconBlock::clean_name(&feature_type),
             assignment,
             called_features,
             label,
@@ -195,10 +206,11 @@ pub(crate) fn load_beacon_blocks(exonic: &Path, cells: &[String]) -> Result<Vec<
     }
     Ok(blocks)
 }
+}
 
 #[cfg(test)]
 mod tests {
-    use super::{load_clonomap, resolve_clonomap_cells, resolve_exonic};
+    use super::{ClonomapBlock, BeaconBlock};
     use std::fs;
 
     #[test]
@@ -218,12 +230,12 @@ mod tests {
             "source\tcell\tfamily\tlc_clone\thc_recombination_id\tlc_recombination_id\thc_mutation_count\nS1\tCELL_A\tHC_1\tLC_2\tHC:abc123\tLC:def456\t7\n",
         ).unwrap();
 
-        assert_eq!(resolve_exonic(&root).unwrap(), exprs);
+        assert_eq!(BeaconBlock::resolve_exonic(&root).unwrap(), exprs);
         assert_eq!(
-            resolve_clonomap_cells(&root).unwrap(),
+            ClonomapBlock::resolve_clonomap_cells(&root).unwrap(),
             clonomap.join("cells.tsv")
         );
-        let block = load_clonomap(&root, &["CELL_A".into(), "CELL_B".into()])
+        let block = ClonomapBlock::load_clonomap(&root, &["CELL_A".into(), "CELL_B".into()])
             .unwrap()
             .unwrap();
         let family = block

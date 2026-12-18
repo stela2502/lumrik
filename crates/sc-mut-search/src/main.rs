@@ -20,6 +20,9 @@ enum Command {
         #[arg(long, help = "Optional Ommverse transcript annotation", long_help = "Annotate candidates with transcript IDs, strands, transcript positions and spliced sequence context. Use an Ommverse reference matching the genome assembly. Does not restrict discovery to annotated transcripts.")] ommverse: Option<ReadableFile>,
         #[arg(long, help = "Optional known-variant VCF or BCF", long_help = "Flag exact chromosome, position, REF and ALT matches as KNOWN. Known variants are not removed. Use a matching genome assembly; this is annotation, not germline subtraction.")] known_vcf: Option<ReadableFile>,
         #[arg(long, value_delimiter = ',', help = "Allowed genomic substitutions, e.g. C:T,G:A", long_help = "Comma-separated uppercase REF:ALT pairs. Omit to discover all 12 possible canonical substitutions. Specify both C:T and G:A for C-to-T conversion on either genomic strand. Reverse complements are not added automatically.")] substitutions: Vec<String>,
+        #[arg(long, default_value_t = 1, help = "Parallel fragment processing threads")] threads: usize,
+        #[arg(long, default_value_t = 1_000_000, help = "Complete fragments per discovery checkpoint")] batch_size: usize,
+        #[arg(long, default_value_t = 0, help = "Stop each BAM after this many consecutive batches without new global candidates; 0 scans to EOF")] saturation_windows: usize,
         #[arg(long, default_value_t = 40, help = "Minimum alignment mapping quality", long_help = "Exclude alignments below this MAPQ from filtered evidence. MAPQ 255 is treated as unavailable and excluded regardless of threshold. Check mapper conventions: STAR commonly assigns 255 to unique alignments; configure STAR to emit a usable value, e.g. --outSAMmapqUnique 60.")] min_mapq: u8,
         #[arg(long, default_value_t = 30, help = "Minimum Phred base quality", long_help = "Exclude bases below this quality from filtered evidence. Q30 corresponds to a nominal base error probability of 0.001 (0.1%). Missing quality (255) is excluded. This threshold is distinct from the site-level error bound.")] min_baseq: u8,
         #[arg(long, default_value_t = 5, help = "Minimum filtered alternative fragments in one sample", long_help = "Require at least this many eligible fragments supporting the same ALT allele in at least one sample. Agreeing overlapping mates count once. This is an absolute count, not an allele fraction.")] min_alt: u64,
@@ -60,12 +63,12 @@ EXAMPLES:
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Discover { bam, reference, out, ommverse, known_vcf, substitutions, min_mapq, min_baseq,
+        Command::Discover { bam, reference, out, ommverse, known_vcf, substitutions, threads, batch_size, saturation_windows, min_mapq, min_baseq,
             min_alt, min_depth, max_error, read_end, indel_distance, context_before, context_after } => {
             ensure!(min_alt > 0 && min_depth > 0 && max_error > 0.0 && max_error <= 1.0, "invalid discovery thresholds");
             ensure!(min_baseq < 255 && min_mapq < 255, "255 denotes missing quality");
             ensure!(context_before <= 10000 && context_after <= 10000, "context too large");
-            let options = ScanOptions { quality: DiscoveryQuality { mapq: min_mapq, baseq: min_baseq, read_end, indel_distance },
+            let options = ScanOptions { threads, batch_size, saturation_windows, quality: DiscoveryQuality { mapq: min_mapq, baseq: min_baseq, read_end, indel_distance },
                 min_alt, min_depth, max_error, substitutions: ScanOptions::parse_substitutions(&substitutions)?, context_before, context_after };
             ensure!(!out.as_path().exists(), "output already exists; refusing to overwrite");
             out.prepare()?;

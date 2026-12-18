@@ -2,9 +2,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use clonomap::{
     AlignedCell, CellReceptor, ClonoMap, Family, FamilyConfig, LightClone, LightMember,
-    MutationMeasurement, Receptor, ReceptorSystem, ReferenceModels, align_fragment, project_observed_bases,
-    reconstruct_substitutions, rooted_categorical_hex, rooted_continuous_hex,
-    translate_imgt_alignment,
+    MutationMeasurement, Receptor, ReceptorSystem, ReferenceModels, MstTree, CloneData,
 };
 use lumrik_status::{
     ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, public_hostname,
@@ -635,7 +633,7 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
     for (cell_id, rows) in by_cell {
         let hcs: Vec<&CallRow> = rows
             .iter()
-            .filter(|r| r.productive && ReceptorSystem::is_primary(&r.receptor.chain) && receptor_complete(&r.receptor))
+            .filter(|r| r.productive && ReceptorSystem::is_primary(&r.receptor.chain) && r.receptor.receptor_complete())
             .collect();
         match hcs.as_slice() {
             [] => {
@@ -643,7 +641,7 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
                 for row in rows.iter().filter(|r| {
                     ReceptorSystem::is_secondary(&r.receptor.chain)
                         && r.productive
-                        && receptor_complete(&r.receptor)
+                        && r.receptor.receptor_complete()
                 }) {
                     light_only_raw.push((cell_id.clone(), row.receptor.clone()));
                 }
@@ -656,7 +654,7 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
                 let functional_lc: Vec<&CallRow> = lc_rows
                     .iter()
                     .copied()
-                    .filter(|r| r.productive && receptor_complete(&r.receptor))
+                    .filter(|r| r.productive && r.receptor.receptor_complete())
                     .collect();
 
                 let discarded_here = lc_rows.len().saturating_sub(functional_lc.len());
@@ -1099,9 +1097,7 @@ struct HclcAnalysis {
     hc_lc: PearsonStat,
 }
 
-fn mutation_distance(m: &MutationMeasurement) -> usize {
-    m.substitutions + m.indels.iter().map(|x| x.len).sum::<usize>()
-}
+
 
 #[derive(Clone, Copy, Default)]
 struct RefinementStats {
@@ -1144,10 +1140,10 @@ fn distance_stats(values: &[usize]) -> RefinementStats {
 }
 
 fn supplied_germline_distance(row: &CallRow) -> Option<usize> {
-    if !row.productive || !receptor_complete(&row.receptor) {
+    if !row.productive || !row.receptor.receptor_complete() {
         return None;
     }
-    align_fragment(&row.receptor.naive, &row.receptor.observed).map(|m| mutation_distance(&m))
+    MutationMeasurement::align_fragment(&row.receptor.naive, &row.receptor.observed).map(|m| m.mutation_distance())
 }
 
 fn refine_global_reference_outliers(
@@ -1377,11 +1373,11 @@ fn family_plot_analysis(family: &Family) -> FamilyPlotAnalysis {
             },
         );
     }
-    let iso_colors = rooted_categorical_hex(&iso_cat, None, 0);
-    let lc_colors = rooted_categorical_hex(&lc_cat, Some(&lc_order), 0);
-    let hd_colors = rooted_continuous_hex(&hd, 0);
-    let ld_colors = rooted_continuous_hex(&ld, 0);
-    let pd_colors = rooted_continuous_hex(&pd, 0);
+    let iso_colors = MstTree::rooted_categorical_hex(&iso_cat, None, 0);
+    let lc_colors = MstTree::rooted_categorical_hex(&lc_cat, Some(&lc_order), 0);
+    let hd_colors = MstTree::rooted_continuous_hex(&hd, 0);
+    let ld_colors = MstTree::rooted_continuous_hex(&ld, 0);
+    let pd_colors = MstTree::rooted_continuous_hex(&pd, 0);
     let encode = |colors: &[String]| -> String {
         sv.iter()
             .enumerate()
@@ -1465,20 +1461,7 @@ struct ChainStateValidation {
     detail: String,
 }
 
-fn indel_signature(m: &MutationMeasurement) -> String {
-    m.indels
-        .iter()
-        .map(|x| {
-            format!(
-                "{}:{}:{}",
-                x.naive_pos,
-                if x.inserted { "ins" } else { "del" },
-                x.len
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",")
-}
+
 
 fn validate_chain_state<'a, I>(reference: &str, receptors: I) -> ChainStateValidation
 where
@@ -1504,8 +1487,8 @@ where
     let mut projection_failures = Vec::new();
     let mut indels = BTreeSet::new();
     for (receptor, mutations) in &rows {
-        indels.insert(indel_signature(mutations));
-        let Some(projected) = project_observed_bases(reference, &receptor.observed) else {
+        indels.insert(mutations.indel_signature());
+        let Some(projected) = MutationMeasurement::project_observed_bases(reference, &receptor.observed) else {
             projection_failures.push(receptor.id.clone());
             continue;
         };
@@ -1888,13 +1871,7 @@ fn write_one_family_plot(
     Ok(())
 }
 
-fn receptor_complete(r: &Receptor) -> bool {
-    !r.v.is_empty()
-        && !r.j.is_empty()
-        && !r.cdr3_nt.is_empty()
-        && !r.naive.is_empty()
-        && !r.observed.is_empty()
-}
+
 
 fn build_initial_families(mut cells: Vec<CellReceptor>, cfg: &FamilyConfig) -> Vec<Family> {
     cells.sort_by(|a, b| {
@@ -2177,7 +2154,7 @@ fn read_reconstructions(path: &Path) -> Result<HashMap<(String, String), Selecte
 
     parsed.par_iter_mut().for_each(|(_, candidate)| {
         if let Some(measurement) =
-            align_fragment(&candidate.naive, &candidate.observed_rearrangement)
+            MutationMeasurement::align_fragment(&candidate.naive, &candidate.observed_rearrangement)
         {
             candidate.mutation_events = measurement.mutation_events();
             candidate.informative_pairs = measurement.informative_pairs;
@@ -2411,8 +2388,8 @@ fn write_cell_report(
                 emitted.insert(lm.cell.clone());
                 let hc_count = hm.hc_mutations.mutation_events();
                 let lc_count = lm.mutations.mutation_events();
-                let hc_dist = mutation_distance(&hm.hc_mutations);
-                let lc_dist = mutation_distance(&lm.mutations);
+                let hc_dist = hm.hc_mutations.mutation_distance();
+                let lc_dist = lm.mutations.mutation_distance();
                 let (source, cell) = split_scoped_cell_id(&lm.cell);
                 let bd_cell_id = bd_cell_id_for_seq(cell, cell_id_detectors);
                 writeln!(
@@ -2470,7 +2447,7 @@ fn write_cell_report(
                 continue;
             }
             let hc_count = hm.hc_mutations.mutation_events();
-            let hc_dist = mutation_distance(&hm.hc_mutations);
+            let hc_dist = hm.hc_mutations.mutation_distance();
             let (source, cell) = split_scoped_cell_id(&hm.cell.cell_id);
             let bd_cell_id = bd_cell_id_for_seq(cell, cell_id_detectors);
             let (lc_clone, membership) = match family.light_clones.as_slice() {
@@ -2532,8 +2509,10 @@ fn write_cell_report(
     Ok(())
 }
 
-fn call_functional(row: &CallRow) -> bool {
-    row.productive && receptor_complete(&row.receptor)
+impl CallRow {
+    fn call_functional(&self) -> bool {
+        self.productive && self.receptor.receptor_complete()
+    }
 }
 
 fn call_rank(
@@ -2546,7 +2525,7 @@ fn call_rank(
     String,
 ) {
     (
-        !call_functional(row),
+        !row.call_functional(),
         !row.productive,
         std::cmp::Reverse(row.receptor.support_umis),
         std::cmp::Reverse(row.receptor.evidence_reads),
@@ -2569,7 +2548,7 @@ fn receptor_fields(row: Option<&CallRow>) -> Vec<String> {
             r.receptor.c.clone(),
             r.receptor.cdr3_nt.clone(),
             r.productive.to_string(),
-            call_functional(r).to_string(),
+            r.call_functional().to_string(),
             r.receptor.evidence_reads.to_string(),
             r.receptor.support_umis.to_string(),
         ],
@@ -2675,13 +2654,13 @@ fn write_unique_cells_and_duplicates(
         let lc_ids: BTreeSet<&str> = lc.iter().map(|r| r.receptor.id.as_str()).collect();
         let hc_func = hc
             .iter()
-            .filter(|r| call_functional(r))
+            .filter(|r| r.call_functional())
             .map(|r| r.receptor.id.as_str())
             .collect::<BTreeSet<_>>()
             .len();
         let lc_func = lc
             .iter()
-            .filter(|r| call_functional(r))
+            .filter(|r| r.call_functional())
             .map(|r| r.receptor.id.as_str())
             .collect::<BTreeSet<_>>()
             .len();
@@ -2690,7 +2669,7 @@ fn write_unique_cells_and_duplicates(
         let chosen_report = report_by_cell.get(scoped).and_then(|rows| {
             let hc_id = best_hc.map(|r| r.receptor.id.as_str());
             let lc_id = best_lc
-                .filter(|r| call_functional(r))
+                .filter(|r| r.call_functional())
                 .map(|r| r.receptor.id.as_str());
             rows.iter()
                 .find(|r| {
@@ -2759,7 +2738,7 @@ fn write_unique_cells_and_duplicates(
                     r.receptor.c,
                     r.receptor.cdr3_nt,
                     r.productive,
-                    call_functional(r),
+                    r.call_functional(),
                     r.receptor.evidence_reads,
                     r.receptor.support_umis,
                     selected
@@ -2770,28 +2749,7 @@ fn write_unique_cells_and_duplicates(
     Ok(())
 }
 
-fn mutation_signature(m: &MutationMeasurement) -> String {
-    let substitutions = m
-        .substitution_positions
-        .iter()
-        .map(|x| x.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let indels = m
-        .indels
-        .iter()
-        .map(|x| {
-            format!(
-                "{}{}:{}",
-                if x.inserted { "+" } else { "-" },
-                x.naive_pos,
-                x.len
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("S[{substitutions}]I[{indels}]")
-}
+
 
 fn source_counts<'a>(cells: impl Iterator<Item = &'a str>) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
@@ -2846,8 +2804,8 @@ fn write_overlap_reports(out: &Path, families: &[Family]) -> Result<()> {
                 };
                 let signature = format!(
                     "HC:{}|LC:{}",
-                    mutation_signature(&hm.hc_mutations),
-                    mutation_signature(&lm.mutations)
+                    hm.hc_mutations.mutation_signature(),
+                    lm.mutations.mutation_signature()
                 );
                 signatures
                     .entry(signature)
@@ -3108,10 +3066,10 @@ fn score_clone_chain(
     // coordinate system.  Only observed substitutions replace germline bases;
     // every unobserved position therefore remains the germline expectation.
     // HC and LC are reconstructed and scored independently by separate calls.
-    let mature_nt = reconstruct_substitutions(naive_nt, &receptor.observed)
+    let mature_nt = MutationMeasurement::reconstruct_substitutions(naive_nt, &receptor.observed)
         .with_context(|| format!("germline-filling mature receptor {}", receptor.id))?;
-    let naive_aa = translate_imgt_alignment(naive_nt);
-    let mature_aa = translate_imgt_alignment(&mature_nt);
+    let naive_aa = CloneData::translate_imgt_alignment(naive_nt);
+    let mature_aa = CloneData::translate_imgt_alignment(&mature_nt);
     if naive_aa.is_empty() || mature_aa.is_empty() || naive_aa.len() != mature_aa.len() {
         bail!(
             "matched AA reconstruction failed for receptor {}: naive={} mature={}",

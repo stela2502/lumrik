@@ -4,7 +4,7 @@ use crate::summary_table::CoverageCounts;
 use std::time::Instant;
 use std::sync::Once;
 use gtf_splice_index::{GeneExonCatalog, MatchOptions, SpliceIndex, SpliceMatchMode};
-use rayon::prelude::*;
+use crate::fragment_processing::DataCollector;
 use run_stats::RunStats;
 
 use crate::quantification::job::Job;
@@ -69,20 +69,17 @@ impl<'a> ChunkProcessor<'a> {
         report.start_counter();
         report.start_timer("bam_tide/multi_cpu/quantify_chunk");
 
-        let partials: Vec<(QuantData, NewTranscriptData, RunStats, CoverageCounts)> = jobs
-            .par_chunks(chunk_size)
-            .map(|chunk| self.process_partial(chunk))
-            .collect();
+        let partials: Vec<(QuantData, NewTranscriptData, RunStats, CoverageCounts)> = <QuantData as DataCollector>::map_batches(jobs, chunk_size, |chunk| self.process_partial(chunk));
 
         report.stop_timer("bam_tide/multi_cpu/quantify_chunk");
         report.stop_multi_processor_time();
 
         report.start_timer("bam_tide/single_cpu/merge_quantification");
         for (partial_data, partial_novel, partial_report, partial_coverage) in partials {
-            coverage.merge(&partial_coverage);
-            novel.merge(partial_novel)?;
-            let merge_report = merged.merge(&partial_data);
-            report.merge(&partial_report);
+            DataCollector::merge(coverage, partial_coverage)?;
+            DataCollector::merge(novel, partial_novel)?;
+            let merge_report = DataCollector::merge(merged, partial_data)?;
+            DataCollector::merge(report, partial_report)?;
             report.merge(&merge_report);
         }
         report.stop_timer("bam_tide/single_cpu/merge_quantification");
@@ -92,7 +89,7 @@ impl<'a> ChunkProcessor<'a> {
     }
 
     fn process_partial(&self, jobs: &[Job]) -> (QuantData, NewTranscriptData, RunStats, CoverageCounts) {
-        let mut out = QuantData::standard();
+        let out = QuantData::standard();
         let mut novel = NewTranscriptData::new(self.idx.bin_width);
         let mut report = RunStats::new(None, 0.0, jobs.len());
         let mut coverage = CoverageCounts::new(self.gene_lengths.len());

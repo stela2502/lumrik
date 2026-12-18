@@ -59,6 +59,7 @@ impl CoverageCounts {
     }
 }
 
+impl SummaryTable {
 fn union_length(exons: &[gtf_splice_index::RefBlock]) -> u64 {
     let mut blocks = exons.to_vec();
     blocks.sort_unstable_by_key(|b| (b.start, b.end));
@@ -73,6 +74,7 @@ fn union_length(exons: &[gtf_splice_index::RefBlock]) -> u64 {
     }
     total
 }
+}
 
 /// Initialized once from the splice index; never stores per-read or per-UMI lengths.
 pub struct SummaryTable {
@@ -82,7 +84,7 @@ pub struct SummaryTable {
 impl SummaryTable {
     pub fn new(index: &SpliceIndex) -> Self {
         let gene_lengths = (0..index.genes.len()).map(|gene_id| {
-            index.gene_exon_catalogue(gene_id).map(union_length).unwrap_or(0)
+            index.gene_exon_catalogue(gene_id).map(SummaryTable::union_length).unwrap_or(0)
         }).collect::<Vec<_>>();
         let counts = CoverageCounts::new(gene_lengths.len());
         Self { gene_lengths, counts }
@@ -143,6 +145,6 @@ mod tests {
     #[test]
     fn union_merges_overlaps() {
         use gtf_splice_index::RefBlock;
-        assert_eq!(union_length(&[RefBlock::new(100, 200), RefBlock::new(150, 250)]), 150);
+        assert_eq!(SummaryTable::union_length(&[RefBlock::new(100, 200), RefBlock::new(150, 250)]), 150);
     }
 }
