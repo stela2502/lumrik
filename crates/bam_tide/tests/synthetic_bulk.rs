@@ -74,6 +74,8 @@ fn synthetic_bulk_quantification() -> Result<()> {
                 .arg("--vcf").arg(root.join("targets.vcf"))
                 .args(["--analysis-type", "bulk", "--min-umi-count", "0", "--threads", threads])
                 .arg("--outpath").arg(&out).output()?;
+            println!("\n=== {sample}, threads={threads} ===\n{}", String::from_utf8_lossy(&output.stdout));
+            eprintln!("{}", String::from_utf8_lossy(&output.stderr));
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             for (layer, expected) in [("exprs", 24.), ("ref", reference), ("alt", alternate)] {
                 assert_eq!(total(&out.join("raw").join(layer).join("matrix.mtx.gz"))?, expected, "{sample} {layer} threads={threads}");

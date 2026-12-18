@@ -372,7 +372,7 @@ impl BamCollector {
             )? { break; }
         }
 
-        self.flush_jobs(&processor, &mut jobs, data, new_transcripts, coverage, report)?;
+        self.flush_jobs(&processor, &mut jobs, new_transcripts, coverage, report)?;
         progress(data, report);
         Ok(())
     }
@@ -540,7 +540,7 @@ impl BamCollector {
         progress: &mut dyn FnMut(&QuantData, &RunStats),
     ) -> Result<bool> {
         if jobs.len() >= CHUNK {
-            self.flush_jobs(processor, jobs, data, new_transcripts, coverage, report)?;
+            self.flush_jobs(processor, jobs, new_transcripts, coverage, report)?;
             progress(data, report);
         }
         Ok(self.config.max_reads.is_some_and(|max| n_seen >= max))
@@ -550,7 +550,6 @@ impl BamCollector {
         &self,
         processor: &ChunkProcessor<'_>,
         jobs: &mut Vec<Job>,
-        data: &mut QuantData,
         new_transcripts: &mut NewTranscriptData,
         coverage: &mut SummaryTable,
         report: &mut RunStats,
@@ -562,7 +561,7 @@ impl BamCollector {
         report.stop_file_io_time();
 
         let mut counts = coverage.empty_counts();
-        processor.process_into(jobs, data, new_transcripts, report, &mut counts)?;
+        processor.process_into(jobs, new_transcripts, report, &mut counts)?;
         coverage.merge(&counts);
 
         // Collection metrics are cumulative. QuantData is populated only

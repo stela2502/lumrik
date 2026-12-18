@@ -22,12 +22,24 @@ pub trait DataCollector: Sized + Send {
         init: impl Fn() -> Self + Sync + Send,
         process: impl Fn(&mut Self, &R) -> Result<()> + Sync + Send,
     ) -> Result<Vec<Self::MergeReport>> {
-        let partials = Self::map_batches(reads, chunk_size, |chunk| {
-            let mut data = init();
-            for read in chunk { process(&mut data, read)?; }
-            Ok::<Self, anyhow::Error>(data)
-        });
+        let partials = Self::collect_partials_with(reads, chunk_size, |_| init(), process);
         partials.into_iter().map(|partial| self.merge(partial?)).collect()
+    }
+
+    /// Initialize worker-local state and process each observation in chunk order.
+    /// The state may contain multiple collectors with different merge contracts.
+    fn collect_partials_with<R: Sync, T: Send>(
+        reads: &[R], chunk_size: usize,
+        init: impl Fn(usize) -> T + Sync + Send,
+        process: impl Fn(&mut T, &R) -> Result<()> + Sync + Send,
+    ) -> Vec<Result<T>> {
+        Self::map_batches(reads, chunk_size, |chunk| {
+            let mut state = init(chunk.len());
+            for read in chunk {
+                process(&mut state, read)?;
+            }
+            Ok(state)
+        })
     }
 
     /// Compute independent batches in input order; callers may time merging separately.
@@ -113,6 +125,30 @@ mod tests {
     impl CellMerge for Evidence {
         fn merge_cell(&mut self, other: Self, _: &mut RunStats) {
             self.0.extend(other.0);
+        }
+    }
+
+    #[test]
+    fn worker_partials_preserve_order_and_errors() {
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            pool.install(|| {
+                let partials = RunStats::collect_partials_with(
+                    &[1u32, 2, 3, 4, 5], 2,
+                    |len| (len, Vec::new()),
+                    |state, read| { state.1.push(*read); Ok(()) },
+                ).into_iter().collect::<Result<Vec<_>>>().unwrap();
+                assert_eq!(partials, vec![(2, vec![1, 2]), (2, vec![3, 4]), (1, vec![5])]);
+                let partials = RunStats::collect_partials_with(
+                    &[1u32, 2, 3], 1, |_| (), |_, read| {
+                        ensure!(*read != 2, "bad observation");
+                        Ok(())
+                    },
+                );
+                assert!(partials[0].is_ok());
+                assert!(partials[1].is_err());
+                assert!(partials[2].is_ok());
+            });
         }
     }
 

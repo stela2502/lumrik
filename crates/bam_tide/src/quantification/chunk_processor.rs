@@ -10,15 +10,15 @@ use run_stats::RunStats;
 use crate::quantification::job::Job;
 use crate::quantification::processor_options::ProcessorOptions;
 use crate::quantification::snp::SnpSideChannel;
-use scdata::{QuantData, SnpUmiEvidence, UmiCoverageRange};
+use scdata::SnpUmiEvidence;
 use crate::quantification::new_transcript_data::NewTranscriptData;
-use gtf_splice_index::{RefBlock, Transcript};
 
 pub struct ChunkProcessor<'a> {
     idx: &'a SpliceIndex,
     exon_catalogs: Vec<GeneExonCatalog>,
     gene_lengths: Vec<u64>,
     snp: Option<&'a SnpSideChannel>,
+    #[allow(dead_code)]
     match_opts: MatchOptions,
     #[allow(dead_code)]
     config: ProcessorOptions,
@@ -54,7 +54,6 @@ impl<'a> ChunkProcessor<'a> {
     pub fn process_into(
         &self,
         jobs: &[Job],
-        merged: &mut QuantData,
         novel: &mut NewTranscriptData,
         report: &mut RunStats,
         coverage: &mut CoverageCounts,
@@ -69,184 +68,38 @@ impl<'a> ChunkProcessor<'a> {
         report.start_counter();
         report.start_timer("bam_tide/multi_cpu/quantify_chunk");
 
-        let partials: Vec<(QuantData, NewTranscriptData, RunStats, CoverageCounts)> = <QuantData as DataCollector>::map_batches(jobs, chunk_size, |chunk| self.process_partial(chunk));
+        let partials = NewTranscriptData::collect_partials_with(
+            jobs, chunk_size,
+            |len| (
+                NewTranscriptData::new(self.idx.bin_width),
+                RunStats::new(None, 0.0, len),
+                CoverageCounts::new(self.gene_lengths.len()),
+            ),
+            |(novel, report, coverage), job| {
+                report.report("bam_tide/profile/jobs");
+                let started = Instant::now();
+                let snps = self.add_snp_hits(job, report);
+                report.add_timer_duration("bam_tide/profile/snp", started.elapsed());
+                novel.collect_gene_evidence(job, self.idx, &self.exon_catalogs,
+                    &self.gene_lengths, self.config.require_strand, report, snps, coverage);
+                Ok(())
+            },
+        );
 
         report.stop_timer("bam_tide/multi_cpu/quantify_chunk");
         report.stop_multi_processor_time();
 
         report.start_timer("bam_tide/single_cpu/merge_quantification");
-        for (partial_data, partial_novel, partial_report, partial_coverage) in partials {
+        for partial in partials {
+            let (partial_novel, partial_report, partial_coverage) = partial?;
             DataCollector::merge(coverage, partial_coverage)?;
             DataCollector::merge(novel, partial_novel)?;
-            let merge_report = DataCollector::merge(merged, partial_data)?;
             DataCollector::merge(report, partial_report)?;
-            report.merge(&merge_report);
         }
         report.stop_timer("bam_tide/single_cpu/merge_quantification");
         report.stop_single_processor_time();
 
         Ok(())
-    }
-
-    fn process_partial(&self, jobs: &[Job]) -> (QuantData, NewTranscriptData, RunStats, CoverageCounts) {
-        let out = QuantData::standard();
-        let mut novel = NewTranscriptData::new(self.idx.bin_width);
-        let mut report = RunStats::new(None, 0.0, jobs.len());
-        let mut coverage = CoverageCounts::new(self.gene_lengths.len());
-
-        for job in jobs {
-            report.report("bam_tide/profile/jobs");
-            let started = Instant::now();
-            let snps = self.add_snp_hits(job, &mut report);
-            report.add_timer_duration("bam_tide/profile/snp", started.elapsed());
-            self.collect_gene_evidence(job, &mut novel, &mut report, snps, &mut coverage);
-        }
-
-        (out, novel, report, coverage)
-    }
-
-    /// The only hot-path quantification operation: collect gene-wide evidence.
-    /// QuantData intentionally remains empty until UMI finalization is wired in.
-    fn collect_gene_evidence(
-        &self,
-        job: &Job,
-        novel: &mut NewTranscriptData,
-        report: &mut RunStats,
-        snps: SnpUmiEvidence,
-        coverage: &mut CoverageCounts,
-    ) {
-        let started = Instant::now();
-        let mut gene_ids = Vec::new();
-        for block in &job.spliced.blocks {
-            gene_ids.extend(
-                self.idx.overlapping_genes_with_bins(job.spliced.chr_id, block.start, block.end)
-                    .into_iter().map(|(_, gene_id)| gene_id),
-            );
-        }
-        gene_ids.sort_unstable();
-        gene_ids.dedup();
-        report.add_timer_duration("bam_tide/profile/gene_lookup", started.elapsed());
-        if gene_ids.is_empty() {
-            report.report("no hit");
-            return;
-        }
-        report.report("collect/gene_hit_reads");
-        for gene_id in gene_ids {
-            // A genomic overlap alone does not establish a strand-compatible gene.
-            // The gene has no strand field; its annotated transcripts do.
-            if self.config.require_strand
-                && !self.idx.genes[gene_id]
-                    .transcript_ids()
-                    .iter()
-                    .any(|&tx_id| {
-                        self.idx.transcripts[tx_id]
-                            .strand
-                            .is_compatible_with(job.spliced.strand)
-                    })
-            {
-                continue;
-            }
-            if let Some(catalog) = self.exon_catalogs.get(gene_id) {
-                let mask = catalog.observed_mask(&job.spliced);
-                if mask.count_ones() == 0 { continue; }
-                // Aligned blocks exclude genomic introns; do not retain read lengths in UMI evidence.
-                let aligned_bases: u64 = catalog.units.iter().map(|exon| {
-                    job.spliced.blocks.iter().map(|block| {
-                        u64::from(exon.end.min(block.end).saturating_sub(exon.start.max(block.start)))
-                    }).sum::<u64>()
-                }).sum();
-                coverage.add(gene_id, self.gene_lengths[gene_id], aligned_bases);
-                report.report("collect/umi_observations");
-                let has_intron = match &mask {
-                    scdata::ExonMask::Small(bits) => bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0,
-                    scdata::ExonMask::Large(words) => words.iter().any(|bits|
-                        bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0),
-                };
-                if has_intron { report.report("collect/intron_observations"); }
-                if snps.snps.iter().any(|s| s.ref_reads > 0) {
-                    report.report("collect/snp_ref_observations");
-                }
-                if snps.snps.iter().any(|s| s.alt_reads > 0) {
-                    report.report("collect/snp_alt_observations");
-                }
-                let mut coverage = UmiCoverageRange::default();
-                let blocks: Vec<_> = job.spliced.blocks.iter().map(|b| (b.start, b.end)).collect();
-                coverage.observe_blocks(&blocks);
-                for &(donor, acceptor) in &job.spliced.junctions {
-                    coverage.observe_junction(donor, acceptor);
-                }
-                novel.add_exon_evidence_with_coverage(gene_id, job.cell, job.umi,
-                    mask, snps.clone(), coverage);
-                report.report("bam_tide/profile/matched");
-            }
-        }
-    }
-
-    /// Represent one new splice junction as one event, regardless of how many
-    /// reference exons it bypasses. Only build a transcript on the first sighting.
-    #[allow(dead_code)] // Retained temporarily for legacy tests; no longer used by the hot path.
-    fn discover_novel(
-        &self,
-        job: &Job,
-        reference: &Transcript,
-        novel: &mut NewTranscriptData,
-        report: &mut RunStats,
-    ) -> Option<usize> {
-        let exons = reference.exons();
-        if exons.is_empty() { return None; }
-
-        let known = reference.junctions();
-        let mut event = None;
-        // Avoid allocating a Vec of observed junctions on this hot path.
-        for pair in job.spliced.blocks.windows(2) {
-            let donor = pair[0].end;
-            let acceptor = pair[1].start;
-            if acceptor <= donor ||
-                acceptor - donor <= self.match_opts.allowed_intronic_gap_size ||
-                known.contains(&(donor, acceptor)) {
-                continue;
-            }
-            if event.replace((donor, acceptor)).is_some() {
-                return None; // Multiple novel junctions: not a single-event model.
-            }
-        }
-        let (donor, acceptor) = event?;
-        let chr_name = self.idx.chr_names.get(reference.chr_id)?;
-        let gene_name = self.idx.genes.get(reference.gene_id)?.primary_name()?;
-        // The junction is an event, not an isoform ID. Reuse either annotated
-        // effect variant before doing any exon reconstruction.
-        let base_name = format!("{gene_name}*{chr_name}:{donor}-{acceptor}*del");
-        let shifted_name = format!("{base_name}_frameshift");
-        if let Some(id) = novel.gtf_splice_index.novel_transcript_id(&base_name)
-            .or_else(|| novel.gtf_splice_index.novel_transcript_id(&shifted_name)) {
-            return Some(id);
-        }
-        let frameshift = reference.coding_bases_removed_by_junction(donor, acceptor)
-            .is_some_and(|removed| removed % 3 != 0);
-        let name = if frameshift { shifted_name } else { base_name };
-
-        // A splice boundary may lie inside an annotated exon. Reconstruct only
-        // the first model for this event; subsequent reads reuse its ID.
-        let left = exons.iter().position(|e| e.start < donor && donor <= e.end)?;
-        let right = exons.iter().position(|e| e.start <= acceptor && acceptor < e.end)?;
-        if right < left { return None; }
-        let mut revised = Vec::with_capacity(exons.len() + 1);
-        revised.extend_from_slice(&exons[..left]);
-        if exons[left].start < donor {
-            revised.push(RefBlock::new(exons[left].start, donor));
-        }
-        if acceptor < exons[right].end {
-            revised.push(RefBlock::new(acceptor, exons[right].end));
-        }
-        revised.extend_from_slice(&exons[right + 1..]);
-        if revised.is_empty() || revised == exons { return None; }
-
-        match novel.gtf_splice_index.insert_novel_transcript(
-            gene_name, &name, chr_name, reference.strand, &revised,
-        ) {
-            Ok(id) => { report.report("novel splice event"); Some(id) }
-            Err(err) => { eprintln!("[bam_tide] WARNING: novel splice event insertion: {err}"); None }
-        }
     }
 
     fn add_snp_hits(&self, job: &Job, report: &mut RunStats) -> SnpUmiEvidence {
@@ -301,12 +154,12 @@ chr14\tsrc\texon\t201\t250\t.\t+\t.\tgene_id \"G1\"; gene_name \"Gene1\"; transc
         let processor = ChunkProcessor::new(&idx, None, MatchOptions::default(), ProcessorOptions::default());
         let mut novel = NewTranscriptData::new(idx.bin_width);
         let mut report = RunStats::new(None, 0.0, 2);
-        let id = processor.discover_novel(&job, &idx.transcripts[0], &mut novel, &mut report).unwrap();
-        assert_eq!(novel.gtf_splice_index.transcripts[id].primary_name(), Some("Gene1*chr14:150-300*del"));
+        let id = novel.discover_novel(&idx, &processor.match_opts, &job, &idx.transcripts[0], &mut report).unwrap();
+        assert_eq!(novel.indexed.index.transcripts[id].primary_name(), Some("Gene1*chr14:150-300*del"));
         novel.add_molecule(id, 42, 99, SnpUmiEvidence::default());
         novel.add_molecule(id, 42, 99, SnpUmiEvidence::default());
         let mut observed = 0;
-        novel.scdata.for_each_umi(|_, _, _| observed += 1);
+        novel.indexed.data.for_each_umi(|_, _, _| observed += 1);
         assert_eq!(observed, 1);
     }
 
@@ -333,9 +186,9 @@ chr14\tsrc\texon\t201\t250\t.\t+\t.\tgene_id \"G1\"; gene_name \"Gene1\"; transc
             let processor = ChunkProcessor::new(&idx, None, MatchOptions::default(), ProcessorOptions::default());
             let mut novel = NewTranscriptData::new(idx.bin_width);
             let mut report = RunStats::new(None, 0.0, 2);
-            let id = processor.discover_novel(&job, &idx.transcripts[0], &mut novel, &mut report).unwrap();
-            assert_eq!(novel.gtf_splice_index.transcripts[id].primary_name(), Some(expected));
-            assert_eq!(processor.discover_novel(&job, &idx.transcripts[0], &mut novel, &mut report), Some(id));
+            let id = novel.discover_novel(&idx, &processor.match_opts, &job, &idx.transcripts[0], &mut report).unwrap();
+            assert_eq!(novel.indexed.index.transcripts[id].primary_name(), Some(expected));
+            assert_eq!(novel.discover_novel(&idx, &processor.match_opts, &job, &idx.transcripts[0], &mut report), Some(id));
         }
     }
 
@@ -370,16 +223,13 @@ chr14\tsrc\texon\t201\t250\t.\t+\t.\tgene_id \"G1\"; gene_name \"Gene1\"; transc
             ProcessorOptions::default(),
         );
 
-        let mut merged = QuantData::standard();
         let mut novel = NewTranscriptData::new(idx.bin_width);
         let mut report = RunStats::new(None, 0.0, 1);
 
         processor
-            .process_into(&[job], &mut merged, &mut novel, &mut report, &mut CoverageCounts::new(idx.genes.len()))
+            .process_into(&[job], &mut novel, &mut report, &mut CoverageCounts::new(idx.genes.len()))
             .unwrap();
 
-        // Hot collection deliberately leaves QuantData empty until finalization.
-        assert!(merged.is_empty(QuantData::EXONIC));
         let mut observed = 0;
         novel.exon_evidence.for_each_umi(|cell, key, evidence| {
             assert_eq!(cell, 1);
@@ -421,16 +271,13 @@ chr14\tsrc\texon\t201\t250\t.\t+\t.\tgene_id \"G1\"; gene_name \"Gene1\"; transc
             ProcessorOptions::default(),
         );
 
-        let mut merged = QuantData::standard();
         let mut novel = NewTranscriptData::new(idx.bin_width);
         let mut report = RunStats::new(None, 0.0, 1);
 
         processor
-            .process_into(&[job], &mut merged, &mut novel, &mut report, &mut CoverageCounts::new(idx.genes.len()))
+            .process_into(&[job], &mut novel, &mut report, &mut CoverageCounts::new(idx.genes.len()))
             .unwrap();
 
-        // Hot collection deliberately leaves QuantData empty until finalization.
-        assert!(merged.is_empty(QuantData::EXONIC));
         let mut observed = 0;
         novel.exon_evidence.for_each_umi(|cell, key, evidence| {
             assert_eq!(cell, 1);

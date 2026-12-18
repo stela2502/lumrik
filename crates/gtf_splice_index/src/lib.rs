@@ -37,3 +37,9 @@ pub mod transcript_posterior;
 pub use transcript_posterior::{TranscriptPosterior, TranscriptPrior};
 
 pub use transcript_posterior::{MoleculeSnpEvidence, TranscriptSnpSupport};
+
+impl scdata::ReconcileIndex for SpliceIndex {
+    fn reconcile(&mut self, incoming: &Self) -> anyhow::Result<std::collections::HashMap<u64, u64>> {
+        self.merge_novel_transcripts(incoming)
+    }
+}

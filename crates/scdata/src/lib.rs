@@ -21,4 +21,6 @@ pub use crate::sparse_matrix::{MatrixValueType, Scdata, ScdataInsertState};
 pub use crate::quant_data::{CellAccounting, QuantData};
 
 pub mod collector;
+pub mod indexed_data;
+pub use indexed_data::{IndexedData, IndexedEvidence, ReconcileIndex};
 pub use collector::{CellMerge, DataCollector, ErasedCollector};
