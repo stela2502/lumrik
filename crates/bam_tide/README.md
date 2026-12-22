@@ -8,17 +8,7 @@ High-throughput BAM/FASTQ normalization, quantification, coverage, tag handling 
 
 ## Binaries
 
-- `bam-coverage`
-- `bam-quant`
-- `bam-read-tag-stats`
-- `bam-subset-tag`
-- `bam-transcript-prob`
-- `bam-transcriptome-to-genome`
-- `bw-compare`
-- `fastq-primer-restore`
-- `find-sequences`
-- `gtf-splice-index`
-- `sum_up_ont_tab_result`
+`bam-coverage`, `bam-quant`, `bam-subset-tag`, `bam-transcriptome-to-genome`, `fastq-primer-restore`, `gtf-splice-index`
 
 ## Library use
 
@@ -63,7 +53,7 @@ Instead, `bam_tide` aims to provide:
 - splice-aware quantification
 - SNP side-channel quantification
 - BAM coverage generation
-- BigWig comparison and validation
+- BigWig generation (comparison tools are in Lumrik Apps)
 - barcode-aware BAM subsetting
 - reusable serialized splice indexes
 
@@ -73,14 +63,11 @@ Instead, `bam_tide` aims to provide:
 
 | Tool | Description |
 |---|---|
-| `bam-ont-normalizer` | Extract and normalize ONT single-cell molecules |
 | `bam-transcriptome-to-genome` | Convert transcriptome BAMs back to genomic coordinates |
 | `bam-quant` | Splice-aware single-cell quantification |
 | `gtf-splice-index` | Build reusable serialized splice indexes |
 | `bam-coverage` | Generate genomic coverage tracks |
-| `bw-compare` | Compare BigWig coverage tracks |
 | `bam-subset-tag` | Split BAMs using barcode/tag values |
-| `bam-read-tag-stats` | QC and summarize read-tag tables |
 
 Detailed documentation for the software suite is available at [bam_tide documentation](https://stela2502.github.io/bam_tide/)
 
@@ -196,7 +183,7 @@ http://localhost:3000
 ```text
 Dorado BAM
   ↓
-bam-ont-normalizer
+ONT normalization (Nelrune)
   ↓
 normalized FASTQ
   ↓
@@ -296,3 +283,20 @@ The current focus is:
 ## Shared BAM and evidence lifecycle
 
 `fragment_processing::BamInput` provides sequential or indexed BAM reading; `open_sequential` preserves physical record order. Quantification uses typed worker-local evidence collection through `scdata::DataCollector`. `NewTranscriptData` owns an `IndexedData<Scdata<SnpUmiEvidence>, SpliceIndex>` together with raw exon evidence; transcript assignment is deferred until evidence has been collected. Merging reconciles local feature IDs rather than assuming independent workers share the same index.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/bam_tide), not built by this core crate: `bam-read-tag-stats`, `bam-transcript-prob`, `bw-compare`, `find-sequences`, `sum_up_ont_tab_result`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p bam_tide
+cargo test -r -p bam_tide
+```
+
+Executables built by this package: `bam-coverage`, `bam-quant`, `bam-subset-tag`, `bam-transcriptome-to-genome`, `fastq-primer-restore`, `gtf-splice-index`.
+
+Inspect the current command-line options with `cargo run -r -p bam_tide --bin bam-coverage -- --help`.

@@ -8,7 +8,7 @@ Fixed-length one-hot DNA encoding optimized for barcode/linker matching and mism
 
 ## Binaries
 
-None. This crate is library-only.
+Library only.
 
 ## Library use
 
@@ -305,3 +305,14 @@ Add your license information here.
 ## Packed sequence matching
 
 In addition to fixed-length `OneHot<N>` tokens, `OneHotSequence` supports packed variable-length sequences. Its `matches_at`, `find_match`, `find_compatible_range` and `unique_anchor_offset` methods centralize compatibility checks, seed-and-verify searches and unique anchor-offset voting. These operations are reused by primer detection, feature mapping and V(D)J reconstruction.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p onehot_dna
+cargo test -r -p onehot_dna
+```
+
+This package is library-only; it does not install a standalone executable.

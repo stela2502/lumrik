@@ -12,7 +12,7 @@ The canonical genome/annotation is never modified by the store.
 
 ## Binaries
 
-- `reference-curator`
+`reference-curator`
 
 ## Data model
 
@@ -224,3 +224,16 @@ The important invariants are:
 4. Multiple pieces of evidence are retained rather than overwritten.
 5. `resolved` is first-class but optional.
 6. Unresolved candidates are valid and may remain unresolved indefinitely.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p reference_curator
+cargo test -r -p reference_curator
+```
+
+Executables built by this package: `reference-curator`.
+
+Inspect the current command-line options with `cargo run -r -p reference_curator --bin reference-curator -- --help`.

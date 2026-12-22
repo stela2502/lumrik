@@ -15,7 +15,7 @@ with the evidence that is available and report what could not be assessed.
 
 ## Binaries
 
-- `traconmech`
+`traconmech`
 
 ## panc8 test data
 
@@ -68,3 +68,16 @@ trajectories, Welch tests and Bonferroni correction. See the
 The handbook distinguishes measured mean log1p module expression from
 background-corrected AddModuleScore-style scores and describes important
 limitations of cell-level inference.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p traconmech
+cargo test -r -p traconmech
+```
+
+Executables built by this package: `traconmech`.
+
+Inspect the current command-line options with `cargo run -r -p traconmech --bin traconmech -- --help`.

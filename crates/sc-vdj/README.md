@@ -8,17 +8,11 @@ Single-cell V(D)J reference indexing, receptor reconstruction and AIRR-compatibl
 
 ## Binaries
 
-- `compare-to-airr-bd`
-- `create-test-vdj-index`
-- `vdj-decode`
-- `vdj-index`
-- `vdj-rich-cell`
-- `vdj-summary`
-- `vdj-annotate`
+`vdj-index`, `vdj-summary`
 
 ## Library use
 
-Use the reference-index and evidence/reconstruction APIs directly when embedding V(D)J processing. `nelrune-vdj` is the production command-line integration.
+Use the reference-index and evidence/reconstruction APIs directly when embedding V(D)J processing. `nelrune vdj` is the production command-line integration.
 
 ## Detailed documentation
 
@@ -106,12 +100,12 @@ This distinction is important for large single-cell BAMs: memory consumption sho
 
 ### Expression-derived preliminary cells
 
-When `--exonic` is supplied, `nelrune-vdj` reads the barcode set from the exonic expression matrix and uses it as the preliminary allowed-cell population.
+When `--exonic` is supplied, `nelrune vdj` reads the barcode set from the exonic expression matrix and uses it as the preliminary allowed-cell population.
 
 For a normal Nelrune result:
 
 ```bash
-nelrune-vdj \
+nelrune vdj \
     --exonic <nelrune-output>/exonic \
     --bam <nelrune-output>/nelrune.mapper.bam \
     --index reference.vdjidx \
@@ -205,7 +199,7 @@ Constant-region evidence describes the observed receptor and can be used for rec
 
 ## Second-pass confirmation
 
-After candidate receptors have been reconstructed, `nelrune-vdj` performs a second BAM pass.
+After candidate receptors have been reconstructed, `nelrune vdj` performs a second BAM pass.
 
 This pass is also bounded rather than accumulating all matching BAM records in a BAM-sized map.
 
@@ -251,7 +245,7 @@ For large datasets, restricting the preliminary population with `--exonic` curre
 
 ## Live run status
 
-`nelrune-vdj` provides a lightweight HTTP status server for monitoring long-running analyses.
+`nelrune vdj` provides a lightweight HTTP status server for monitoring long-running analyses.
 
 By default, the dashboard is available on port `8787`:
 
@@ -358,7 +352,7 @@ Constant-region identity is intentionally not part of the structural `HC:`/`LC:`
 
 The primary biological output is the reconstructed `Recombination`.
 
-`nelrune-vdj` additionally writes machine-readable and human-readable summaries describing the detected receptor population, including AIRR-compatible rearrangement output and sequence-oriented outputs used for inspection and downstream analysis.
+`nelrune vdj` additionally writes machine-readable and human-readable summaries describing the detected receptor population, including AIRR-compatible rearrangement output and sequence-oriented outputs used for inspection and downstream analysis.
 
 Depending on the run and enabled outputs, these include information such as:
 
@@ -485,3 +479,20 @@ The compact recombination ID uses version 4 for this case only; existing
 version 1–3 IDs remain readable and resolved calls retain version 3 encoding.
 The lossy V-to-J structural ID remains compatible with existing grouping.
 This does not infer a D gene or recover unobserved junction sequence.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/sc-vdj), not built by this core crate: `compare-to-airr-bd`, `create-test-vdj-index`, `vdj-annotate`, `vdj-decode`, `vdj-rich-cell`, `vdj-test-fixture`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p sc-vdj
+cargo test -r -p sc-vdj
+```
+
+Executables built by this package: `vdj-index`, `vdj-summary`.
+
+Inspect the current command-line options with `cargo run -r -p sc-vdj --bin vdj-index -- --help`.

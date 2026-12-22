@@ -8,8 +8,7 @@ Fast short-DNA feature/tag identification for sample tags, HTOs, guides and othe
 
 ## Binaries
 
-- `bd-fast-map`
-- `fast-tag-stress`
+`bd-fast-map`
 
 ## Library use
 
@@ -324,3 +323,20 @@ fn real_mouse_sample_read_maps_to_sampletag07() {
 `fast_tag_mapper` deliberately avoids being a general-purpose aligner.
 
 It is optimized for known reference sequences rather than general genome alignment. Exact seeds nominate placements; packed verification and quality-aware scoring handle imperfect observations. The candidate-resolution path reports ties and insufficient support rather than arbitrarily choosing a winner. The direct full-overlap path is an early-return optimization.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/fast_tag_mapper), not built by this core crate: `fast-tag-stress`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p fast_tag_mapper
+cargo test -r -p fast_tag_mapper
+```
+
+Executables built by this package: `bd-fast-map`.
+
+Inspect the current command-line options with `cargo run -r -p fast_tag_mapper --bin bd-fast-map -- --help`.

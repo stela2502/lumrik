@@ -8,7 +8,7 @@ Lightweight mixed numeric/categorical table handling for biomedical and analysis
 
 ## Binaries
 
-- `generate_json`
+Library only.
 
 ## Library use
 
@@ -139,3 +139,18 @@ If you need to explain this crate quickly in a chat session, say:
 ## License
 
 MIT License © 2025
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/data_table), not built by this core crate: `generate_json`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p data_table
+cargo test -r -p data_table
+```
+
+This package is library-only; it does not install a standalone executable.

@@ -8,7 +8,7 @@ Ambient-aware single-cell feature calling used for guide/tag assignment against 
 
 ## Binaries
 
-- `lumrik-guides`
+`lumrik-guides`, `sc-beacon`
 
 ## Library use
 
@@ -476,3 +476,16 @@ dense model-local slot internally, so feature ids do not need to be contiguous
 or start at zero. `BeaconResult::posteriors` is a native `Scdata` matrix using
 the original cell ids and feature ids; `BeaconResult::write()` exports it under
 `posteriors/` alongside the tabular model results.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p sc-beacon
+cargo test -r -p sc-beacon
+```
+
+Executables built by this package: `lumrik-guides`, `sc-beacon`.
+
+Inspect the current command-line options with `cargo run -r -p sc-beacon --bin lumrik-guides -- --help`.

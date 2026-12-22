@@ -8,7 +8,7 @@ Compact DNA/string-to-integer and integer-to-string conversion helpers used for 
 
 ## Binaries
 
-- `int_to_string`
+`int_to_string`
 
 ## Library use
 
@@ -189,3 +189,20 @@ This crate is intentionally minimal and pragmatic.
 If you need full-scale bioinformatics tooling, you should likely combine it with other libraries.
 
 If you need **fast, compact DNA handling with optional alignment support**, this crate is exactly that.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/int_to_dna), not built by this core crate: `int-to-dna`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p int-to-dna
+cargo test -r -p int-to-dna
+```
+
+Executables built by this package: `int_to_string`.
+
+Inspect the current command-line options with `cargo run -r -p int-to-dna --bin int_to_string -- --help`.

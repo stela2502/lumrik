@@ -40,12 +40,7 @@ BAM processing + quantification
 
 ## Binaries
 
-- `convert-feature-observations`
-- `mex-compare`
-- `nelrune` — the production integration binary.
-- `nelrune-reference-map`
-
-V(D)J reconstruction is implemented in the separate [`sc-vdj`](../sc-vdj/README.md) crate and exposed through `nelrune-vdj`. Keeping it downstream means the primary mapper BAM can be reused as receptor evidence rather than requiring Nelrune's core FASTQ/mapping orchestration to contain receptor-specific logic.
+`convert-feature-observations`, `nelrune`, `nelrune-reference-map`
 
 ## Library use
 
@@ -206,3 +201,20 @@ sequence (including soft clips) and reverse quality order. Unmapped evidence
 continues to be recruited by sequence overlap. Conflicting segment strands
 retain the unflipped sequence and increment `vdj.orientation.ambiguous_strand`;
 inspect that counter before interpreting single-orientation results.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/nelrune), not built by this core crate: `mex-compare`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p nelrune
+cargo test -r -p nelrune
+```
+
+Executables built by this package: `convert-feature-observations`, `nelrune`, `nelrune-reference-map`.
+
+Inspect the current command-line options with `cargo run -r -p nelrune --bin convert-feature-observations -- --help`.

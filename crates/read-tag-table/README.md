@@ -8,7 +8,7 @@ Read-tag storage, serialization, loading and deduplication utilities for single-
 
 ## Binaries
 
-None. This crate is library-only.
+Library only.
 
 ## Library use
 
@@ -327,3 +327,14 @@ Examples include:
 ## License
 
 See the repository LICENSE file.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p read-tag-table
+cargo test -r -p read-tag-table
+```
+
+This package is library-only; it does not install a standalone executable.

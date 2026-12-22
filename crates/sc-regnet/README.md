@@ -159,3 +159,14 @@ The CLI belongs initially in TraConMech, with a narrowly named command such as `
 A credible model must (1) beat simple baselines on independent held-out biological units; (2) distinguish evidence-backed edges from speculative links; (3) report when promoter/enhancer or TF alternatives cannot be resolved; (4) avoid leaking cell labels, conditions or target responses through graph construction; (5) produce reproducible predictions; and (6) nominate experimentally discriminating tests rather than overclaim causal mechanisms.
 
 **Long-term aim:** move from observed single-cell responses through genomic regulatory architecture to experimentally testable TF-complex, promoter and enhancer hypotheses—while keeping the mathematics reusable outside TraConMech.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p sc-regnet
+cargo test -r -p sc-regnet
+```
+
+This package is library-only; it does not install a standalone executable.

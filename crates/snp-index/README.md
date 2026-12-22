@@ -8,7 +8,7 @@ Fast SNP indexing, aligned-read matching and cell × SNP sparse quantification.
 
 ## Binaries
 
-None. This crate is library-only.
+Library only.
 
 ## Library use
 
@@ -223,3 +223,14 @@ Includes full integration tests (VCF + genome + reads → sparse output).
 Stefan Lang
 Lund University – Bioinformatics Core Facility
 
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p snp-index
+cargo test -r -p snp-index
+```
+
+This package is library-only; it does not install a standalone executable.

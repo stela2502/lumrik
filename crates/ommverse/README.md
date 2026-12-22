@@ -11,7 +11,7 @@ The normal workflow has two phases:
 
 ## Binaries
 
-- `ommverse`
+`ommverse`, `ommverse-compact`
 
 ## Build
 
@@ -217,3 +217,20 @@ all desired collections together. Duplicate set names are rejected.
 **Interpretation:** MSigDB membership is not proof of a direct TP53 target,
 TF binding, regulation direction, or a cell-specific effect. The source GMT
 description is retained; biological evidence must be checked separately.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/ommverse), not built by this core crate: `ommverse-measure`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p ommverse
+cargo test -r -p ommverse
+```
+
+Executables built by this package: `ommverse`, `ommverse-compact`.
+
+Inspect the current command-line options with `cargo run -r -p ommverse --bin ommverse -- --help`.

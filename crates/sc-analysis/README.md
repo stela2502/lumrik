@@ -145,3 +145,16 @@ Run a joint analysis using a MEX folder and an H5AD count matrix:
 
 For one input, pass its path to `--data` and omit `--sample-names`.
 For all options, run `./target/release/sc-analyse gex --help`.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p sc-analysis
+cargo test -r -p sc-analysis
+```
+
+Executables built by this package: `sc-analyse`.
+
+Inspect the current command-line options with `cargo run -r -p sc-analysis --bin sc-analyse -- --help`.

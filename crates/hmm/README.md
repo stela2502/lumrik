@@ -510,3 +510,14 @@ In short:
 ```
 
 That is the contract future Lumrik biology should build against.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p hmm
+cargo test -r -p hmm
+```
+
+This package is library-only; it does not install a standalone executable.

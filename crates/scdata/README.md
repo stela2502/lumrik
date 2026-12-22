@@ -8,7 +8,7 @@ Sparse UMI-aware single-cell count accumulation with deterministic Matrix Market
 
 ## Binaries
 
-None. This crate is library-only.
+Library only.
 
 ## Library use
 
@@ -234,3 +234,14 @@ Stefan Lang
 ## Typed evidence collection
 
 `Scdata<T: UmiEvidence>` can retain typed molecule evidence rather than counts alone. `DataCollector` provides worker-local batch processing and typed merging; `CellHash<T>` supports cell-specific merge behavior through `CellMerge`. `IndexedData<D, I>` couples evidence with its feature index and reconciles feature IDs during merging through `IndexedEvidence` and `ReconcileIndex`. `QuantData` coordinates related datasets; `ErasedCollector` provides a checked heterogeneous boundary without requiring dynamic dispatch for individual observations.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p scdata
+cargo test -r -p scdata
+```
+
+This package is library-only; it does not install a standalone executable.

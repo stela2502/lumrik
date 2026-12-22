@@ -8,7 +8,7 @@ Fast streaming GTF/GFF parsing and spatial/splice-aware genome annotation indexi
 
 ## Binaries
 
-- `transcripts_at_position`
+Library only.
 
 ## Library use
 
@@ -415,3 +415,18 @@ Add your license here (e.g. MIT / Apache-2.0).
 ## Shared genomic block representation
 
 `RefBlock` represents a reference interval; `RefBlocks` owns ordered block collections and provides shared gap, overlap, union-length and junction operations. Constructing a collection does not implicitly merge intervals. Consumers should use these operations rather than duplicating exon and alignment-block geometry.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/gtf_splice_index), not built by this core crate: `transcripts_at_position`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p gtf_splice_index
+cargo test -r -p gtf_splice_index
+```
+
+This package is library-only; it does not install a standalone executable.

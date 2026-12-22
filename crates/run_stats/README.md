@@ -8,7 +8,7 @@ Shared counters, timings and reporting used across Lumrik mapping and quantifica
 
 ## Binaries
 
-None. This crate is library-only.
+Library only.
 
 ## Library use
 
@@ -302,3 +302,14 @@ Outputs:
 
 Stefan Lang\
 Bioinformatics / Single-Cell Systems
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p run_stats
+cargo test -r -p run_stats
+```
+
+This package is library-only; it does not install a standalone executable.

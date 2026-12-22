@@ -8,9 +8,7 @@ Single-cell transposable-element quantification and multimapper resolution built
 
 ## Binaries
 
-- `sc-te`
-- `nelrune-te`
-- `nelrune-te-tests`
+`nelrune-te`, `sc-te`
 
 ## Library use
 
@@ -533,3 +531,20 @@ Rather than forcing every TE-derived short read onto one exact RepeatMasker locu
 
 The current 1 Mb spatial model, selective reuse of existing BAM mappings, selective STAR remapping and multimapper EM are the first implementation of that idea.
 
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/sc-te), not built by this core crate: `nelrune-te-tests`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p sc-te
+cargo test -r -p sc-te
+```
+
+Executables built by this package: `nelrune-te`, `sc-te`.
+
+Inspect the current command-line options with `cargo run -r -p sc-te --bin nelrune-te -- --help`.

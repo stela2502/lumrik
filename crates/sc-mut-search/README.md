@@ -39,3 +39,16 @@ or downstream matrix changes in this patch. Duplicate flags must be supplied by
 upstream processing. Transcript annotation uses the Ommverse assembly and checks
 reference alleles. Discovery stores eligible depth and error statistics for every covered site
 of one sample in memory; benchmark before large-scale use.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p sc-mut-search
+cargo test -r -p sc-mut-search
+```
+
+Executables built by this package: `sc-mut-search`.
+
+Inspect the current command-line options with `cargo run -r -p sc-mut-search --bin sc-mut-search -- --help`.

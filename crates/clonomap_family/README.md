@@ -1,16 +1,14 @@
 # ClonoMap
 
 ClonoMap is Lumrik's receptor-family and mutation analysis crate. `clonomap analyze`
-reads reconstructed receptors from one or more `nelrune-vdj` output directories,
+reads reconstructed receptors from one or more `nelrune vdj` output directories,
 builds HC families using the same HC/CDR3 rules across the complete input pool,
 validates mutation alignments, assigns light-chain clones, and writes cell-level
 and family-level outputs.
 
 ## Binaries
 
-- `clonomap`
-- `clonomap_batch`
-- `tree_viewer`
+`clonomap`
 
 ## Joint multi-sample analysis
 
@@ -120,3 +118,20 @@ Family counts come from the family report and are not paired clonotype counts.
 BCR mutation means use available reported primary-chain mutation counts;
 missing measurements are excluded. Mixed-isotype families are not proof of
 class switching. Missing receptor directories are omitted, not counted as zero.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/clonomap_family), not built by this core crate: `clonomap_batch`, `tree_viewer`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p clonomap
+cargo test -r -p clonomap
+```
+
+Executables built by this package: `clonomap`.
+
+Inspect the current command-line options with `cargo run -r -p clonomap --bin clonomap -- --help`.

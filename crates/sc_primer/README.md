@@ -8,11 +8,7 @@ Grammar-driven primer/read-structure detection for 10x, BD Rhapsody and custom s
 
 ## Binaries
 
-- `bd-linker-survey`
-- `identify_primers`
-- `primer-diagnostics`
-- `primer-stress`
-- `sc-cell-id-convert`
+`sc-cell-id-convert`
 
 ## Library use
 
@@ -328,3 +324,20 @@ cargo doc --no-deps
 ## Mapper read identities (QNAME v3)
 
 `ReadTagRecord::extend_qname` writes `read|cell|cellqual|umi|umiqual|v3:grammar|`. Unambiguous barcode and UMI sequences use length-prefixed Base85; ambiguous sequences retain a hexadecimal fallback. Quality fields use reversible escaping. `ReadTagRecord::from_qname` accepts legacy v1/v2 hexadecimal identities as well as v3, and `cell_from_qname` extracts the cell identity. Consumers should use these methods instead of splitting or decoding the fields themselves. FASTQ sequence and quality records are not changed by this encoding.
+
+## Relocated applications
+
+The following executables are maintained in [Lumrik Apps](https://github.com/stela2502/lumrik-apps/tree/main/tools/sc_primer), not built by this core crate: `bd-linker-survey`, `identify_primers`, `primer-diagnostics`, `primer-stress`. Examples referring to these tools require the Apps workspace.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p sc_primer
+cargo test -r -p sc_primer
+```
+
+Executables built by this package: `sc-cell-id-convert`.
+
+Inspect the current command-line options with `cargo run -r -p sc_primer --bin sc-cell-id-convert -- --help`.

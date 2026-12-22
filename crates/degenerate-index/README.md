@@ -26,3 +26,14 @@ matching. Build and query currently scan candidate masks linearly; benchmark
 before production use. Serialize with an outer application format version;
 use the same const window length when loading. A hit is candidate evidence,
 not a definitive classification. No VDJ integration in this initial crate.
+
+## Build and executable inventory
+
+From the Lumrik workspace root:
+
+```sh
+cargo build -r -p degenerate-index
+cargo test -r -p degenerate-index
+```
+
+This package is library-only; it does not install a standalone executable.
