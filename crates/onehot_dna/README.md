@@ -301,3 +301,7 @@ cargo test
 ## License
 
 Add your license information here.
+
+## Packed sequence matching
+
+In addition to fixed-length `OneHot<N>` tokens, `OneHotSequence` supports packed variable-length sequences. Its `matches_at`, `find_match`, `find_compatible_range` and `unique_anchor_offset` methods centralize compatibility checks, seed-and-verify searches and unique anchor-offset voting. These operations are reused by primer detection, feature mapping and V(D)J reconstruction.

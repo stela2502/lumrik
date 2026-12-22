@@ -8,16 +8,16 @@ Compact DNA/string-to-integer and integer-to-string conversion helpers used for 
 
 ## Binaries
 
-- `int-to-dna`
+- `int_to_string`
 
 ## Library use
 
-Use the exported conversion types/functions directly; this crate is a library-only building block.
+Use the exported conversion types/functions directly; the crate also provides a conversion CLI.
 
 ## Detailed documentation
 
 
-# int_to_dna (v0.2.0)
+# int_to_dna
 
 A lightweight Rust library for encoding DNA sequences into compact 2-bit representations.
 
@@ -33,7 +33,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-int_to_dna = { git = "https://github.com/stela2502/lumrik", version = "0.2.0" }
+int-to-dna = { git = "https://github.com/stela2502/lumrik" }
 ```
 
 ---
@@ -60,42 +60,33 @@ You can:
 
 # Binary Usage
 
-The crate includes a small CLI tool:
-
 ```bash
-int_to_dna <sequence or integer>
+int_to_string --from utf8 --to base85 ACGTACGT
+int_to_string --from utf8 --to int ACGTACGT
+int_to_string --from int --to utf8 0 --length 8
 ```
 
-### Integer → DNA
+Supported formats are `utf8` (DNA), `int` and `base85`. Integer input requires `--length` or a `length:value` prefix; integer output includes that prefix. Base85 embeds the nucleotide length, preserving trailing zero-coded bases. The CLI accepts unambiguous A/C/G/T DNA.
 
-```bash
-int_to_dna 12343
-Integer input: 12343
-→ Sequence: TCTAAATAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+```rust
+use int_to_dna::IntToDna;
+let dna = IntToDna::new(b"ACGTACGT");
+let encoded = dna.to_base85();
+let decoded = IntToDna::from_base85(&encoded).unwrap();
+assert_eq!(decoded.to_string(8), "ACGTACGT");
 ```
-
-### DNA → Integer
-
-```bash
-int_to_dna TCTAAAT
-Sequence input: TCTAAAT
-→ Sequence: 12343
-```
-
-⚠️ Only the **significant bits** correspond to real DNA.
-The binary does not track sequence length for you, so trailing `A`s (00) may appear.
 
 ---
 
-# Optional Feature: Alignment (v0.2.0)
+# Optional Feature: Alignment
 
-Version **0.2.0** introduces an optional `alignment` feature that adds sequence comparison utilities directly on top of the `IntToDna` representation.
+The crate provides an optional `alignment` feature that adds sequence comparison utilities directly on top of the `IntToDna` representation.
 
 ## Enable the feature
 
 ```toml
 [dependencies]
-int_to_dna = { git = "https://github.com/stela2502/lumrik", version = "0.2.0", features = ["alignment"] }
+int-to-dna = { git = "https://github.com/stela2502/lumrik", features = ["alignment"] }
 ```
 
 or:

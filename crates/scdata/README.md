@@ -230,3 +230,7 @@ MIT or Apache-2.0
 ## Author
 
 Stefan Lang
+
+## Typed evidence collection
+
+`Scdata<T: UmiEvidence>` can retain typed molecule evidence rather than counts alone. `DataCollector` provides worker-local batch processing and typed merging; `CellHash<T>` supports cell-specific merge behavior through `CellMerge`. `IndexedData<D, I>` couples evidence with its feature index and reconciles feature IDs during merging through `IndexedEvidence` and `ReconcileIndex`. `QuantData` coordinates related datasets; `ErasedCollector` provides a checked heterogeneous boundary without requiring dynamic dispatch for individual observations.

@@ -411,3 +411,7 @@ missing, not zero.
 ## License
 
 Add your license here (e.g. MIT / Apache-2.0).
+
+## Shared genomic block representation
+
+`RefBlock` represents a reference interval; `RefBlocks` owns ordered block collections and provides shared gap, overlap, union-length and junction operations. Constructing a collection does not implicitly merge intervals. Consumers should use these operations rather than duplicating exon and alignment-block geometry.

@@ -19,13 +19,7 @@ Build a feature table and call the mapping API directly on read sequences when i
 
 `fast_tag_mapper` is a small Rust crate for fast identification of short DNA tag sequences from FASTQ/BAM reads.
 
-The original use case is BD Rhapsody sample-tag detection inside `bam_tide`, but the core model is general enough for FASTA/FASTQ-derived tag sets:
-
-- build a table from known tag sequences
-- encode every 8 bp window as a 2-bit `u16`
-- invalidate non-unique 8-mers
-- map read sequences by voting for a unique `(feature, start)` candidate
-- return only the matched feature id when the internal `min_hits` threshold is surpassed
+The original use case is BD Rhapsody sample-tag detection. `FastMapper` now also supports locus-restricted mapping for V(D)J references. It indexes exact seeds (16 bases by default, optionally 8), verifies candidate placements against packed reference sequences, and supports quality-aware scoring and forward/reverse-strand mapping. The exact full-overlap path can return immediately; imperfect observations use candidate verification. Configure seed width and orientation before adding references with `with_seed_config`.
 
 The hot-path API is intentionally simple:
 
@@ -55,17 +49,6 @@ It owns:
 - the clean feature name
 - the 10x feature type, usually `Antibody Capture`
 
-### TagEntry
-
-A `TagEntry` is internal lookup-table state.
-
-It represents one 8 bp 2-bit k-mer position inside one feature sequence:
-
-- feature index
-- position of that 8-mer inside the feature/tag sequence
-
-Users normally should not interact with `TagEntry`.
-
 ## Dependencies
 
 Add the crate and its ecosystem dependencies to your `Cargo.toml`.
@@ -76,14 +59,6 @@ fast_tag_mapper = { git = "https://github.com/stela2502/lumrik" }
 run_stats = { git = "https://github.com/stela2502/lumrik" }
 scdata = { git = "https://github.com/stela2502/lumrik" }
 ```
-
-Internally, `fast_tag_mapper` uses:
-
-```toml
-stela_int_to_dna = { git = "https://github.com/stela2502/lumrik" }
-```
-
-The crate depends on `stela_int_to_dna` because the original `int_to_dna` package name was not available on crates.io.
 
 ## Built-in BD sample tags
 
@@ -125,7 +100,7 @@ With `min_hits = 2`, exact cross-species hits occur:
 - human `SampleTag10_hs` can cross-detect as mouse `SampleTag06_mm`
 - mouse `SampleTag06_mm` can cross-detect as human `SampleTag10_hs`
 
-With `min_hits = 4`, those exact cross-species detections are rejected while exact same-species tags still have many independent 8-mer votes.
+With `min_hits = 4`, those exact cross-species detections are rejected while exact same-species tags still have supporting seed evidence.
 
 For noisy real reads, a higher threshold can be used:
 
@@ -178,11 +153,10 @@ match mapper.map_status(read, &mut run_stats) {
     MapStatus::Hit {
         feature_id,
         feature_index,
-        start,
         hits,
     } => {
         eprintln!(
-            "feature_id={feature_id} feature_index={feature_index} start={start} hits={hits}"
+            "feature_id={feature_id} feature_index={feature_index} hits={hits}"
         );
     }
     MapStatus::NoHit => {
@@ -229,7 +203,7 @@ assert_eq!(
 );
 ```
 
-`FastTagFeatureIndex` is built from `FeatureEntry`, not from internal lookup-table `TagEntry`.
+`FastTagFeatureIndex` exposes the mapper’s feature entries and supports `split_by_feature_type()`.
 
 ## Adding custom tags
 
@@ -253,31 +227,14 @@ mapper.add_feature(
 
 The returned value from `map_feature_id` will be the `FeatureEntry.id`.
 
-## Encoded-position API
+## Alignment and locus-restricted API
 
-Most users should use `map_feature_id(seq, mapping)`.
+- `map_feature_id_with_qual` and `map_status_with_qual` accept numeric base qualities.
+- `align` returns an optional `FastAlignment` with placement, strand, score and CIGAR; `align_all` returns candidate alignments.
+- `add_locus_feature` and `add_locus_alias` associate indexed features with loci; `map_locus_status` restricts seed voting to a locus.
+- `map_seed_status` exposes seed-only mapping with an optional locus restriction.
 
-If you already encoded read windows elsewhere, use the encoded-position API:
-
-```rust
-mapper.map_encoded_positions_feature_id(encoded_positions, &mut run_stats)
-```
-
-Important: encoded positions must be physical base-pair positions in the query read.
-
-Correct:
-
-```text
-(24, encoded_8mer)
-```
-
-Incorrect:
-
-```text
-(3, encoded_8mer)
-```
-
-The second form is only a compressed chunk index and will infer the wrong start position.
+`FastMapper` replaces the former separate `FastTagMapper` and `FastLocusMapper` implementations. The encoded-position mapping API is no longer available.
 
 ## Tests worth keeping
 
@@ -366,8 +323,4 @@ fn real_mouse_sample_read_maps_to_sampletag07() {
 
 `fast_tag_mapper` deliberately avoids being a general-purpose aligner.
 
-It is optimized for short, known tag sequences where repeated exact 8-mer evidence is enough to identify a clean feature id.
-
-The mapper does not try to rescue ambiguous hits. If the best vote is tied, or if the number of hits is below `min_hits`, the hot API returns `None`.
-
-This behavior is intentional for sample-tag counting, where a wrong count is worse than a missed count.
+It is optimized for known reference sequences rather than general genome alignment. Exact seeds nominate placements; packed verification and quality-aware scoring handle imperfect observations. The candidate-resolution path reports ties and insufficient support rather than arbitrarily choosing a winner. The direct full-overlap path is an early-return optimization.

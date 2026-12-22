@@ -292,3 +292,7 @@ The current focus is:
 - reproducibility
 - workflow integration
 - and scalable performance
+
+## Shared BAM and evidence lifecycle
+
+`fragment_processing::BamInput` provides sequential or indexed BAM reading; `open_sequential` preserves physical record order. Quantification uses typed worker-local evidence collection through `scdata::DataCollector`. `NewTranscriptData` owns an `IndexedData<Scdata<SnpUmiEvidence>, SpliceIndex>` together with raw exon evidence; transcript assignment is deferred until evidence has been collected. Merging reconciles local feature IDs rather than assuming independent workers share the same index.

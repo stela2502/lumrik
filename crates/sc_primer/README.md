@@ -324,3 +324,7 @@ cargo doc --no-deps
 - Conservative fuzzy rescue
 - ONT multimer support as a first-class feature
 - Minimal overhead abstractions
+
+## Mapper read identities (QNAME v3)
+
+`ReadTagRecord::extend_qname` writes `read|cell|cellqual|umi|umiqual|v3:grammar|`. Unambiguous barcode and UMI sequences use length-prefixed Base85; ambiguous sequences retain a hexadecimal fallback. Quality fields use reversible escaping. `ReadTagRecord::from_qname` accepts legacy v1/v2 hexadecimal identities as well as v3, and `cell_from_qname` extracts the cell identity. Consumers should use these methods instead of splitting or decoding the fields themselves. FASTQ sequence and quality records are not changed by this encoding.

@@ -144,7 +144,7 @@ Lumrik is a workspace, not a single monolithic implementation. The crate READMEs
 | [`sc-mapper`](crates/sc-mapper/README.md) | Streaming STAR/minimap2/BWA process integration |
 | [`gtf_splice_index`](crates/gtf_splice_index/README.md) | Fast GTF/GFF parsing, spatial annotation and splice-aware indexing |
 | [`snp-index`](crates/snp-index/README.md) | SNP indexing and allele-aware read matching |
-| [`fast_tag_mapper`](crates/fast_tag_mapper/README.md) | Fast matching of sample tags, HTOs, guides and other short features |
+| [`fast_tag_mapper`](crates/fast_tag_mapper/README.md) | Shared seed-and-verify mapping of short features and locus-restricted references |
 | [`scdata`](crates/scdata/README.md) | Sparse UMI-aware single-cell count accumulation and export |
 | [`sc-beacon`](crates/sc-beacon/README.md) | Ambient-aware cellular feature/guide calling |
 | [`sc-vdj`](crates/sc-vdj/README.md) | V(D)J indexing, receptor reconstruction and AIRR-compatible output |
@@ -153,12 +153,14 @@ Lumrik is a workspace, not a single monolithic implementation. The crate READMEs
 | [`read-tag-table`](crates/read-tag-table/README.md) | External read/cell/UMI tag tables |
 | [`run_stats`](crates/run_stats/README.md) | Shared counters, timings and reports |
 | [`onehot_dna`](crates/onehot_dna/README.md) | Compact fixed-length DNA matching |
-| [`int_to_dna`](crates/int_to_dna/README.md) | Compact sequence/integer identifier conversion |
+| [`int_to_dna`](crates/int_to_dna/README.md) | Compact sequence/integer and length-preserving Base85 identifier conversion |
 | [`lumrik-status`](crates/lumrik-status/README.md) | Live run-status HTTP server/dashboard |
 | [`sc-regnet`](crates/sc-regnet/README.md) | Regulatory graph and cell observation types |
 | [`sc_anndata`](crates/sc_anndata/README.md) | AnnData/H5AD interchange for dense and sparse expression matrices and typed metadata, with warnings for unsupported content. |
 | [`lumrik_clap`](crates/lumrik_clap/README.md) | Reusable Clap argument types and validators for paths and single-cell matrix formats. |
 | [`int-to-prot`](crates/int_to_prot/README.md) | Compact 5-bit amino-acid encoding, residue chemistry and in silico protease digestion. |
+| [`lumrik_math`](crates/lumrik_math/README.md) | Shared Pearson correlation, multiple-testing correction and log-space arithmetic |
+| [`lumrik-audit`](crates/lumrik-audit/README.md) | Static Rust workspace architecture and ownership diagnostics |
 | [`hmm`](crates/hmm/README.md) | Generic log-space hidden Markov models |
 | [`ommverse`](crates/ommverse/README.md) | Integrated genome-to-protein reference models |
 | [`traconmech`](crates/traconmech/README.md) | Biological context and candidate mechanism analysis |
