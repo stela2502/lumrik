@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use sc_beacon::{KneeCountFit, fit_knee_counts, write_count_qc};
+use sc_beacon::KneeCountFit;
 use scdata::QuantData;
 
 #[derive(Debug, Clone)]
@@ -14,7 +14,7 @@ pub struct BeaconCellCalling {
 impl BeaconCellCalling {
     pub fn write_qc<P: AsRef<Path>>(&self, out_dir: P) -> Result<(), String> {
         let counts: Vec<u32> = self.cells.iter().map(|(_, count, _)| *count).collect();
-        write_count_qc(&counts, &self.fit, out_dir).map_err(|e| e.to_string())
+        self.fit.write_count_qc(&counts, out_dir).map_err(|e| e.to_string())
     }
 
     pub fn write_tsv<P: AsRef<Path>>(&self, path: P) -> Result<(), String> {
@@ -36,10 +36,11 @@ impl BeaconCellCalling {
     }
 }
 
+impl BeaconCellCalling {
 pub fn beacon_cell_calling(data: &QuantData) -> Result<BeaconCellCalling, String> {
     let cell_counts = data.cell_umi_counts(QuantData::EXPRS);
     let counts: Vec<u32> = cell_counts.iter().map(|(_, count)| *count).collect();
-    let fit = fit_knee_counts(&counts).map_err(|e| e.to_string())?;
+    let fit = KneeCountFit::fit(&counts).map_err(|e| e.to_string())?;
     let cells: Vec<(u64, u32, bool)> = cell_counts
         .into_iter()
         .map(|(cell_id, count)| (cell_id, count, count >= fit.umi_cutoff))
@@ -53,4 +54,5 @@ pub fn beacon_cell_calling(data: &QuantData) -> Result<BeaconCellCalling, String
         cells,
         retained,
     })
+}
 }

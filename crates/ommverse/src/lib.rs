@@ -11,7 +11,7 @@ pub use protein_index::{ProjectedProteinFeature, ProteinFeatureId, ProteinFeatur
 
 use anyhow::{Context, Result, bail};
 use bigtools::BigBedRead;
-use gtf_splice_index::types::RefBlock;
+use gtf_splice_index::types::{RefBlock, RefBlocks};
 use gtf_splice_index::{
     Axis, Connected, Connection, Gene, GeneId, IdNameKeys, Identifiable, Plottable, SpliceIndex,
     Strand, Transcript, TranscriptId,

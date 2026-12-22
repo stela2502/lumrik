@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 
 use crate::core::{MapperLaunch, StreamingMapper};
-use crate::process::{MapperProcess, check_binary, remove_option};
+use crate::process::MapperProcess;
 use crate::traits::ExternalMapper;
 
 #[derive(Debug, Clone)]
@@ -17,7 +17,7 @@ impl Bwa {
 
 impl ExternalMapper for Bwa {
     fn check(&self) -> Result<()> {
-        check_binary(&self.launch.mapper_bin, "bwa").with_context(|| {
+        MapperProcess::check_binary(&self.launch.mapper_bin, "bwa").with_context(|| {
             format!(
                 "failed to validate BWA binary: {}",
                 self.launch.mapper_bin.display()
@@ -33,7 +33,7 @@ impl ExternalMapper for Bwa {
 
         let mut args = self.launch.options.clone();
 
-        remove_option(&mut args, "-t", Some(1));
+        MapperProcess::remove_option(&mut args, "-t", Some(1));
 
         args.extend([
             "mem".into(),

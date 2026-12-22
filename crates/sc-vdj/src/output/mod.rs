@@ -23,20 +23,20 @@ impl ReportWriter {
         let dir = dir.as_ref();
         fs::create_dir_all(dir)?;
 
-        let mut calls = writer(dir.join("vdj_calls.tsv"))?;
+        let mut calls = ReportWriter::writer(dir.join("vdj_calls.tsv"))?;
         writeln!(calls, "cell\trustody_cell_id\trecombination_id\tchain\tstage\tv\td\tj\tc\tproductivity_status\tsupport_umis\tsupport_features\treceptor_rediscovery_reads\tjunction_support_reads\tjunction_spanning_reads\tjunction_conflicting_reads\tjunction_refined_bases\tconstant_link_fragments\tconstant_spanning_reads\tconstant_link_call\tv_del_3\tp_v3_len\tp_v3\tn1_len\tn1\tp_d5_len\tp_d5\td_del_5\td_retained_len\td_retained\td_del_3\tp_d3_len\tp_d3\tn2_len\tn2\tp_j5_len\tp_j5\tj_del_5\tpn_alternative\tobserved_rearrangement\tnaive_recombination\tobserved_receptor_sequence\tpost_j_fragment\tvj_genomic_distance_bp")?;
 
-        let mut airr = writer(dir.join("airr_rearrangements.tsv"))?;
+        let mut airr = ReportWriter::writer(dir.join("airr_rearrangements.tsv"))?;
         writeln!(airr, "sequence_id\tsequence\tsequence_aa\tproductive\tvj_in_frame\tstop_codon\tcomplete_vdj\tlocus\tv_call\td_call\tj_call\tc_call\tjunction\tjunction_aa\tcdr3\tcdr3_aa\tnp1\tnp2\tnp1_length\tnp2_length\tcell_id\tlumrik_rustody_cell_id\tlumrik_productivity_status\tlumrik_recombination_id\tlumrik_supporting_umis\tlumrik_supporting_features\tlumrik_receptor_rediscovery_reads\tlumrik_junction_support_reads\tlumrik_junction_spanning_reads\tlumrik_junction_conflicting_reads\tlumrik_junction_refined_bases\tlumrik_constant_link_fragments\tlumrik_constant_spanning_reads\tlumrik_constant_link_call\tlumrik_v_cys_anchor\tlumrik_j_anchor\tlumrik_structural_id\tlumrik_genomic_v_call\tlumrik_genomic_j_call\tlumrik_imgt_v_call\tlumrik_imgt_j_call\tlumrik_vj_genomic_distance_bp")?;
 
-        let mut receptors = writer(dir.join("vdj_receptors.tsv"))?;
+        let mut receptors = ReportWriter::writer(dir.join("vdj_receptors.tsv"))?;
         writeln!(receptors, "cell\theavy_recombination_id\tlight_recombination_id\theavy_chain\theavy_v\theavy_d\theavy_j\theavy_c\theavy_support_features\theavy_receptor_rediscovery_reads\theavy_constant_link_fragments\theavy_constant_spanning_reads\theavy_naive_recombination\tlight_chain\tlight_v\tlight_j\tlight_c\tlight_support_features\tlight_receptor_rediscovery_reads\tlight_constant_link_fragments\tlight_constant_spanning_reads\tlight_naive_recombination")?;
 
         let observed = write_sequences
-            .then(|| writer(dir.join("vdj_observed.fasta")))
+            .then(|| ReportWriter::writer(dir.join("vdj_observed.fasta")))
             .transpose()?;
         let naive = write_sequences
-            .then(|| writer(dir.join("vdj_naive.fasta")))
+            .then(|| ReportWriter::writer(dir.join("vdj_naive.fasta")))
             .transpose()?;
         Ok(Self {
             calls,
@@ -63,22 +63,22 @@ impl ReportWriter {
         if self.imgt_calls.is_none() {
             if let Some(imgt) = index.imgt() { self.imgt_calls = Some(imgt_calls::ImgtCalls::open(imgt)?); }
         }
-        let heavy = strongest(recombinations, true);
-        let light = strongest(recombinations, false);
+        let heavy = ReportWriter::strongest(recombinations, true);
+        let light = ReportWriter::strongest(recombinations, false);
         writeln!(
             self.receptors,
             "{}",
-            receptor_row(cell, heavy, light, index).join("\t")
+            ReportWriter::receptor_row(cell, heavy, light, index).join("\t")
         )?;
 
         for r in recombinations {
-            let v = seg(index, Some(r.v));
-            let d = seg(index, r.d);
-            let j = seg(index, Some(r.j));
+            let v = ReportWriter::seg(index, Some(r.v));
+            let d = ReportWriter::seg(index, r.d);
+            let j = ReportWriter::seg(index, Some(r.j));
             let c = r
                 .constant
                 .as_ref()
-                .map(|x| seg(index, Some(x.segment)))
+                .map(|x| ReportWriter::seg(index, Some(x.segment)))
                 .unwrap_or_default();
             let unresolved_d = r.chain.has_d() && r.d.is_none();
             let stage = if unresolved_d { "VjDUnresolved" } else if r.chain.has_d() { "Vdj" } else { "Vj" };
@@ -86,7 +86,7 @@ impl ReportWriter {
             let v_genomic = index.segment(r.v);
             let j_genomic = index.segment(r.j);
             let distance = v_genomic.zip(j_genomic)
-                .and_then(|(v, j)| genomic_vj_distance(v, j))
+                .and_then(|(v, j)| ReportWriter::genomic_vj_distance(v, j))
                 .map(|bp| ((u64::from(bp) + 5_000) / 10_000 * 10_000).to_string()).unwrap_or_default();
             let mut fields = vec![
                 cell.to_string(),
@@ -105,40 +105,39 @@ impl ReportWriter {
                 r.productivity_status.as_str().to_string(),
                 r.supporting_umis.to_string(),
                 r.supporting_features.to_string(),
-                r.receptor_linkage.rediscovery_reads.to_string(),
-                r.receptor_linkage.junction_support_reads.to_string(),
-                r.receptor_linkage.junction_spanning_reads.to_string(),
-                r.receptor_linkage.junction_conflicting_reads.to_string(),
-                r.receptor_linkage.junction_refined_bases.to_string(),
-                r.receptor_linkage.constant_link_fragments.to_string(),
-                r.receptor_linkage.constant_spanning_reads.to_string(),
-                r.receptor_linkage
-                    .constant_segment
-                    .map(|segment| seg(index, Some(segment)))
+                r.rediscovery_reads.to_string(),
+                r.junction_support_reads.to_string(),
+                r.junction_spanning_reads.to_string(),
+                r.junction_conflicting_reads.to_string(),
+                r.junction_refined_bases.to_string(),
+                r.constant_link_fragments.to_string(),
+                r.constant_spanning_reads.to_string(),
+                r.constant_segment
+                    .map(|segment| ReportWriter::seg(index, Some(segment)))
                     .unwrap_or_default(),
                 x.v_del_3.to_string(),
                 x.p_v3_len().to_string(),
-                dna(&x.p_v3),
+                ReportWriter::dna(&x.p_v3),
                 x.n1_len().to_string(),
-                dna(&x.n1),
+                ReportWriter::dna(&x.n1),
                 x.p_d5_len().to_string(),
-                dna(&x.p_d5),
-                opt(x.d_del_5),
+                ReportWriter::dna(&x.p_d5),
+                ReportWriter::opt(x.d_del_5),
                 x.d_retained_len().to_string(),
-                dna(&x.d_retained),
-                opt(x.d_del_3),
+                ReportWriter::dna(&x.d_retained),
+                ReportWriter::opt(x.d_del_3),
                 x.p_d3_len().to_string(),
-                dna(&x.p_d3),
+                ReportWriter::dna(&x.p_d3),
                 x.n2_len().to_string(),
-                dna(&x.n2),
+                ReportWriter::dna(&x.n2),
                 x.p_j5_len().to_string(),
-                dna(&x.p_j5),
+                ReportWriter::dna(&x.p_j5),
                 x.j_del_5.to_string(),
                 x.pn_alternative.to_string(),
-                dna(&r.observed_rearrangement),
-                dna(&r.naive_recombination),
-                dna(&r.observed_receptor_sequence),
-                dna(r.observed_receptor_sequence.get(r.observed_rearrangement.len()..).unwrap_or_default()),
+                ReportWriter::dna(&r.observed_rearrangement),
+                ReportWriter::dna(&r.naive_recombination),
+                ReportWriter::dna(&r.observed_receptor_sequence),
+                ReportWriter::dna(r.observed_receptor_sequence.get(r.observed_rearrangement.len()..).unwrap_or_default()),
             ];
             fields.push(distance.clone());
             writeln!(self.calls, "{}", fields.join("\t"))?;
@@ -153,7 +152,7 @@ impl ReportWriter {
             } else {
                 Vec::new()
             };
-            let sequence_aa = airr_sequence_aa(&r.observed_rearrangement, &r.airr_junction);
+            let sequence_aa = ReportWriter::airr_sequence_aa(&r.observed_rearrangement, &r.airr_junction);
             let v_cys_anchor = matches!(r.airr_junction_aa.first(), Some(&b'C'));
             let j_anchor = matches!(r.airr_junction_aa.last(), Some(&b'W') | Some(&b'F'));
             let (imgt_v, imgt_j) = match &mut self.imgt_calls {
@@ -162,26 +161,26 @@ impl ReportWriter {
             };
             let airr = vec![
                 format!("{}|{}", cell, r.stable_id),
-                dna(&r.observed_rearrangement),
+                ReportWriter::dna(&r.observed_rearrangement),
                 sequence_aa,
-                airr_tf(r.productive, r.productivity_status.is_unknown()),
-                airr_tf(r.in_frame, r.productivity_status.is_unknown()),
-                airr_tf(r.stop_codon, r.productivity_status.is_unknown()),
+                ReportWriter::airr_tf(r.productive, r.productivity_status.is_unknown()),
+                ReportWriter::airr_tf(r.in_frame, r.productivity_status.is_unknown()),
+                ReportWriter::airr_tf(r.stop_codon, r.productivity_status.is_unknown()),
                 "T".into(),
                 r.chain.to_string(),
-                if imgt_v.is_empty() { seg(index, Some(r.v)) } else { imgt_v.clone() },
-                seg(index, r.d),
-                if imgt_j.is_empty() { seg(index, Some(r.j)) } else { imgt_j.clone() },
+                if imgt_v.is_empty() { ReportWriter::seg(index, Some(r.v)) } else { imgt_v.clone() },
+                ReportWriter::seg(index, r.d),
+                if imgt_j.is_empty() { ReportWriter::seg(index, Some(r.j)) } else { imgt_j.clone() },
                 r.constant
                     .as_ref()
-                    .map(|q| seg(index, Some(q.segment)))
+                    .map(|q| ReportWriter::seg(index, Some(q.segment)))
                     .unwrap_or_default(),
-                dna(&r.airr_junction),
+                ReportWriter::dna(&r.airr_junction),
                 String::from_utf8_lossy(&r.airr_junction_aa).into_owned(),
-                dna(&r.cdr3),
+                ReportWriter::dna(&r.cdr3),
                 String::from_utf8_lossy(&r.cdr3_aa).into_owned(),
-                if unresolved_d { String::new() } else { dna(&np1) },
-                if unresolved_d { String::new() } else { dna(&np2) },
+                if unresolved_d { String::new() } else { ReportWriter::dna(&np1) },
+                if unresolved_d { String::new() } else { ReportWriter::dna(&np2) },
                 if unresolved_d { String::new() } else { np1.len().to_string() },
                 if unresolved_d { String::new() } else { np2.len().to_string() },
                 cell.to_string(),
@@ -194,22 +193,21 @@ impl ReportWriter {
                 r.stable_id.to_string(),
                 r.supporting_umis.to_string(),
                 r.supporting_features.to_string(),
-                r.receptor_linkage.rediscovery_reads.to_string(),
-                r.receptor_linkage.junction_support_reads.to_string(),
-                r.receptor_linkage.junction_spanning_reads.to_string(),
-                r.receptor_linkage.junction_conflicting_reads.to_string(),
-                r.receptor_linkage.junction_refined_bases.to_string(),
-                r.receptor_linkage.constant_link_fragments.to_string(),
-                r.receptor_linkage.constant_spanning_reads.to_string(),
-                r.receptor_linkage
-                    .constant_segment
-                    .map(|segment| seg(index, Some(segment)))
+                r.rediscovery_reads.to_string(),
+                r.junction_support_reads.to_string(),
+                r.junction_spanning_reads.to_string(),
+                r.junction_conflicting_reads.to_string(),
+                r.junction_refined_bases.to_string(),
+                r.constant_link_fragments.to_string(),
+                r.constant_spanning_reads.to_string(),
+                r.constant_segment
+                    .map(|segment| ReportWriter::seg(index, Some(segment)))
                     .unwrap_or_default(),
-                airr_bool(v_cys_anchor),
-                airr_bool(j_anchor),
-                crate::airr::structural_id(&r.stable_id, &r.chain.to_string()).unwrap_or_default(),
-                seg(index, Some(r.v)),
-                seg(index, Some(r.j)),
+                ReportWriter::airr_bool(v_cys_anchor),
+                ReportWriter::airr_bool(j_anchor),
+                r.stable_id.structural_id(&r.chain.to_string()).unwrap_or_default(),
+                ReportWriter::genomic_seg(index, r.v),
+                ReportWriter::genomic_seg(index, r.j),
                 imgt_v,
                 imgt_j,
                 distance,
@@ -218,17 +216,17 @@ impl ReportWriter {
 
             let header = format!(
                 "{}|{}|{}",
-                fasta_token(cell),
+                ReportWriter::fasta_token(cell),
                 r.chain,
-                fasta_token(&r.stable_id.to_string())
+                ReportWriter::fasta_token(&r.stable_id.to_string())
             );
             if let Some(w) = &mut self.observed {
                 writeln!(w, ">{header}")?;
-                writeln!(w, "{}", dna(&r.observed_receptor_sequence))?;
+                writeln!(w, "{}", ReportWriter::dna(&r.observed_receptor_sequence))?;
             }
             if let Some(w) = &mut self.naive {
                 writeln!(w, ">{header}")?;
-                writeln!(w, "{}", dna(&r.naive_recombination))?;
+                writeln!(w, "{}", ReportWriter::dna(&r.naive_recombination))?;
             }
         }
         Ok(())
@@ -248,6 +246,7 @@ impl ReportWriter {
     }
 }
 
+impl ReportWriter {
 pub fn write_run_stats<P: AsRef<Path>>(
     path: P,
     receptor_records: usize,
@@ -263,16 +262,20 @@ pub fn write_run_stats<P: AsRef<Path>>(
     for (chain, count) in by_chain {
         info.report_n(format!("vdj.calls.{}", chain.to_ascii_lowercase()), *count);
     }
-    write_run_stats_report(path, &info)
+    ReportWriter::write_run_stats_report(path, &info)
+}
 }
 
+impl ReportWriter {
 pub fn write_run_stats_report<P: AsRef<Path>>(path: P, info: &RunStats) -> Result<()> {
-    let mut w = writer(path.as_ref().to_path_buf())?;
+    let mut w = ReportWriter::writer(path.as_ref().to_path_buf())?;
     write!(w, "{info}")?;
     w.flush()?;
     Ok(())
 }
+}
 
+impl ReportWriter {
 /// VDJ counters have different units; do not normalize them all by reads.
 pub fn format_vdj_run_stats(info: &RunStats, bam: &Path) -> String {
     use std::fmt::Write as _;
@@ -329,69 +332,73 @@ pub fn format_vdj_run_stats(info: &RunStats, bam: &Path) -> String {
     }
     out
 }
+}
 
-fn strongest<'a>(rs: &'a [Recombination], heavy: bool) -> Option<&'a Recombination> {
-    rs.iter()
-        .filter(|r| r.chain.has_d() == heavy)
-        .max_by_key(|r| {
-            (
-                r.supporting_features,
-                std::cmp::Reverse(r.v),
-                std::cmp::Reverse(r.j),
-            )
-        })
-}
-fn receptor_row(
-    cell: &str,
-    heavy: Option<&Recombination>,
-    light: Option<&Recombination>,
-    index: &VdjIndex,
-) -> Vec<String> {
-    let heavy_id = heavy.map(|r| r.stable_id.to_string()).unwrap_or_default();
-    let light_id = light.map(|r| r.stable_id.to_string()).unwrap_or_default();
-    let mut v = vec![cell.to_string(), heavy_id, light_id];
-    v.extend(role_details(heavy, index, true));
-    v.extend(role_details(light, index, false));
-    v
-}
-fn role_details(r: Option<&Recombination>, index: &VdjIndex, heavy: bool) -> Vec<String> {
-    match r {
-        None => vec![String::new(); if heavy { 10 } else { 9 }],
-        Some(r) => {
-            let c = r
-                .constant
-                .as_ref()
-                .map(|x| seg(index, Some(x.segment)))
-                .unwrap_or_default();
-            if heavy {
-                vec![
-                    r.chain.to_string(),
-                    seg(index, Some(r.v)),
-                    seg(index, r.d),
-                    seg(index, Some(r.j)),
-                    c,
-                    r.supporting_features.to_string(),
-                    r.receptor_linkage.rediscovery_reads.to_string(),
-                    r.receptor_linkage.constant_link_fragments.to_string(),
-                    r.receptor_linkage.constant_spanning_reads.to_string(),
-                    dna(&r.naive_recombination),
-                ]
-            } else {
-                vec![
-                    r.chain.to_string(),
-                    seg(index, Some(r.v)),
-                    seg(index, Some(r.j)),
-                    c,
-                    r.supporting_features.to_string(),
-                    r.receptor_linkage.rediscovery_reads.to_string(),
-                    r.receptor_linkage.constant_link_fragments.to_string(),
-                    r.receptor_linkage.constant_spanning_reads.to_string(),
-                    dna(&r.naive_recombination),
-                ]
+impl ReportWriter {
+    fn strongest<'a>(rs: &'a [Recombination], heavy: bool) -> Option<&'a Recombination> {
+        rs.iter()
+            .filter(|r| r.chain.has_d() == heavy)
+            .max_by_key(|r| {
+                (
+                    r.supporting_features,
+                    std::cmp::Reverse(r.v),
+                    std::cmp::Reverse(r.j),
+                )
+            })
+    }
+    fn receptor_row(
+        cell: &str,
+        heavy: Option<&Recombination>,
+        light: Option<&Recombination>,
+        index: &VdjIndex,
+    ) -> Vec<String> {
+        let heavy_id = heavy.map(|r| r.stable_id.to_string()).unwrap_or_default();
+        let light_id = light.map(|r| r.stable_id.to_string()).unwrap_or_default();
+        let mut v = vec![cell.to_string(), heavy_id, light_id];
+        v.extend(ReportWriter::role_details(heavy, index, true));
+        v.extend(ReportWriter::role_details(light, index, false));
+        v
+    }
+    fn role_details(r: Option<&Recombination>, index: &VdjIndex, heavy: bool) -> Vec<String> {
+        match r {
+            None => vec![String::new(); if heavy { 10 } else { 9 }],
+            Some(r) => {
+                let c = r
+                    .constant
+                    .as_ref()
+                    .map(|x| ReportWriter::seg(index, Some(x.segment)))
+                    .unwrap_or_default();
+                if heavy {
+                    vec![
+                        r.chain.to_string(),
+                        ReportWriter::seg(index, Some(r.v)),
+                        ReportWriter::seg(index, r.d),
+                        ReportWriter::seg(index, Some(r.j)),
+                        c,
+                        r.supporting_features.to_string(),
+                        r.rediscovery_reads.to_string(),
+                        r.constant_link_fragments.to_string(),
+                        r.constant_spanning_reads.to_string(),
+                        ReportWriter::dna(&r.naive_recombination),
+                    ]
+                } else {
+                    vec![
+                        r.chain.to_string(),
+                        ReportWriter::seg(index, Some(r.v)),
+                        ReportWriter::seg(index, Some(r.j)),
+                        c,
+                        r.supporting_features.to_string(),
+                        r.rediscovery_reads.to_string(),
+                        r.constant_link_fragments.to_string(),
+                        r.constant_spanning_reads.to_string(),
+                        ReportWriter::dna(&r.naive_recombination),
+                    ]
+                }
             }
         }
     }
 }
+impl ReportWriter {
 fn writer(path: PathBuf) -> Result<BufWriter<File>> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?
@@ -400,97 +407,112 @@ fn writer(path: PathBuf) -> Result<BufWriter<File>> {
         File::create(&path).with_context(|| format!("creating {}", path.display()))?,
     ))
 }
+}
+impl ReportWriter {
+fn genomic_seg(index: &VdjIndex, id: crate::SegmentId) -> String {
+    index.segment(id).filter(|s| !s.chromosome.is_empty())
+        .map(|s| s.name.clone()).unwrap_or_default()
+}
+}
+impl ReportWriter {
 fn seg(index: &VdjIndex, id: Option<crate::SegmentId>) -> String {
     id.and_then(|x| index.segment(x))
         .map(|x| x.name.clone())
         .unwrap_or_default()
 }
-/// Reference-inferred distance between the V 3' and J 5' boundaries.
-/// Absolute distance also supports inversional rearrangements.
-fn genomic_vj_distance(v: &crate::VdjSegment, j: &crate::VdjSegment) -> Option<u32> {
-    use crate::{SegmentKind, Strand};
-    if v.kind != SegmentKind::V || j.kind != SegmentKind::J
-        || v.chain != j.chain || v.chromosome != j.chromosome
-        || v.start >= v.end || j.start >= j.end {
-        return None;
+}
+impl ReportWriter {
+    /// Reference-inferred distance between the V 3' and J 5' boundaries.
+    /// Absolute distance also supports inversional rearrangements.
+    fn genomic_vj_distance(v: &crate::VdjSegment, j: &crate::VdjSegment) -> Option<u32> {
+        use crate::{SegmentKind, Strand};
+        if v.kind != SegmentKind::V || j.kind != SegmentKind::J
+            || v.chain != j.chain || v.chromosome != j.chromosome
+            || v.start >= v.end || j.start >= j.end {
+            return None;
+        }
+        let v3 = match v.strand { Strand::Plus => v.end, Strand::Minus => v.start };
+        let j5 = match j.strand { Strand::Plus => j.start, Strand::Minus => j.end };
+        Some(v3.abs_diff(j5))
     }
-    let v3 = match v.strand { Strand::Plus => v.end, Strand::Minus => v.start };
-    let j5 = match j.strand { Strand::Plus => j.start, Strand::Minus => j.end };
-    Some(v3.abs_diff(j5))
 }
 
+impl ReportWriter {
 fn dna(x: &[u8]) -> String {
     String::from_utf8_lossy(x).into_owned()
 }
-fn opt(x: Option<u16>) -> String {
-    x.map(|x| x.to_string()).unwrap_or_default()
 }
-
-fn airr_sequence_aa(sequence: &[u8], junction: &[u8]) -> String {
-    if junction.len() < 3 {
-        return String::new();
+impl ReportWriter {
+    fn opt(x: Option<u16>) -> String {
+        x.map(|x| x.to_string()).unwrap_or_default()
     }
-    let Some(junction_start) = find_subslice(sequence, junction) else {
-        return String::new();
-    };
-    let frame = junction_start % 3;
-    String::from_utf8_lossy(&translate_dna(&sequence[frame..])).into_owned()
-}
 
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    (!needle.is_empty() && needle.len() <= haystack.len())
-        .then(|| haystack.windows(needle.len()).position(|w| w == needle))
-        .flatten()
-}
-
-fn translate_dna(seq: &[u8]) -> Vec<u8> {
-    seq.chunks_exact(3)
-        .map(|c| codon_aa(c[0], c[1], c[2]))
-        .collect()
-}
-
-fn codon_aa(a: u8, b: u8, c: u8) -> u8 {
-    let idx = |x: u8| match x.to_ascii_uppercase() {
-        b'T' | b'U' => Some(0usize),
-        b'C' => Some(1),
-        b'A' => Some(2),
-        b'G' => Some(3),
-        _ => None,
-    };
-    let (Some(a), Some(b), Some(c)) = (idx(a), idx(b), idx(c)) else {
-        return b'X';
-    };
-    const TABLE: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
-    TABLE[a * 16 + b * 4 + c]
-}
-
-fn airr_bool(x: bool) -> String {
-    if x {
-        "T".into()
-    } else {
-        "F".into()
+    fn airr_sequence_aa(sequence: &[u8], junction: &[u8]) -> String {
+        if junction.len() < 3 {
+            return String::new();
+        }
+        let Some(junction_start) = ReportWriter::find_subslice(sequence, junction) else {
+            return String::new();
+        };
+        let frame = junction_start % 3;
+        String::from_utf8_lossy(&ReportWriter::translate_dna(&sequence[frame..])).into_owned()
     }
-}
 
-fn airr_tf(x: bool, unknown: bool) -> String {
-    if unknown {
-        String::new()
-    } else if x {
-        "T".into()
-    } else {
-        "F".into()
+    fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        (!needle.is_empty() && needle.len() <= haystack.len())
+            .then(|| haystack.windows(needle.len()).position(|w| w == needle))
+            .flatten()
     }
-}
-fn fasta_token(x: &str) -> String {
-    x.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+
+    fn translate_dna(seq: &[u8]) -> Vec<u8> {
+        seq.chunks_exact(3)
+            .map(|c| ReportWriter::codon_aa(c[0], c[1], c[2]))
+            .collect()
+    }
+
+    fn codon_aa(a: u8, b: u8, c: u8) -> u8 {
+        let idx = |x: u8| match x.to_ascii_uppercase() {
+            b'T' | b'U' => Some(0usize),
+            b'C' => Some(1),
+            b'A' => Some(2),
+            b'G' => Some(3),
+            _ => None,
+        };
+        let (Some(a), Some(b), Some(c)) = (idx(a), idx(b), idx(c)) else {
+            return b'X';
+        };
+        const TABLE: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
+        TABLE[a * 16 + b * 4 + c]
+    }
+
+    fn airr_bool(x: bool) -> String {
+        if x {
+            "T".into()
+        } else {
+            "F".into()
+        }
+    }
+
+    fn airr_tf(x: bool, unknown: bool) -> String {
+        if unknown {
+            String::new()
+        } else if x {
+            "T".into()
+        } else {
+            "F".into()
+        }
+    }
+    fn fasta_token(x: &str) -> String {
+        x.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -509,13 +531,13 @@ mod genomic_vj_distance_tests {
     fn distance_uses_transcription_boundaries() {
         let mut v = segment(SegmentKind::V, 100, 200, Strand::Plus);
         let mut j = segment(SegmentKind::J, 1200, 1250, Strand::Plus);
-        assert_eq!(genomic_vj_distance(&v, &j), Some(1000));
+        assert_eq!(ReportWriter::genomic_vj_distance(&v, &j), Some(1000));
         v.strand = Strand::Minus;
-        assert_eq!(genomic_vj_distance(&v, &j), Some(1100));
+        assert_eq!(ReportWriter::genomic_vj_distance(&v, &j), Some(1100));
         v.start = 1200; v.end = 1250;
         j.start = 100; j.end = 200; j.strand = Strand::Minus;
-        assert_eq!(genomic_vj_distance(&v, &j), Some(1000));
+        assert_eq!(ReportWriter::genomic_vj_distance(&v, &j), Some(1000));
         j.chromosome = "chr2".into();
-        assert_eq!(genomic_vj_distance(&v, &j), None);
+        assert_eq!(ReportWriter::genomic_vj_distance(&v, &j), None);
     }
 }

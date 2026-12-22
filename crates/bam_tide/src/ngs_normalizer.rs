@@ -35,7 +35,7 @@ impl NormalizedMolecule {
     }
 
     pub fn orientation_label(&self) -> &'static str {
-        NgsNormalizerSupport::orientation_label(self.orientation)
+        Self::label_orientation(self.orientation)
     }
 }
 
@@ -85,9 +85,7 @@ impl Default for NormalizerPartial {
     }
 }
 
-pub struct NgsNormalizerSupport;
-
-impl NgsNormalizerSupport {
+impl NormalizerPartial {
     pub fn new_stats() -> RunStats {
         let mut info = RunStats::new(None, 0.0, 0);
         info.start_counter();
@@ -98,7 +96,10 @@ impl NgsNormalizerSupport {
         Scdata::new(1, MatrixValueType::Real)
     }
 
-    pub fn orientation_label(orientation: Orientation) -> &'static str {
+}
+
+impl NormalizedMolecule {
+    pub fn label_orientation(orientation: Orientation) -> &'static str {
         match orientation {
             Orientation::Forward => "forward",
             Orientation::ReverseComplement => "reverse_complement",

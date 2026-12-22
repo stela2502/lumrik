@@ -9,8 +9,10 @@ use crate::process::{MapperRecord, SamReadCluster};
 pub type SamClusterSender = SyncSender<SamReadCluster>;
 pub type SamClusterReceiver = Receiver<SamReadCluster>;
 
-pub fn sam_cluster_channel(buffer_size: usize) -> (SamClusterSender, SamClusterReceiver) {
+impl SamClusterBuffer {
+pub fn channel(buffer_size: usize) -> (SamClusterSender, SamClusterReceiver) {
     sync_channel(buffer_size)
+}
 }
 
 #[derive(Debug)]

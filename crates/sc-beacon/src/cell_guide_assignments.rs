@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::caller::{GuideCall, GuideCalls};
 use crate::dataset::GuideDataset;
-use crate::utils::percent;
+use crate::utils::Percentage;
 
 #[derive(Debug, Clone)]
 pub struct GuideEvidence {
@@ -144,7 +144,7 @@ impl CellGuideAssignments {
             "{:<34} {:>8}  ({:>5.1}%)",
             format!("Clear primary guide (>{:.0}:1):", minimum_odds_ratio),
             clear,
-            percent(clear, guide_positive),
+            clear.percent_of(guide_positive),
         )
         .unwrap();
 
@@ -153,7 +153,7 @@ impl CellGuideAssignments {
             "{:<34} {:>8}  ({:>5.1}%)",
             "Excluded as ambiguous:",
             ambiguous,
-            percent(ambiguous, guide_positive),
+            ambiguous.percent_of(guide_positive),
         )
         .unwrap();
 

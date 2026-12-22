@@ -37,11 +37,7 @@ pub struct CompareReport {
     pub sum_sq: f64,
 
     // --- for Pearson correlation ---
-    sum_x: f64,
-    sum_y: f64,
-    sum_x2: f64,
-    sum_y2: f64,
-    sum_xy: f64,
+    correlation: lumrik_math::PearsonAccumulator,
 
     // NEW:
     pub max_bin: Option<MaxDiffBin>,
@@ -98,11 +94,7 @@ impl CompareReport {
         self.sum_abs += ad;
         self.sum_sq += d * d;
 
-        self.sum_x += x;
-        self.sum_y += y;
-        self.sum_x2 += x * x;
-        self.sum_y2 += y * y;
-        self.sum_xy += x * y;
+        self.correlation.push(x, y);
     }
 
     /// Merge another report into this one (for TOTAL aggregation).
@@ -113,11 +105,7 @@ impl CompareReport {
         self.sum_abs += other.sum_abs;
         self.sum_sq += other.sum_sq;
 
-        self.sum_x += other.sum_x;
-        self.sum_y += other.sum_y;
-        self.sum_x2 += other.sum_x2;
-        self.sum_y2 += other.sum_y2;
-        self.sum_xy += other.sum_xy;
+        self.correlation.merge(&other.correlation);
 
         self.max_bin = match (self.max_bin.take(), other.max_bin.clone()) {
             (None, None) => None,
@@ -189,20 +177,6 @@ impl CompareReport {
 
     /// Pearson correlation between X and Y.
     pub fn pearson(&self) -> f64 {
-        if self.n < 2 {
-            return 0.0;
-        }
-        let n = self.n as f64;
-
-        let num = n * self.sum_xy - self.sum_x * self.sum_y;
-        let den_x = n * self.sum_x2 - self.sum_x * self.sum_x;
-        let den_y = n * self.sum_y2 - self.sum_y * self.sum_y;
-
-        if den_x <= 0.0 || den_y <= 0.0 {
-            return 0.0; // degenerate case (constant vector)
-        }
-
-        let rho = num / (den_x.sqrt() * den_y.sqrt());
-        rho.clamp(-1.0, 1.0)
+        self.correlation.pearson().unwrap_or(0.0)
     }
 }

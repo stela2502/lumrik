@@ -1,6 +1,6 @@
 //! Conservative allele annotation of observed, already reconstructed V/J segments.
 use crate::{Recombination, VdjIndex};
-use crate::recombination::local_alignment;
+use crate::recombination::LocalAlignment;
 use anyhow::Result;
 use std::collections::{BTreeSet, HashMap};
 
@@ -18,8 +18,8 @@ impl ImgtCalls {
         let Some(imgt) = index.imgt() else { return Ok(Default::default()); };
         let (Some(v), Some(j)) = (index.segment(r.v), index.segment(r.j)) else { return Ok(Default::default()); };
         let observed = &r.observed_rearrangement;
-        let va = local_alignment(observed, &v.sequence);
-        let ja = local_alignment(observed, &j.sequence);
+        let va = LocalAlignment::local_alignment(observed, &v.sequence);
+        let ja = LocalAlignment::local_alignment(observed, &j.sequence);
         if va.score <= 0 || ja.score <= 0 || va.query_end > ja.query_start {
             return Ok(Default::default());
         }
@@ -45,7 +45,7 @@ impl ImgtCalls {
             let reference = &self.cache[&region.id];
             // Do not turn ambiguous bases into positive allele evidence.
             if !reference.iter().all(|b| matches!(b.to_ascii_uppercase(), b'A'|b'C'|b'G'|b'T')) { continue; }
-            let aln = local_alignment(query, reference);
+            let aln = LocalAlignment::local_alignment(query, reference);
             let span = aln.query_end - aln.query_start;
             if span < 16 || span * 5 < query.len().min(reference.len()) * 4 || aln.score < (span as i32 * 3 / 2) { continue; }
             if !query[aln.query_start..aln.query_end].iter().all(|b| matches!(b.to_ascii_uppercase(), b'A'|b'C'|b'G'|b'T')) { continue; }

@@ -17,8 +17,9 @@ use std::{
 
 use crate::{FeatureEntry, MapStatus};
 
+#[cfg(test)]
 const SEED_BASES: usize = 16;
-const BIN_COUNT: usize = 256;
+
 const DEFAULT_PHRED: u8 = 30;
 const MAX_CANDIDATES: usize = 10;
 
@@ -55,10 +56,10 @@ impl OneHotGenome {
         assert!(self.reverse.len() <= u32::MAX as usize);
         assert!(seq.len() <= u32::MAX as usize);
         let forward_start = self.forward.len() as u32;
-        self.forward.extend(seq.iter().copied().map(one_hot));
+        self.forward.extend(seq.iter().copied().map(OneHotGenome::one_hot));
         let reverse_start = self.reverse.len() as u32;
         self.reverse
-            .extend(seq.iter().rev().copied().map(complement_one_hot));
+            .extend(seq.iter().rev().copied().map(OneHotGenome::complement_one_hot));
         self.spans.push(ReferenceSpan {
             forward_start,
             reverse_start,
@@ -117,14 +118,20 @@ struct Candidate {
 
 #[derive(Debug, Clone, Copy)]
 struct VerifiedCandidate {
-    candidate: Candidate,
+    feature_index: usize,
+    query_start: isize,
+    reverse: bool,
+    hits: u32,
     score: i32,
     mismatches: u32,
 }
 
 #[derive(Debug, Clone)]
-pub struct FastTagMapper {
-    bins: [Vec<SeedEntry>; BIN_COUNT],
+pub struct FastMapper {
+    bins: Vec<Vec<SeedEntry>>,
+    seed_len: usize,
+    both_strands: bool,
+    locus_ids: Vec<Vec<u64>>,
     features: Vec<FeatureEntry>,
     genome: OneHotGenome,
     packed_features: Vec<OneHotSequence>,
@@ -132,22 +139,64 @@ pub struct FastTagMapper {
     min_hits: u32,
 }
 
-impl Default for FastTagMapper {
+impl Default for FastMapper {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl FastTagMapper {
+impl FastMapper {
     pub fn new() -> Self {
         Self {
-            bins: std::array::from_fn(|_| Vec::new()),
+            bins: vec![Vec::new(); 256],
+            seed_len: 16,
+            both_strands: true,
+            locus_ids: Vec::new(),
             features: Vec::new(),
             genome: OneHotGenome::default(),
             packed_features: Vec::new(),
             packed_reverse_features: Vec::new(),
             min_hits: 4,
         }
+    }
+
+    /// Configure seed width and orientation before adding references.
+    pub fn with_seed_config(mut self, seed_len: usize, both_strands: bool) -> Self {
+        assert!(self.features.is_empty(), "configure before indexing");
+        assert!(matches!(seed_len, 8 | 16));
+        self.seed_len = seed_len;
+        self.both_strands = both_strands;
+        self.bins = vec![Vec::new(); if seed_len == 8 { 65536 } else { 256 }];
+        self
+    }
+
+    pub fn add_locus_feature(&mut self, locus_id: u64, seq: &[u8], feature: FeatureEntry) -> usize {
+        let index = self.add_feature(seq, feature);
+        self.add_locus_alias(index, locus_id);
+        index
+    }
+
+    pub fn locus_ids(&self, feature_index: usize) -> Option<&[u64]> {
+        self.locus_ids.get(feature_index).map(Vec::as_slice)
+    }
+
+    pub fn add_locus_alias(&mut self, feature_index: usize, locus_id: u64) {
+        if let Some(ids) = self.locus_ids.get_mut(feature_index) {
+            if let Err(pos) = ids.binary_search(&locus_id) { ids.insert(pos, locus_id); }
+        }
+    }
+
+    pub fn map_locus_status(&self, locus_id: u64, seq: &[u8]) -> MapStatus {
+        self.map_seed_status(seq, Some(locus_id))
+    }
+
+    /// Exact full-overlap shortcut followed by seed-vote rescue, optionally restricted to a locus.
+    pub fn map_seed_status(&self, seq: &[u8], locus: Option<u64>) -> MapStatus {
+        if let (Some(hit), _) = self.first_direct_full_overlap(seq, locus) {
+            return hit;
+        }
+        let votes = self.discover_candidates_in(seq, locus);
+        self.resolve_votes(votes)
     }
 
     pub fn with_min_hits(mut self, min_hits: u32) -> Self {
@@ -237,34 +286,28 @@ impl FastTagMapper {
             "too many fast-mapper features"
         );
         self.features.push(feature);
+        self.locus_ids.push(Vec::new());
         self.genome.push(seq);
         self.packed_features.push(OneHotSequence::from_bytes(seq));
         self.packed_reverse_features
-            .push(OneHotSequence::from_bytes(&reverse_complement(seq)));
-        if seq.len() < SEED_BASES {
+            .push(OneHotSequence::from_bytes(&OneHotGenome::reverse_complement(seq)));
+        if seq.len() < self.seed_len {
             return feature_index;
         }
 
         self.index_orientation(seq, feature_index, false);
-        let reverse = reverse_complement(seq);
-        self.index_orientation(&reverse, feature_index, true);
+        if self.both_strands {
+            let reverse = OneHotGenome::reverse_complement(seq);
+            self.index_orientation(&reverse, feature_index, true);
+        }
         feature_index
     }
 
     fn index_orientation(&mut self, seq: &[u8], feature_index: usize, reverse: bool) {
-        for (ref_pos, seed) in Rolling16::new(seq) {
-            let (bin_index, prefix_key, confirm) = split_seed(seed);
+        for (ref_pos, seed) in RollingSeed::with_len(seq, self.seed_len) {
+            let (bin_index, prefix_key, confirm) = self.split_seed(seed);
             let bin = &mut self.bins[bin_index];
             let ref_pos = ref_pos as u32;
-            if bin.iter().any(|e| {
-                e.prefix_key == prefix_key
-                    && e.confirm == confirm
-                    && e.feature_index == feature_index as u32
-                    && e.ref_pos == ref_pos
-                    && e.reverse == reverse
-            }) {
-                continue;
-            }
             bin.push(SeedEntry {
                 prefix_key,
                 confirm,
@@ -322,7 +365,7 @@ impl FastTagMapper {
         // immediately against the complete feature and return on the first
         // clean full-overlap match.  Only advance to the next query fragment
         // when this bucket contains no usable placement.
-        let (direct_hit, saw_position) = self.first_direct_full_overlap(seq);
+        let (direct_hit, saw_position) = self.first_direct_full_overlap(seq, None);
         let status = if let Some(hit) = direct_hit {
             hit
         } else if !saw_position {
@@ -354,29 +397,29 @@ impl FastTagMapper {
         let best_score = verified.iter().map(|x| x.score).max()?;
         let mut best = verified.iter().filter(|x| x.score == best_score);
         let winner = *best.next()?;
-        if best.next().is_some() || winner.candidate.hits < self.min_hits {
+        if best.next().is_some() || winner.hits < self.min_hits {
             return None;
         }
         let second_best_score = verified
             .iter()
             .filter(|x| {
-                x.candidate.feature_index != winner.candidate.feature_index
-                    || x.candidate.query_start != winner.candidate.query_start
-                    || x.candidate.reverse != winner.candidate.reverse
+                x.feature_index != winner.feature_index
+                    || x.query_start != winner.query_start
+                    || x.reverse != winner.reverse
             })
             .map(|x| x.score)
             .max();
-        let len = self.genome.spans[winner.candidate.feature_index].len as usize;
+        let len = self.genome.spans[winner.feature_index].len as usize;
         Some(FastAlignment {
-            feature_id: self.features[winner.candidate.feature_index].id,
-            feature_index: winner.candidate.feature_index,
-            query_start: winner.candidate.query_start as usize,
-            strand: if winner.candidate.reverse {
+            feature_id: self.features[winner.feature_index].id,
+            feature_index: winner.feature_index,
+            query_start: winner.query_start as usize,
+            strand: if winner.reverse {
                 AlignmentStrand::Reverse
             } else {
                 AlignmentStrand::Forward
             },
-            seed_hits: winner.candidate.hits,
+            seed_hits: winner.hits,
             score: winner.score,
             second_best_score,
             mismatches: winner.mismatches,
@@ -389,47 +432,30 @@ impl FastTagMapper {
     /// single winner: diagnostic callers can use it to find repeated features
     /// in long reads (for example raw ONT BAM records).
     pub fn align_all(&self, seq: &[u8], qual: Option<&[u8]>) -> Vec<FastAlignment> {
-        let mut candidates = self.discover_candidates(seq);
+        let mut candidates = self.discover_candidates_in(seq, None);
         candidates.retain(|c| c.hits >= self.min_hits);
-        let verified = self.verify_candidates_unbounded(seq, qual, candidates);
+        let verified = self.verify_candidates(seq, qual, candidates, false);
 
         verified
             .into_iter()
             .map(|winner| {
-                let len = self.genome.spans[winner.candidate.feature_index].len as usize;
+                let len = self.genome.spans[winner.feature_index].len as usize;
                 FastAlignment {
-                    feature_id: self.features[winner.candidate.feature_index].id,
-                    feature_index: winner.candidate.feature_index,
-                    query_start: winner.candidate.query_start as usize,
-                    strand: if winner.candidate.reverse {
+                    feature_id: self.features[winner.feature_index].id,
+                    feature_index: winner.feature_index,
+                    query_start: winner.query_start as usize,
+                    strand: if winner.reverse {
                         AlignmentStrand::Reverse
                     } else {
                         AlignmentStrand::Forward
                     },
-                    seed_hits: winner.candidate.hits,
+                    seed_hits: winner.hits,
                     score: winner.score,
                     second_best_score: None,
                     mismatches: winner.mismatches,
                     cigar: format!("{len}M"),
                 }
             })
-            .collect()
-    }
-
-    fn verify_candidates_unbounded(
-        &self,
-        seq: &[u8],
-        qual: Option<&[u8]>,
-        candidates: Vec<Candidate>,
-    ) -> Vec<VerifiedCandidate> {
-        if let Some(q) = qual {
-            if q.len() != seq.len() {
-                return Vec::new();
-            }
-        }
-        candidates
-            .into_iter()
-            .filter_map(|c| self.verify_candidate(seq, qual, c))
             .collect()
     }
 
@@ -442,11 +468,12 @@ impl FastTagMapper {
     ///
     /// The bool reports whether *any* indexed position was seen.  If false,
     /// the caller can return NoHit without running the exact-seed scan again.
-    fn first_direct_full_overlap(&self, seq: &[u8]) -> (Option<MapStatus>, bool) {
+    fn first_direct_full_overlap(&self, seq: &[u8], locus: Option<u64>) -> (Option<MapStatus>, bool) {
         let mut packed_query: Option<OneHotSequence> = None;
         let mut saw_position = false;
+        let mut exact_feature = None;
 
-        for (query_pos, seed) in Rolling16::new(seq) {
+        for (query_pos, seed) in RollingSeed::with_len(seq, self.seed_len) {
             // The exact seed is only a locator for the full-feature check.
             // Probing every overlapping 16-mer is unnecessary and makes the
             // overwhelmingly common no-hit read pay ~135 index lookups for a
@@ -457,16 +484,17 @@ impl FastTagMapper {
                 continue;
             }
 
-            let (bin_index, prefix_key, confirm) = split_seed(seed);
+            let (bin_index, prefix_key, confirm) = self.split_seed(seed);
             for entry in &self.bins[bin_index] {
                 if entry.prefix_key != prefix_key || entry.confirm != confirm {
                     continue;
                 }
+                if !self.in_locus(entry.feature_index as usize, locus) { continue; }
                 saw_position = true;
 
                 let feature_index = entry.feature_index as usize;
                 let reference_len = self.genome.spans[feature_index].len as usize;
-                if reference_len <= SEED_BASES {
+                if locus.is_none() && reference_len <= self.seed_len {
                     continue;
                 }
 
@@ -494,13 +522,15 @@ impl FastTagMapper {
                 } else {
                     &self.packed_features[feature_index]
                 };
-                let Some((informative, compatible)) =
-                    query.compatibility_counts(query_start, reference, 0, reference_len)
-                else {
-                    continue;
-                };
-
-                if informative == reference_len && compatible == reference_len {
+                if query.matches_at(query_start, reference, 0, reference_len, 0) {
+                    if locus.is_some() {
+                        match exact_feature {
+                            None => exact_feature = Some(feature_index),
+                            Some(previous) if previous == feature_index => {},
+                            Some(_) => return (None, true),
+                        }
+                        continue;
+                    }
                     return (
                         Some(MapStatus::Hit {
                             feature_id: self.features[feature_index].id,
@@ -513,17 +543,24 @@ impl FastTagMapper {
             }
         }
 
-        (None, saw_position)
+        (exact_feature.map(|feature_index| MapStatus::Hit {
+            feature_id: self.features[feature_index].id, feature_index, hits: 1,
+        }), saw_position)
     }
 
-    fn discover_candidates(&self, seq: &[u8]) -> Vec<Candidate> {
+    fn in_locus(&self, feature_index: usize, locus: Option<u64>) -> bool {
+        locus.map_or(true, |id| self.locus_ids[feature_index].binary_search(&id).is_ok())
+    }
+
+    fn discover_candidates_in(&self, seq: &[u8], locus: Option<u64>) -> Vec<Candidate> {
         let mut candidates: Vec<Candidate> = Vec::new();
-        for (query_pos, seed) in Rolling16::new(seq) {
-            let (bin_index, prefix_key, confirm) = split_seed(seed);
+        for (query_pos, seed) in RollingSeed::with_len(seq, self.seed_len) {
+            let (bin_index, prefix_key, confirm) = self.split_seed(seed);
             for entry in &self.bins[bin_index] {
                 if entry.prefix_key != prefix_key || entry.confirm != confirm {
                     continue;
                 }
+                if !self.in_locus(entry.feature_index as usize, locus) { continue; }
                 let query_start = query_pos as isize - entry.ref_pos as isize;
                 if let Some(c) = candidates.iter_mut().find(|c| {
                     c.feature_index == entry.feature_index as usize
@@ -544,8 +581,39 @@ impl FastTagMapper {
         candidates
     }
 
+    fn resolve_votes(&self, votes: Vec<Candidate>) -> MapStatus {
+        let Some(best_hits) = votes.iter().map(|c| c.hits).max() else {
+            return MapStatus::NoHit;
+        };
+        if best_hits < self.min_hits {
+            return MapStatus::NoHit;
+        }
+
+        let mut best: Vec<_> = votes
+            .into_iter()
+            .filter(|c| c.hits == best_hits)
+            .collect();
+        if best.len() != 1 {
+            best.sort_by_key(|c| (c.feature_index, c.query_start));
+            return MapStatus::Tie {
+                hits: best_hits,
+                feature_ids: best
+                    .into_iter()
+                    .map(|c| self.features[c.feature_index].id)
+                    .collect(),
+            };
+        }
+
+        let Candidate { feature_index, hits, .. } = best.pop().unwrap();
+        MapStatus::Hit {
+            feature_id: self.features[feature_index].id,
+            feature_index,
+            hits,
+        }
+    }
+
     fn best_candidates(&self, seq: &[u8], qual: Option<&[u8]>) -> Vec<VerifiedCandidate> {
-        self.verify_candidates(seq, qual, self.discover_candidates(seq))
+        self.verify_candidates(seq, qual, self.discover_candidates_in(seq, None), true)
     }
 
     fn verify_candidates(
@@ -553,15 +621,18 @@ impl FastTagMapper {
         seq: &[u8],
         qual: Option<&[u8]>,
         mut candidates: Vec<Candidate>,
+        bounded: bool,
     ) -> Vec<VerifiedCandidate> {
         if let Some(q) = qual {
             if q.len() != seq.len() {
                 return Vec::new();
             }
         }
-        candidates.retain(|c| c.hits >= self.min_hits);
-        candidates.sort_unstable_by(|a, b| b.hits.cmp(&a.hits));
-        candidates.truncate(MAX_CANDIDATES);
+        if bounded {
+            candidates.retain(|c| c.hits >= self.min_hits);
+            candidates.sort_unstable_by(|a, b| b.hits.cmp(&a.hits));
+            candidates.truncate(MAX_CANDIDATES);
+        }
         candidates
             .into_iter()
             .filter_map(|c| self.verify_candidate(seq, qual, c))
@@ -583,17 +654,20 @@ impl FastTagMapper {
         let mut score = 0i32;
         let mut mismatches = 0u32;
         for (i, (&read_base, &reference_base)) in query.iter().zip(reference).enumerate() {
-            let read_one_hot = one_hot(read_base);
+            let read_one_hot = OneHotGenome::one_hot(read_base);
             let q = qslice.map(|x| x[i]).unwrap_or(DEFAULT_PHRED).min(60);
             if read_one_hot != 0 && read_one_hot == reference_base {
-                score += match_reward(q);
+                score += FastMapper::match_reward(q);
             } else {
                 mismatches += 1;
-                score -= mismatch_penalty(q);
+                score -= FastMapper::mismatch_penalty(q);
             }
         }
         Some(VerifiedCandidate {
-            candidate,
+            feature_index: candidate.feature_index,
+            query_start: candidate.query_start,
+            reverse: candidate.reverse,
+            hits: candidate.hits,
             score,
             mismatches,
         })
@@ -605,16 +679,16 @@ impl FastTagMapper {
         };
         let best: Vec<_> = verified.iter().filter(|x| x.score == best_score).collect();
         if best.len() != 1 {
-            let hits = best.iter().map(|x| x.candidate.hits).max().unwrap_or(0);
+            let hits = best.iter().map(|x| x.hits).max().unwrap_or(0);
             let mut feature_ids: Vec<_> = best
                 .iter()
-                .map(|x| self.features[x.candidate.feature_index].id)
+                .map(|x| self.features[x.feature_index].id)
                 .collect();
             feature_ids.sort_unstable();
             feature_ids.dedup();
             return MapStatus::Tie { hits, feature_ids };
         }
-        let c = best[0].candidate;
+        let c = best[0];
         MapStatus::Hit {
             feature_id: self.features[c.feature_index].id,
             feature_index: c.feature_index,
@@ -623,15 +697,20 @@ impl FastTagMapper {
     }
 }
 
+impl FastMapper {
 #[inline]
 fn match_reward(q: u8) -> i32 {
     2 + i32::from(q) / 20
 }
+}
+impl FastMapper {
 #[inline]
 fn mismatch_penalty(q: u8) -> i32 {
     2 + i32::from(q) / 5
 }
+}
 
+impl OneHotGenome {
 #[inline]
 fn one_hot(base: u8) -> u8 {
     match base {
@@ -642,6 +721,8 @@ fn one_hot(base: u8) -> u8 {
         _ => 0,
     }
 }
+}
+impl OneHotGenome {
 #[inline]
 fn complement_one_hot(base: u8) -> u8 {
     match base {
@@ -652,41 +733,53 @@ fn complement_one_hot(base: u8) -> u8 {
         _ => 0,
     }
 }
-fn reverse_complement(seq: &[u8]) -> Vec<u8> {
-    seq.iter()
-        .rev()
-        .map(|&b| match b {
-            b'A' | b'a' => b'T',
-            b'C' | b'c' => b'G',
-            b'G' | b'g' => b'C',
-            b'T' | b't' => b'A',
-            _ => b'N',
-        })
-        .collect()
+}
+impl OneHotGenome {
+    fn reverse_complement(seq: &[u8]) -> Vec<u8> {
+        seq.iter()
+            .rev()
+            .map(|&b| match b {
+                b'A' | b'a' => b'T',
+                b'C' | b'c' => b'G',
+                b'G' | b'g' => b'C',
+                b'T' | b't' => b'A',
+                _ => b'N',
+            })
+            .collect()
+    }
 }
 
-fn split_seed(seed: u32) -> (usize, u8, u16) {
-    let first_8 = (seed >> 16) as u16;
-    ((first_8 >> 8) as usize, first_8 as u8, seed as u16)
+impl FastMapper {
+    fn split_seed(&self, seed: u32) -> (usize, u8, u16) {
+        if self.seed_len == 8 { return (seed as usize, 0, 0); }
+        let first_8 = (seed >> 16) as u16;
+        ((first_8 >> 8) as usize, first_8 as u8, seed as u16)
+    }
 }
 
-struct Rolling16<'a> {
+struct RollingSeed<'a> {
     seq: &'a [u8],
     pos: usize,
     word: u32,
     valid_bases: usize,
+    len: usize,
+    mask: u32,
 }
-impl<'a> Rolling16<'a> {
-    fn new(seq: &'a [u8]) -> Self {
+impl<'a> RollingSeed<'a> {
+    #[cfg(test)]
+    fn new(seq: &'a [u8]) -> Self { Self::with_len(seq, SEED_BASES) }
+    fn with_len(seq: &'a [u8], len: usize) -> Self {
         Self {
             seq,
             pos: 0,
             word: 0,
             valid_bases: 0,
+            len,
+            mask: u32::MAX >> (32 - 2 * len),
         }
     }
 }
-impl Iterator for Rolling16<'_> {
+impl Iterator for RollingSeed<'_> {
     type Item = (usize, u32);
     fn next(&mut self) -> Option<Self::Item> {
         while self.pos < self.seq.len() {
@@ -698,10 +791,10 @@ impl Iterator for Rolling16<'_> {
             };
             match bits {
                 Some(bits) => {
-                    self.word = (self.word << 2) | bits;
+                    self.word = ((self.word << 2) | bits) & self.mask;
                     self.valid_bases += 1;
-                    if self.valid_bases >= SEED_BASES {
-                        return Some((self.pos - SEED_BASES, self.word));
+                    if self.valid_bases >= self.len {
+                        return Some((self.pos - self.len, self.word));
                     }
                 }
                 None => {
@@ -714,26 +807,12 @@ impl Iterator for Rolling16<'_> {
     }
 }
 
-pub(crate) fn encode_8mer(seq: &[u8]) -> Option<u16> {
-    if seq.len() != 8 {
-        return None;
-    }
-    let mut word = 0u16;
-    for &base in seq {
-        if matches!(base, b'N' | b'n') {
-            return None;
-        }
-        word = (word << 2) | u16::from(IntToDna::encode_binary(base).ok()?);
-    }
-    Some(word)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn rolling_16_matches_expected_encoding() {
-        let seeds = Rolling16::new(b"ACGTACGTACGTACGTA").collect::<Vec<_>>();
+        let seeds = RollingSeed::new(b"ACGTACGTACGTACGTA").collect::<Vec<_>>();
         assert_eq!(seeds.len(), 2);
         assert_eq!(seeds[0].0, 0);
         assert_eq!(seeds[1].0, 1);
@@ -742,7 +821,7 @@ mod tests {
     #[test]
     fn invalid_base_resets_window() {
         assert_eq!(
-            Rolling16::new(b"AAAAAAAAAAAAAAAANAAAAAAAAAAAAAAAA").count(),
+            RollingSeed::new(b"AAAAAAAAAAAAAAAANAAAAAAAAAAAAAAAA").count(),
             2
         );
     }
@@ -755,6 +834,59 @@ mod tests {
     }
     #[test]
     fn quality_changes_mismatch_score() {
-        assert!(mismatch_penalty(40) > mismatch_penalty(5));
+        assert!(FastMapper::mismatch_penalty(40) > FastMapper::mismatch_penalty(5));
+    }
+    #[test]
+    fn short_queries_have_no_seed_in_either_configuration() {
+        for seed_len in [8, 16] {
+            let mut mapper = FastMapper::new().with_seed_config(seed_len, false);
+            mapper.add_locus_feature(1, b"ACG", FeatureEntry::new(1, "short", "test"));
+            assert_eq!(mapper.map_locus_status(1, b"ACG"), MapStatus::NoHit);
+        }
+    }
+
+    #[test]
+    fn shared_sequence_is_resolved_inside_locus() {
+        let mut mapper = FastMapper::new().with_seed_config(8, false).with_min_hits(3);
+        mapper.add_locus_feature(
+            11,
+            b"AACCGGTTAACCGGTT",
+            FeatureEntry::new(1, "cell11", "test"),
+        );
+        mapper.add_locus_feature(
+            22,
+            b"AACCGGTTAACCGGTT",
+            FeatureEntry::new(2, "cell22", "test"),
+        );
+
+        assert!(matches!(
+            mapper.map_locus_status(11, b"AACCGGTTAACCGGTT"),
+            MapStatus::Hit { feature_id: 1, .. }
+        ));
+        assert!(matches!(
+            mapper.map_locus_status(22, b"AACCGGTTAACCGGTT"),
+            MapStatus::Hit { feature_id: 2, .. }
+        ));
+        assert_eq!(mapper.map_locus_status(33, b"AACCGGTTAACCGGTT"), MapStatus::NoHit);
+    }
+    #[test]
+    fn one_sequence_can_have_multiple_locus_aliases() {
+        let mut mapper = FastMapper::new().with_seed_config(8, false).with_min_hits(3);
+        let feature = mapper.add_locus_feature(
+            11,
+            b"AACCGGTTAACCGGTT",
+            FeatureEntry::new(1, "clone", "test"),
+        );
+        mapper.add_locus_alias(feature, 22);
+
+        assert!(matches!(
+            mapper.map_locus_status(11, b"AACCGGTTAACCGGTT"),
+            MapStatus::Hit { feature_id: 1, .. }
+        ));
+        assert!(matches!(
+            mapper.map_locus_status(22, b"AACCGGTTAACCGGTT"),
+            MapStatus::Hit { feature_id: 1, .. }
+        ));
+        assert_eq!(mapper.map_locus_status(33, b"AACCGGTTAACCGGTT"), MapStatus::NoHit);
     }
 }

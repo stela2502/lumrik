@@ -6,22 +6,10 @@ use std::io::BufWriter;
 use std::io::Write;
 use std::path::Path;
 
-pub struct RegionBounds {
-    pub cdr1_start: usize,
-    pub cdr1_end: usize,
-    pub cdr2_start: usize,
-    pub cdr2_end: usize,
-    pub cdr3_start: usize,
-    pub cdr3_end: usize,
-}
-
 pub struct CloneData {
     pub dna: Vec<String>,  // unique DNA sequences
     pub aa: Vec<String>,   // AA translated from DNA
     pub count: Vec<usize>, // counts per DNA sequence
-
-    // CDR1-3 positions
-    pub bounds: Option<RegionBounds>,
 }
 
 impl Default for CloneData {
@@ -30,7 +18,6 @@ impl Default for CloneData {
             dna: Vec::new(),
             aa: Vec::new(),
             count: Vec::new(),
-            bounds: None,
         }
     }
 }
@@ -56,13 +43,12 @@ impl CloneData {
         }
 
         // Translate DNA → AA
-        let aa: Vec<String> = dna.iter().map(|s| translate_imgt_alignment(s)).collect();
+        let aa: Vec<String> = dna.iter().map(|s| CloneData::translate_imgt_alignment(s)).collect();
 
         CloneData {
             dna,
             aa,
             count,
-            bounds: None,
         }
     }
 
@@ -75,7 +61,6 @@ impl CloneData {
             dna: labels,
             aa,
             count,
-            bounds: None,
         }
     }
 
@@ -163,7 +148,6 @@ impl CloneData {
         self.dna = new_dna;
         self.aa = new_aa;
         self.count = new_count;
-        self.bounds = None;
     }
 
     /// Identify Cys104 and J118 anchor using IMGT-like consensus across whole clone set.
@@ -240,6 +224,7 @@ impl CloneData {
     }
 }
 
+impl CloneData {
 fn translate_maybe_gap_codon(codon: &[char]) -> char {
     // If one or more positions was a gap / missing nucleotide → X
     if codon.contains(&'N') {
@@ -247,7 +232,8 @@ fn translate_maybe_gap_codon(codon: &[char]) -> char {
     }
 
     let codon_string: String = codon.iter().collect();
-    translate_codon(&codon_string)
+    CloneData::translate_codon(&codon_string)
+}
 }
 
 /// Translate an IMGT-gapped nucleotide alignment into an aligned AA sequence.
@@ -260,6 +246,7 @@ fn translate_maybe_gap_codon(codon: &[char]) -> char {
 ///   they must be inserted explicitly by caller (not here).
 /// - If we encounter less than 3 nucleotides at the end → emit 'X'.
 /// - If a region contains only gaps → emit 'X'.
+impl CloneData {
 pub fn translate_imgt_alignment(seq: &str) -> String {
     let mut aa = String::new();
     let mut codon: Vec<char> = Vec::new();
@@ -280,7 +267,7 @@ pub fn translate_imgt_alignment(seq: &str) -> String {
         }
 
         if codon.len() == 3 {
-            aa.push(translate_maybe_gap_codon(&codon));
+            aa.push(CloneData::translate_maybe_gap_codon(&codon));
             codon.clear();
         }
     }
@@ -292,7 +279,9 @@ pub fn translate_imgt_alignment(seq: &str) -> String {
 
     aa
 }
+}
 
+impl CloneData {
 /// Translate a codon to an amino acid
 fn translate_codon(c: &str) -> char {
     match &c.to_ascii_uppercase()[..] {
@@ -320,6 +309,7 @@ fn translate_codon(c: &str) -> char {
         _ => 'X',                     // unknown / incomplete codon
     }
 }
+}
 
 #[test]
 fn test_imgt_long_gap_yields_long_x_prefix() {
@@ -339,7 +329,7 @@ fn test_imgt_long_gap_yields_long_x_prefix() {
     expected.push_str(aa_tail1);
 
     // Perform translation
-    let aa = translate_imgt_alignment(nt);
+    let aa = CloneData::translate_imgt_alignment(nt);
 
     // 1. Leading X's are correct
     assert!(

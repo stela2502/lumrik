@@ -3,18 +3,6 @@ use anyhow::{Result, bail};
 use crate::dataset::GuideDataset;
 
 #[derive(Debug, Clone)]
-pub struct BackgroundConfig {
-    /// Symmetric Dirichlet pseudocount for guide frequencies.
-    pub alpha: f64,
-}
-
-impl Default for BackgroundConfig {
-    fn default() -> Self {
-        Self { alpha: 0.5 }
-    }
-}
-
-#[derive(Debug, Clone)]
 pub struct AmbientModel {
     /// p_g: fraction of ambient guide molecules belonging to guide g.
     pub guide_probability: Vec<f64>,
@@ -26,14 +14,14 @@ pub struct AmbientModel {
 }
 
 impl AmbientModel {
-    pub fn fit(data: &GuideDataset, cfg: &BackgroundConfig) -> Result<Self> {
+    pub fn fit(data: &GuideDataset, alpha: f64) -> Result<Self> {
         if data.n_guides() == 0 {
             bail!("Cannot fit ambient model without guides");
         }
         if data.n_cells() == 0 {
             bail!("Cannot fit ambient model without background droplets");
         }
-        if cfg.alpha < 0.0 {
+        if alpha < 0.0 {
             bail!("Dirichlet alpha must be >= 0");
         }
 
@@ -48,10 +36,10 @@ impl AmbientModel {
             bail!("No guide UMIs were observed in background droplets");
         }
 
-        let denom = total_umis as f64 + cfg.alpha * guide_umis.len() as f64;
+        let denom = total_umis as f64 + alpha * guide_umis.len() as f64;
         let guide_probability = guide_umis
             .iter()
-            .map(|&n| (n as f64 + cfg.alpha) / denom)
+            .map(|&n| (n as f64 + alpha) / denom)
             .collect();
 
         Ok(Self {

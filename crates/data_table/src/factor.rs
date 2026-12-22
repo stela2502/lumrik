@@ -201,29 +201,8 @@ impl Factor {
             return f64::NAN;
         }
 
-        // For one-hot encoding, presence means 1.0 — but we still must register the level
-        if self.one_hot {
-            if !self.level_to_index.contains_key(trimmed) {
-                let new_idx = self.levels.len() as f64;
-                self.levels.push(trimmed.to_string());
-                self.level_to_index.insert(trimmed.to_string(), new_idx);
-                self.index_to_level
-                    .insert(OrderedFloat(new_idx), trimmed.to_string());
-            }
-            return 1.0;
-        }
-
-        // For dense encoding: assign incremental indices
-        if let Some(&idx) = self.level_to_index.get(trimmed) {
-            idx
-        } else {
-            let new_idx = self.levels.len() as f64;
-            self.levels.push(trimmed.to_string());
-            self.level_to_index.insert(trimmed.to_string(), new_idx);
-            self.index_to_level
-                .insert(OrderedFloat(new_idx), trimmed.to_string());
-            new_idx
-        }
+        let idx = self.level_to_index_literal(trimmed);
+        if self.one_hot { 1.0 } else { idx }
     }
 
     /// Push a value for this factor.
@@ -379,6 +358,20 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::{DataTable, Factor};
+
+    #[test]
+    fn literal_and_normalized_registration_share_indices() {
+        for one_hot in [false, true] {
+            let mut factor = Factor::new("test", one_hot);
+            assert_eq!(factor.level_to_index_literal("A"), 0.0);
+            assert_eq!(factor.level_to_index(" B "), 1.0);
+            assert_eq!(factor.level_to_index(" A "), if one_hot { 1.0 } else { 0.0 });
+            assert!(factor.level_to_index(" NA ").is_nan());
+            assert_eq!(factor.level_to_index_literal("NA"), 2.0);
+            assert_eq!(factor.get_levels(), &["A", "B", "NA"]);
+            assert_eq!(factor.get_string(1.0), "B");
+        }
+    }
 
     #[test]
     fn test_save_and_load_factors() -> Result<(), Box<dyn std::error::Error>> {

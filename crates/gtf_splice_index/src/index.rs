@@ -6,7 +6,7 @@ use crate::annotation::io::{AnnotationReader, AnnotationRecord, ParseError};
 use crate::model::gene::Gene;
 use crate::model::transcript::Transcript;
 use crate::model::types::{GeneId, MatchClass, MatchHit, MatchOptions, TranscriptId};
-use crate::placement::{ChrBuckets, partition_point};
+use crate::placement::ChrBuckets;
 #[allow(unused_imports)]
 use crate::types::{RefBlock, SplicedRead, Strand};
 
@@ -697,11 +697,7 @@ impl SpliceIndex {
         };
 
         idx.chr_buckets = (0..idx.chr_names.len())
-            .map(|_| ChrBuckets {
-                bin_width,
-                bins: Vec::new(),
-                max_end: 0,
-            })
+            .map(|_| ChrBuckets::new(bin_width))
             .collect();
 
         // ----------------------------
@@ -827,6 +823,7 @@ impl SpliceIndex {
         // the transcript objects.
         let mut cds_by_tx: HashMap<String, (u32, u32)> = HashMap::new();
         let mut protein_names_by_tx: HashMap<String, Vec<String>> = HashMap::new();
+        let mut seen_protein_names: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
 
         for rec in AnnotationReader::new(reader).records() {
             let rec = rec?;
@@ -837,12 +834,13 @@ impl SpliceIndex {
                 .pick_first_attr(&keys.transcript_id_keys)
                 .or_else(|| rec.pick_first_attr(&keys.parent_keys))
             {
-                for tx_key in split_gff3_parent_list(&tx_key_raw) {
+                for tx_key in SpliceIndex::split_gff3_parent_list(&tx_key_raw) {
+                    let seen = seen_protein_names.entry(tx_key.clone()).or_default();
                     let values = protein_names_by_tx.entry(tx_key).or_default();
                     for key in &keys.protein_id_keys {
                         if let Some(value) = rec.attr(key) {
                             let value = value.trim();
-                            if !value.is_empty() && !values.iter().any(|known| known == value) {
+                            if !value.is_empty() && seen.insert(value.to_owned()) {
                                 values.push(value.to_owned());
                             }
                         }
@@ -855,7 +853,7 @@ impl SpliceIndex {
                     .pick_first_attr(&keys.transcript_id_keys)
                     .or_else(|| rec.pick_first_attr(&keys.parent_keys))
                 {
-                    for tx_key in split_gff3_parent_list(&tx_key_raw) {
+                    for tx_key in SpliceIndex::split_gff3_parent_list(&tx_key_raw) {
                         cds_by_tx
                             .entry(tx_key)
                             .and_modify(|span| {
@@ -900,7 +898,7 @@ impl SpliceIndex {
                 })?;
 
             // Parent can be comma-separated in GFF3; support multi-parent exons.
-            let tx_keys: Vec<String> = split_gff3_parent_list(&tx_key_raw);
+            let tx_keys: Vec<String> = SpliceIndex::split_gff3_parent_list(&tx_key_raw);
 
             // Intern gene (create once)
             let gene_id = self.intern_gene(&rec, &keys, &gene_key, &mut gene_key_to_id);
@@ -984,50 +982,14 @@ impl SpliceIndex {
         start0: u32,
         end0: u32,
     ) -> Vec<TranscriptId> {
-        if chr_id >= self.chr_buckets.len() {
+        let Some(chr) = self.chr_buckets.get(chr_id) else {
             return Vec::new();
-        }
-
-        let chr_bins = &self.chr_buckets[chr_id];
-
-        if chr_bins.bins.is_empty() || end0 <= start0 {
-            return Vec::new();
-        }
-
-        let first_bin = (start0 / chr_bins.bin_width) as usize;
-        if first_bin >= chr_bins.bins.len() {
-            return Vec::new();
-        }
-
-        let last_bin = ((end0.saturating_sub(1)) / chr_bins.bin_width) as usize;
-        let last_bin = last_bin.min(chr_bins.bins.len() - 1);
-
-        let mut candidates: HashSet<TranscriptId> = HashSet::new();
-
-        for bin_idx in first_bin..=last_bin {
-            let transcripts_in_bin = &chr_bins.bins[bin_idx];
-            if transcripts_in_bin.is_empty() {
-                continue;
-            }
-
-            // Binary search:
-            // find first transcript where start >= end0
-            let cutoff = partition_point(transcripts_in_bin, |&tx_id| {
-                self.tx_span_start[tx_id] < end0
-            });
-
-            // Only transcripts with start < end0 can overlap
-            for &tx_id in &transcripts_in_bin[..cutoff] {
-                // True overlap condition
-                if self.tx_span_end[tx_id] > start0 {
-                    candidates.insert(tx_id);
-                }
-            }
-        }
-        // Deduplicate across bins
-        let ret = candidates.into_iter().collect();
-
-        ret
+        };
+        chr.overlapping_placements(start0, end0, &self.tx_span_start, &self.tx_span_end, true)
+            .map(|(_, id)| id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect()
     }
 
     /// Genes overlapping a genomic span, retaining the bucket in which the
@@ -1041,36 +1003,13 @@ impl SpliceIndex {
         start0: u32,
         end0: u32,
     ) -> Vec<(usize, GeneId)> {
-        if chr_id >= self.chr_buckets.len() || end0 <= start0 {
+        let Some(chr) = self.chr_buckets.get(chr_id) else {
             return Vec::new();
-        }
-
-        let chr_bins = &self.chr_buckets[chr_id];
-        if chr_bins.bins.is_empty() {
-            return Vec::new();
-        }
-
-        let first_bin = (start0 / chr_bins.bin_width) as usize;
-        if first_bin >= chr_bins.bins.len() {
-            return Vec::new();
-        }
-
-        let last_bin = ((end0.saturating_sub(1)) / chr_bins.bin_width) as usize;
-        let last_bin = last_bin.min(chr_bins.bins.len() - 1);
-        let mut hits = HashSet::<(usize, GeneId)>::new();
-
-        for bin_idx in first_bin..=last_bin {
-            let transcripts_in_bin = &chr_bins.bins[bin_idx];
-            let cutoff = partition_point(transcripts_in_bin, |&tx_id| {
-                self.tx_span_start[tx_id] < end0
-            });
-
-            for &tx_id in &transcripts_in_bin[..cutoff] {
-                if self.tx_span_end[tx_id] > start0 {
-                    hits.insert((bin_idx, self.transcripts[tx_id].gene_id));
-                }
-            }
-        }
+        };
+        let hits: HashSet<_> = chr
+            .overlapping_placements(start0, end0, &self.tx_span_start, &self.tx_span_end, true)
+            .map(|(bin, id)| (bin, self.transcripts[id].gene_id))
+            .collect();
 
         let mut ret: Vec<_> = hits.into_iter().collect();
         ret.sort_unstable();
@@ -1433,7 +1372,7 @@ impl SpliceIndex {
         let mut idx: Self = if file_version == 2 {
             bincode::deserialize_from(&mut f)?
         } else {
-            compact_storage::read_bincode(&mut f)?
+            SpliceIndex::read_bincode(&mut f)?
         };
         idx.rebuild_exon_masks();
 
@@ -1471,6 +1410,7 @@ impl SpliceIndex {
     }
 }
 
+impl SpliceIndex {
 /// Split Parent= list (GFF3) by commas; also trim whitespace.
 fn split_gff3_parent_list(raw: &str) -> Vec<String> {
     let raw = raw.trim();
@@ -1483,6 +1423,7 @@ fn split_gff3_parent_list(raw: &str) -> Vec<String> {
     } else {
         vec![raw.to_string()]
     }
+}
 }
 
 /*

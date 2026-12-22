@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 
-use crate::stats::{PosteriorEvidence, expected_ambient_given_true};
+use crate::stats::PosteriorEvidence;
 
 #[derive(Debug, Clone)]
 pub struct BinaryCountFitConfig {
@@ -45,19 +45,11 @@ pub struct BinaryCountFit {
     pub converged: bool,
 }
 
+impl BinaryCountFitConfig {
 /// Fit a two-component count mixture using Beacon's existing evidence model.
-///
-/// Background observations are modeled as Poisson(background_mean). Signal
-/// observations are modeled as Poisson(background_mean) + NB(signal_mean,
-/// theta). The returned posterior for each input value is P(signal | count).
-pub fn fit_binary_counts(counts: &[u32]) -> Result<BinaryCountFit> {
-    fit_binary_counts_with_config(counts, &BinaryCountFitConfig::default())
-}
-
-pub fn fit_binary_counts_with_config(
-    counts: &[u32],
-    cfg: &BinaryCountFitConfig,
-) -> Result<BinaryCountFit> {
+/// Background is Poisson; signal is Poisson plus negative binomial.
+pub fn fit(&self, counts: &[u32]) -> Result<BinaryCountFit> {
+    let cfg = self;
     if counts.is_empty() {
         bail!("Cannot fit binary count mixture without observations");
     }
@@ -67,7 +59,7 @@ pub fn fit_binary_counts_with_config(
     }
 
     let n = counts.len() as f64;
-    let (mut background_mean, mut signal_mean) = initialize(counts, cfg);
+    let (mut background_mean, mut signal_mean) = BinaryCountFitConfig::initialize(counts, cfg);
     let mut signal_prior = cfg.initial_signal_prior.clamp(1e-9, 1.0 - 1e-9);
     let mut theta = cfg.initial_dispersion.max(0.05);
     let mut posteriors = vec![0.0; counts.len()];
@@ -92,7 +84,7 @@ pub fn fit_binary_counts_with_config(
                 PosteriorEvidence::new(count, background_mean, signal_prior, signal_mean, theta);
 
             let ambient_if_signal =
-                expected_ambient_given_true(count, background_mean, signal_mean, theta);
+                PosteriorEvidence::expected_ambient_given_true(count, background_mean, signal_mean, theta);
 
             let p = evidence.probability;
             let expected_ambient = (1.0 - p) * count as f64 + p * ambient_if_signal;
@@ -131,10 +123,10 @@ pub fn fit_binary_counts_with_config(
             };
         }
 
-        let delta = relative_delta(old_background_mean, background_mean)
-            .max(relative_delta(old_signal_prior, signal_prior))
-            .max(relative_delta(old_signal_mean, signal_mean))
-            .max(relative_delta(old_theta, theta));
+        let delta = Self::relative_delta(old_background_mean, background_mean)
+            .max(Self::relative_delta(old_signal_prior, signal_prior))
+            .max(Self::relative_delta(old_signal_mean, signal_mean))
+            .max(Self::relative_delta(old_theta, theta));
 
         if delta < cfg.tolerance {
             converged = true;
@@ -187,6 +179,8 @@ fn relative_delta(old: f64, new: f64) -> f64 {
     (old - new).abs() / old.abs().max(new.abs()).max(1e-9)
 }
 
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,7 +191,7 @@ mod tests {
             0, 0, 1, 1, 1, 2, 2, 1, 0, 2, 35, 40, 45, 50, 55, 60, 42, 48, 52, 58,
         ];
 
-        let fit = fit_binary_counts(&counts).unwrap();
+        let fit = BinaryCountFitConfig::default().fit(&counts).unwrap();
 
         assert!(fit.background_mean < 5.0);
         assert!(fit.signal_mean > 20.0);
@@ -214,7 +208,7 @@ mod tests {
     #[test]
     fn preserves_input_order() {
         let counts = [50, 1, 45, 0, 60, 2];
-        let fit = fit_binary_counts(&counts).unwrap();
+        let fit = BinaryCountFitConfig::default().fit(&counts).unwrap();
 
         assert!(fit.posteriors[0] > fit.posteriors[1]);
         assert!(fit.posteriors[2] > fit.posteriors[3]);
@@ -223,6 +217,6 @@ mod tests {
 
     #[test]
     fn rejects_empty_input() {
-        assert!(fit_binary_counts(&[]).is_err());
+        assert!(BinaryCountFitConfig::default().fit(&[]).is_err());
     }
 }

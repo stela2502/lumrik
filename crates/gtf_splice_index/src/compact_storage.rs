@@ -13,19 +13,21 @@ struct Compact {
     rebuild_names: [bool; 3],
 }
 
-fn gene_names(index: &SpliceIndex) -> HashMap<String, usize> {
-    let mut map = HashMap::new();
-    for gene in &index.genes {
-        for name in &gene.names { map.entry(name.clone()).or_insert(gene.id); }
+impl Compact {
+    fn gene_names(index: &SpliceIndex) -> HashMap<String, usize> {
+        let mut map = HashMap::new();
+        for gene in &index.genes {
+            for name in &gene.names { map.entry(name.clone()).or_insert(gene.id); }
+        }
+        map
     }
-    map
-}
-fn transcript_names(index: &SpliceIndex) -> HashMap<String, usize> {
-    let mut map = HashMap::new();
-    for tx in &index.transcripts {
-        for name in &tx.names { map.entry(name.clone()).or_insert(tx.id); }
+    fn transcript_names(index: &SpliceIndex) -> HashMap<String, usize> {
+        let mut map = HashMap::new();
+        for tx in &index.transcripts {
+            for name in &tx.names { map.entry(name.clone()).or_insert(tx.id); }
+        }
+        map
     }
-    map
 }
 
 impl Compact {
@@ -49,7 +51,7 @@ impl Compact {
                     .map_err(|_| anyhow::anyhow!("missing exon in catalogue"))?;
                 mask[bit / 8] |= 1 << (bit % 8);
             }
-            let decoded = decode_mask(cat, &mask)?;
+            let decoded = Compact::decode_mask(cat, &mask)?;
             if decoded != tx.exons() { exact.insert(ordinal, tx.exons().to_vec()); }
             masks[tx.gene_id].extend_from_slice(&mask);
             tx.replace_storage_exons(Vec::new());
@@ -57,8 +59,8 @@ impl Compact {
         // Only omit maps when reconstruction is exactly equivalent, including alias collisions.
         let rebuild_names = [
             SpliceIndex::build_chr_map(&index.chr_names) == index.chr_to_id,
-            gene_names(&index) == index.gene_by_name,
-            transcript_names(&index) == index.transcript_by_name,
+            Compact::gene_names(&index) == index.gene_by_name,
+            Compact::transcript_names(&index) == index.transcript_by_name,
         ];
         if rebuild_names[0] { index.chr_to_id.clear(); }
         if rebuild_names[1] { index.gene_by_name.clear(); }
@@ -74,41 +76,45 @@ impl Compact {
             let start = offsets[tx.gene_id];
             let end = start.checked_add(cat.len().div_ceil(8)).context("exon mask offset overflow")?;
             let bits = masks[tx.gene_id].get(start..end).context("truncated gene mask stream")?;
-            let decoded = decode_mask(cat, bits)?;
+            let decoded = Compact::decode_mask(cat, bits)?;
             tx.replace_storage_exons(exact.remove(&ordinal).unwrap_or(decoded));
             offsets[tx.gene_id] = end;
         }
         anyhow::ensure!(exact.is_empty() && offsets.iter().zip(&masks).all(|(offset, stream)| *offset == stream.len()), "unused compact exon data");
         if rebuild_names[0] { index.chr_to_id = SpliceIndex::build_chr_map(&index.chr_names); }
-        if rebuild_names[1] { index.gene_by_name = gene_names(&index); }
-        if rebuild_names[2] { index.transcript_by_name = transcript_names(&index); }
+        if rebuild_names[1] { index.gene_by_name = Compact::gene_names(&index); }
+        if rebuild_names[2] { index.transcript_by_name = Compact::transcript_names(&index); }
         index.rebuild_exon_masks();
         Ok(index)
     }
 }
-fn decode_mask(cat: &[RefBlock], bits: &[u8]) -> Result<Vec<RefBlock>> {
-    anyhow::ensure!(bits.len() == cat.len().div_ceil(8), "invalid exon mask length");
-    if cat.len() % 8 != 0 {
-        anyhow::ensure!(bits.last().copied().unwrap_or(0) >> (cat.len() % 8) == 0, "invalid exon mask padding");
+impl Compact {
+    fn decode_mask(cat: &[RefBlock], bits: &[u8]) -> Result<Vec<RefBlock>> {
+        anyhow::ensure!(bits.len() == cat.len().div_ceil(8), "invalid exon mask length");
+        if cat.len() % 8 != 0 {
+            anyhow::ensure!(bits.last().copied().unwrap_or(0) >> (cat.len() % 8) == 0, "invalid exon mask padding");
+        }
+        Ok(cat.iter().enumerate().filter_map(|(i, b)| (bits[i / 8] & (1 << (i % 8)) != 0).then_some(*b)).collect())
     }
-    Ok(cat.iter().enumerate().filter_map(|(i, b)| (bits[i / 8] & (1 << (i % 8)) != 0).then_some(*b)).collect())
 }
 
 pub struct CompactRef<'a>(pub &'a SpliceIndex);
 impl Serialize for CompactRef<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serialize(self.0, serializer)
+        Compact::encode(self.0).map_err(serde::ser::Error::custom)?.serialize(serializer)
     }
 }
-pub fn serialize<S: Serializer>(index: &SpliceIndex, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-    Compact::encode(index).map_err(serde::ser::Error::custom)?.serialize(serializer)
-}
-pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<SpliceIndex, D::Error> {
+impl SpliceIndex {
+    pub fn serialize_compact<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        CompactRef(self).serialize(serializer)
+    }
+pub fn deserialize_compact<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<SpliceIndex, D::Error> {
     Compact::deserialize(deserializer)?.decode().map_err(serde::de::Error::custom)
 }
 pub(super) fn read_bincode(reader: impl Read) -> Result<SpliceIndex> {
     let compact: Compact = bincode::deserialize_from(reader)?;
     compact.decode()
+}
 }
 
 #[cfg(test)]
@@ -126,14 +132,14 @@ mod tests {
             index.transcripts.push(tx);
             index.genes[0].add_transcript(id);
         }
-        index.gene_by_name = gene_names(&index);
-        index.transcript_by_name = transcript_names(&index);
+        index.gene_by_name = Compact::gene_names(&index);
+        index.transcript_by_name = Compact::transcript_names(&index);
         index.transcript_by_name.insert("custom".into(), 1);
         let compact = Compact::encode(&index)?;
         assert_eq!(compact.masks[0].len(), 26);
         assert!(compact.exact.is_empty());
         let bytes = bincode::serialize(&CompactRef(&index))?;
-        let restored = read_bincode(bytes.as_slice())?;
+        let restored = SpliceIndex::read_bincode(bytes.as_slice())?;
         assert_eq!(restored.transcripts, index.transcripts);
         assert_eq!(restored.genes, index.genes);
         assert_eq!(restored.transcript_by_name, index.transcript_by_name);

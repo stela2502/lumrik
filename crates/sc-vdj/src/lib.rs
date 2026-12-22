@@ -16,7 +16,7 @@ pub mod runner;
 pub mod cell_report;
 
 pub use cellrep::{
-    AlignmentGeometry, BamFeatureEvidence, BamFeatureSequenceParts, CellEvidence, CellEvidenceVdj,
+    BamFeatureEvidence, CellEvidence, CellEvidenceVdj,
     EvidenceId, MapperEvidence, RawBamFeatureEvidence, RawCellEvidence, SequencePart,
 };
 pub use index::{
@@ -28,5 +28,5 @@ pub use recombination::{
     JunctionStructure, ProductivityStatus, ReceptorRole, Recombination, RecombinationId,
 };
 pub use runner::{
-    BamIdentityResolver, BamIngestProgress, NelruneIdentityResolver, VdjRunner, VdjRunnerConfig,
+    BamIdentityResolver, BamIngestProgress, NelruneIdentityResolver, VdjRunner,
 };

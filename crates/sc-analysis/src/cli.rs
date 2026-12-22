@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
-use crate::bioinformatics::analyze_sample_matrices;
-use crate::{AnalysisConfig, analyze_exon_matrix};
+use crate::{AnalysisConfig, SingleCellData};
 use anyhow::Result;
 use clap::Args;
 
@@ -23,7 +22,7 @@ pub struct AnalysisCli {
     /// Applied before MT/ribosomal/optional IG/TR exclusion, cell QC, --min-umi-count,
     /// resampling, normalization, PCA, UMAP, and clustering. The UMI threshold
     /// therefore counts only surviving target-gene UMIs. Without this, no target filter.
-    #[arg(value_parser = lumrik_clap::parse_readable_file, long, value_name = "FILE", verbatim_doc_comment)]
+    #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long, value_name = "FILE", verbatim_doc_comment)]
     target_gene_list: Option<PathBuf>,
 
     /// Minimum surviving UMIs per cell, and exact fixed-depth resampling target.
@@ -101,76 +100,77 @@ pub struct AnalysisCli {
     multiplet_min_improvement: f64,
 }
 
-pub fn run_analysis(cli: AnalysisCli) -> Result<()> {
+impl AnalysisCli {
+pub fn run(self) -> Result<()> {
     anyhow::ensure!(
-        cli.spatial_min_cells > 0,
+        self.spatial_min_cells > 0,
         "--spatial-min-cells must be positive"
     );
     anyhow::ensure!(
-        cli.spatial_fraction.is_finite() && (0.0..=1.0).contains(&cli.spatial_fraction),
+        self.spatial_fraction.is_finite() && (0.0..=1.0).contains(&self.spatial_fraction),
         "--spatial-fraction must be between 0 and 1"
     );
     anyhow::ensure!(
-        cli.max_cluster_fraction.is_finite() && (0.0..=1.0).contains(&cli.max_cluster_fraction),
+        self.max_cluster_fraction.is_finite() && (0.0..=1.0).contains(&self.max_cluster_fraction),
         "--max-cluster-fraction must be between 0 and 1"
     );
     anyhow::ensure!(
-        cli.target_clusters.is_none_or(|n| n > 0),
+        self.target_clusters.is_none_or(|n| n > 0),
         "--target-clusters must be positive"
     );
-    anyhow::ensure!(cli.min_umi_count > 0, "--min-umi-count must be positive");
+    anyhow::ensure!(self.min_umi_count > 0, "--min-umi-count must be positive");
     anyhow::ensure!(
-        cli.leiden_resolution.is_finite() && cli.leiden_resolution > 0.0,
+        self.leiden_resolution.is_finite() && self.leiden_resolution > 0.0,
         "--leiden-resolution must be finite and positive"
     );
     anyhow::ensure!(
-        cli.leiden_neighbors > 0,
+        self.leiden_neighbors > 0,
         "--leiden-neighbors must be positive"
     );
     anyhow::ensure!(
-        cli.multiplet_min_parent_fraction.is_finite()
-            && (0.0..=1.0).contains(&cli.multiplet_min_parent_fraction),
+        self.multiplet_min_parent_fraction.is_finite()
+            && (0.0..=1.0).contains(&self.multiplet_min_parent_fraction),
         "--multiplet-min-parent-fraction must be between 0 and 1"
     );
     anyhow::ensure!(
-        (0.0..1.0).contains(&cli.multiplet_min_improvement),
+        (0.0..1.0).contains(&self.multiplet_min_improvement),
         "--multiplet-min-improvement must be in [0,1)"
     );
     let config = AnalysisConfig {
-        min_umi_count: Some(cli.min_umi_count),
-        target_gene_list: cli.target_gene_list.clone(),
-        exclude_vdj_before_normalization: cli.exclude_vdj_before_normalization,
-        variable_genes: cli.variable_genes,
-        pca_components: cli.pca_components,
-        umap_neighbors: cli.umap_neighbors,
-        leiden_resolution: cli.leiden_resolution,
-        leiden_neighbors: cli.leiden_neighbors,
-        umap_epochs: cli.umap_epochs,
-        spatial_min_cells: cli.spatial_min_cells,
-        spatial_fraction: cli.spatial_fraction,
-        merge_pearson: cli.merge_pearson,
-        ward_fraction_max: cli.ward_fraction_max,
-        max_cluster_fraction: cli.max_cluster_fraction,
-        target_clusters: cli.target_clusters,
-        holdout_fraction: cli.holdout_fraction,
-        pseudo_samples: cli.pseudo_samples,
-        multiplet_min_parent_fraction: cli.multiplet_min_parent_fraction,
-        multiplet_min_improvement: cli.multiplet_min_improvement,
-        output_dir: cli.out.to_path_buf(),
+        min_umi_count: Some(self.min_umi_count),
+        target_gene_list: self.target_gene_list.clone(),
+        exclude_vdj_before_normalization: self.exclude_vdj_before_normalization,
+        variable_genes: self.variable_genes,
+        pca_components: self.pca_components,
+        umap_neighbors: self.umap_neighbors,
+        leiden_resolution: self.leiden_resolution,
+        leiden_neighbors: self.leiden_neighbors,
+        umap_epochs: self.umap_epochs,
+        spatial_min_cells: self.spatial_min_cells,
+        spatial_fraction: self.spatial_fraction,
+        merge_pearson: self.merge_pearson,
+        ward_fraction_max: self.ward_fraction_max,
+        max_cluster_fraction: self.max_cluster_fraction,
+        target_clusters: self.target_clusters,
+        holdout_fraction: self.holdout_fraction,
+        pseudo_samples: self.pseudo_samples,
+        multiplet_min_parent_fraction: self.multiplet_min_parent_fraction,
+        multiplet_min_improvement: self.multiplet_min_improvement,
+        output_dir: self.out.to_path_buf(),
     };
 
     eprintln!("sc-analyse");
-    eprintln!("  inputs: {:?}", cli.data);
-    eprintln!("  output: {}", cli.out.display());
+    eprintln!("  inputs: {:?}", self.data);
+    eprintln!("  output: {}", self.out.display());
     eprintln!(
         "  target gene list (FIRST filter): {}",
-        cli.target_gene_list
+        self.target_gene_list
             .as_ref()
             .map_or_else(|| "none".to_string(), |p| p.display().to_string())
     );
     eprintln!(
         "  minimum surviving UMI count / resampling target: {}",
-        cli.min_umi_count
+        self.min_umi_count
     );
     eprintln!(
         "  V/D/J before normalization: {}",
@@ -207,11 +207,11 @@ pub fn run_analysis(cli: AnalysisCli) -> Result<()> {
     );
     eprintln!("  pseudo-samples per cluster: {}", config.pseudo_samples);
 
-    anyhow::ensure!(!cli.data.is_empty(), "provide --data INPUT [INPUT ...]");
-    let (_, summary) = if cli.data.len() == 1 && cli.sample_names.is_empty() {
-        analyze_exon_matrix(&cli.data[0], &config)?
+    anyhow::ensure!(!self.data.is_empty(), "provide --data INPUT [INPUT ...]");
+    let (_, summary) = if self.data.len() == 1 && self.sample_names.is_empty() {
+        SingleCellData::analyze_exon_matrix(&self.data[0], &config)?
     } else {
-        analyze_sample_matrices(&cli.data, &cli.sample_names, &config)?
+        SingleCellData::analyze_sample_matrices(&self.data, &self.sample_names, &config)?
     };
 
     eprintln!("\nAnalysis complete");
@@ -261,6 +261,7 @@ pub fn run_analysis(cli: AnalysisCli) -> Result<()> {
             eprintln!("    {:<28} {:.2}s", timing.stage, seconds);
         }
     }
-    eprintln!("  results: {}", cli.out.display());
+    eprintln!("  results: {}", self.out.display());
     Ok(())
+}
 }

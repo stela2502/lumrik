@@ -43,7 +43,7 @@ impl AminoAcid {
 
     #[inline]
     pub const fn chemistry(self) -> u16 {
-        chemistry_bits(self.0)
+        AminoAcid::chemistry_bits(self.0)
     }
 
     #[inline]
@@ -70,47 +70,49 @@ impl AminoAcid {
     }
 }
 
-const fn chemistry_bits(code: u8) -> u16 {
-    let h = Chemistry::HYDROPHOBIC.0;
-    let p = Chemistry::POLAR.0;
-    let pos = Chemistry::POSITIVE.0;
-    let neg = Chemistry::NEGATIVE.0;
-    let ar = Chemistry::AROMATIC.0;
-    let al = Chemistry::ALIPHATIC.0;
-    let sm = Chemistry::SMALL.0;
-    let ti = Chemistry::TINY.0;
-    let su = Chemistry::SULFUR.0;
-    let oh = Chemistry::HYDROXYL.0;
-    let am = Chemistry::AMIDE.0;
-    let pro = Chemistry::PROLINE.0;
-    let gly = Chemistry::GLYCINE.0;
-    match code {
-        0 => sm | ti,            // A
-        1 => p | sm | su,        // C
-        2 => p | neg | sm,       // D
-        3 => p | neg,            // E
-        4 => h | ar,             // F
-        5 => sm | ti | gly,      // G
-        6 => p | pos | ar,       // H
-        7 => h | al,             // I
-        8 => p | pos,            // K
-        9 => h | al,             // L
-        10 => h | su,            // M
-        11 => p | sm | am,       // N
-        12 => h | sm | pro,      // P
-        13 => p | am,            // Q
-        14 => p | pos,           // R
-        15 => p | sm | ti | oh,  // S
-        16 => p | sm | oh,       // T
-        17 => h | al | sm,       // V
-        18 => h | ar,            // W
-        19 => p | ar | oh,       // Y
-        22 => p | neg | sm | am, // B: D/N ambiguity
-        23 => p | neg | am,      // Z: E/Q ambiguity
-        24 => h | al,            // J: I/L ambiguity
-        25 => p | sm | su,       // U: selenocysteine, C-like
-        26 => p | pos,           // O: pyrrolysine, K-like
-        _ => 0,                  // X, stop, gap, reserved
+impl AminoAcid {
+    const fn chemistry_bits(code: u8) -> u16 {
+        let h = Chemistry::HYDROPHOBIC.0;
+        let p = Chemistry::POLAR.0;
+        let pos = Chemistry::POSITIVE.0;
+        let neg = Chemistry::NEGATIVE.0;
+        let ar = Chemistry::AROMATIC.0;
+        let al = Chemistry::ALIPHATIC.0;
+        let sm = Chemistry::SMALL.0;
+        let ti = Chemistry::TINY.0;
+        let su = Chemistry::SULFUR.0;
+        let oh = Chemistry::HYDROXYL.0;
+        let am = Chemistry::AMIDE.0;
+        let pro = Chemistry::PROLINE.0;
+        let gly = Chemistry::GLYCINE.0;
+        match code {
+            0 => sm | ti,            // A
+            1 => p | sm | su,        // C
+            2 => p | neg | sm,       // D
+            3 => p | neg,            // E
+            4 => h | ar,             // F
+            5 => sm | ti | gly,      // G
+            6 => p | pos | ar,       // H
+            7 => h | al,             // I
+            8 => p | pos,            // K
+            9 => h | al,             // L
+            10 => h | su,            // M
+            11 => p | sm | am,       // N
+            12 => h | sm | pro,      // P
+            13 => p | am,            // Q
+            14 => p | pos,           // R
+            15 => p | sm | ti | oh,  // S
+            16 => p | sm | oh,       // T
+            17 => h | al | sm,       // V
+            18 => h | ar,            // W
+            19 => p | ar | oh,       // Y
+            22 => p | neg | sm | am, // B: D/N ambiguity
+            23 => p | neg | am,      // Z: E/Q ambiguity
+            24 => h | al,            // J: I/L ambiguity
+            25 => p | sm | su,       // U: selenocysteine, C-like
+            26 => p | pos,           // O: pyrrolysine, K-like
+            _ => 0,                  // X, stop, gap, reserved
+        }
     }
 }
 

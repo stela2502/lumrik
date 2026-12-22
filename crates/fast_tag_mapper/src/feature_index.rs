@@ -2,17 +2,17 @@ use std::collections::HashMap;
 
 use scdata::FeatureIndex;
 
-use crate::{FastTagMapper, FeatureEntry};
+use crate::{FastMapper, FeatureEntry};
 
 pub struct FastTagFeatureIndex<'a> {
-    mapper: &'a FastTagMapper,
+    mapper: &'a FastMapper,
     name_to_id: HashMap<String, u64>,
     id_to_feature_index: HashMap<u64, usize>,
     ordered_ids: Vec<u64>,
 }
 
 impl<'a> FastTagFeatureIndex<'a> {
-    pub fn new(mapper: &'a FastTagMapper) -> Self {
+    pub fn new(mapper: &'a FastMapper) -> Self {
         let mut name_to_id = HashMap::new();
         let mut id_to_feature_index = HashMap::new();
         let mut ordered_ids = Vec::new();
@@ -35,6 +35,38 @@ impl<'a> FastTagFeatureIndex<'a> {
         self.id_to_feature_index
             .get(&feature_id)
             .and_then(|idx| self.mapper.feature(*idx))
+    }
+
+    pub fn split_by_feature_type(&self) -> HashMap<String, FastTagFeatureIndex<'a>> {
+        let mut groups: HashMap<String, (HashMap<String, u64>, HashMap<u64, usize>, Vec<u64>)> =
+            HashMap::new();
+
+        for (feature_index, feature) in self.mapper.features().iter().enumerate() {
+            let group = groups.entry(feature.feature_type.clone()).or_default();
+
+            group.0.insert(feature.name.clone(), feature.id);
+
+            group.1.insert(feature.id, feature_index);
+
+            group.2.push(feature.id);
+        }
+
+        groups
+            .into_iter()
+            .map(
+                |(feature_type, (name_to_id, id_to_feature_index, ordered_ids))| {
+                    (
+                        feature_type,
+                        FastTagFeatureIndex {
+                            mapper: self.mapper,
+                            name_to_id,
+                            id_to_feature_index,
+                            ordered_ids,
+                        },
+                    )
+                },
+            )
+            .collect()
     }
 }
 

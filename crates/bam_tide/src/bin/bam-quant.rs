@@ -13,7 +13,7 @@ use bam_tide::quantification::{
     bam_collector::{BamCollector, BamCollectorConfig},
     cli::{CellCallingMode, QuantCli, QuantMode},
 };
-use gtf_splice_index::{SpliceIndex, SpliceMatchMode};
+use gtf_splice_index::SpliceMatchMode;
 
 #[derive(Debug, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
@@ -30,9 +30,10 @@ struct Cli {
 fn main() -> Result<()> {
     let args = Cli::parse().quant;
 
-    run(args)
+    Cli::run(args)
 }
 
+impl Cli {
 fn run(args: QuantCli) -> Result<()> {
     if args.threads > 0 {
         let _ = rayon::ThreadPoolBuilder::new()
@@ -104,25 +105,15 @@ fn run(args: QuantCli) -> Result<()> {
     let mut report = result.report;
     let snp = result.snp;
 
-    /*
-     * Export still needs the splice index in order to create
-     * the appropriate FeatureIndex.
-     *
-     * BamCollector already loaded this index internally; we can
-     * remove this second load later when its result exposes the
-     * export index cleanly.
-     */
     let match_mode = match args.quant_mode {
         QuantMode::Gene => SpliceMatchMode::Gene,
         QuantMode::Transcript => SpliceMatchMode::Transcript,
     };
-    let idx = SpliceIndex::load(&args.index)
-        .with_context(|| format!("reading splice index {} for export", args.index.display()))?
-        .with_match_mode(match_mode);
+    let idx = result.index.with_match_mode(match_mode);
     let features = idx.feature_index();
 
     println!("Writing outfiles");
-    write_quantification(&mut data, &args, &features, snp.as_ref().map(|s| &s.index))
+    Self::write_quantification(&mut data, &args, &features, snp.as_ref().map(|s| &s.index))
         .context("writing quantification")?;
 
     report.stop_file_io_time();
@@ -149,7 +140,7 @@ where
         CellCallingMode::Beacon => {
             println!("Running sc-beacon barcode-rank knee cell identification and QC...");
             let calling =
-                bam_tide::results::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
+                bam_tide::results::BeaconCellCalling::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
 
             std::fs::create_dir_all(&args.outpath)
                 .with_context(|| format!("creating {}", args.outpath.display()))?;
@@ -165,12 +156,13 @@ where
     };
 
     let mut indexes: HashMap<String, &dyn scdata::FeatureIndex> = HashMap::new();
+    indexes.insert(scdata::QuantData::EXPRS.to_string(), features);
     indexes.insert(
-        gtf_splice_index::QuantClass::Exonic.as_str().to_string(),
+        scdata::QuantData::EXONIC.to_string(),
         features,
     );
     indexes.insert(
-        gtf_splice_index::QuantClass::Intronic.as_str().to_string(),
+        scdata::QuantData::INTRONIC.to_string(),
         features,
     );
     if let Some(snp_index) = snp_index {
@@ -203,4 +195,5 @@ where
     }
 
     Ok(())
+}
 }

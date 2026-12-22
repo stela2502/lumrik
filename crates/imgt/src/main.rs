@@ -3,7 +3,7 @@ use std::path::Path;
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("import") if args.len()==4 => { println!("Imported {} IMGT regions",imgt::import(Path::new(&args[2]),Path::new(&args[3]))?); }
+        Some("import") if args.len()==4 => { println!("Imported {} IMGT regions",imgt::Reference::import(Path::new(&args[2]),Path::new(&args[3]))?); }
         Some("query") if args.len()==5 => {
             let mut r=imgt::Reference::open(Path::new(&args[2]))?;
             let ids: Vec<_>=r.allele_regions(&args[3],&args[4]).map(|x|(x.id,x.length,x.header.clone())).collect();

@@ -1,6 +1,6 @@
 use crate::fastq::{FastqPairReader, FastqRecord, FastqWriter};
 use crate::illumina_normalizer::cli::{Cli, InsertRead, PrimerRead};
-use crate::ngs_normalizer::{CHUNK_SIZE, NgsNormalizerSupport};
+use crate::ngs_normalizer::{CHUNK_SIZE, NormalizerPartial, NormalizedMolecule};
 use crate::{AdditionalFeatureSource, FeatureTagCounts};
 use read_tag_table::{ReadTagRecord, ReadTagTable};
 
@@ -12,7 +12,7 @@ use run_stats::RunStats;
 use sc_primer::PrimerDetector;
 use scdata::{GeneUmiHash, Scdata, ScdataInsertState};
 
-use fast_tag_mapper::{BuiltinTagSet, FastTagMapper};
+use fast_tag_mapper::{BuiltinTagSet, FastMapper};
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -60,8 +60,8 @@ impl IlluminaPartial {
     pub fn new() -> Self {
         Self {
             candidates: Vec::new(),
-            feature_tag_table: NgsNormalizerSupport::new_feature_tag_table(),
-            stats: NgsNormalizerSupport::new_stats(),
+            feature_tag_table: NormalizerPartial::new_feature_tag_table(),
+            stats: NormalizerPartial::new_stats(),
         }
     }
 
@@ -70,7 +70,7 @@ impl IlluminaPartial {
         r1: &FastqRecord,
         r2: &FastqRecord,
         config: &IlluminaNormalizerConfig,
-        feature_tag_mapper: &FastTagMapper,
+        feature_tag_mapper: &FastMapper,
     ) -> Result<()> {
         self.stats.report("total_pairs");
         self.stats.report("reads_processed");
@@ -151,9 +151,9 @@ impl IlluminaPartial {
             self.stats.report("unbarcoded_sequence_identity");
 
             let mut emitted_r2 = r2.clone();
-            emitted_r2.id = NgsNormalizerSupport::normalized_molecule_id(&r2.id, 0);
+            emitted_r2.id = NormalizedMolecule::normalized_molecule_id(&r2.id, 0);
 
-            let paired_r1_record = if usable_insert(&r1.seq, 30, 0.5) {
+            let paired_r1_record = if IlluminaNormalizer::usable_insert(&r1.seq, 30, 0.5) {
                 Some(FastqRecord::new(&emitted_r2.id, &r1.seq, &r1.qual))
             } else {
                 None
@@ -208,9 +208,9 @@ impl IlluminaPartial {
         }
 
         let mut emitted_r2 = r2.clone();
-        emitted_r2.id = NgsNormalizerSupport::normalized_molecule_id(&r2.id, 0);
+        emitted_r2.id = NormalizedMolecule::normalized_molecule_id(&r2.id, 0);
 
-        if trim_r2_primer_readthrough(r1, &mut emitted_r2, &primer_match) {
+        if IlluminaNormalizer::trim_r2_primer_readthrough(r1, &mut emitted_r2, &primer_match) {
             self.stats.report("r2_primer_readthrough");
 
             if emitted_r2.seq.len() < config.min_insert_len {
@@ -224,7 +224,7 @@ impl IlluminaPartial {
         }
 
         let paired_r1_record = match primer_match.get_insert(&r1.seq, &r1.qual) {
-            Ok(insert) if usable_insert(&insert.seq, 30, 0.5) => {
+            Ok(insert) if IlluminaNormalizer::usable_insert(&insert.seq, 30, 0.5) => {
                 self.stats.report("paired_r1_insert_found");
                 Some(FastqRecord::new(&emitted_r2.id, &insert.seq, &insert.qual))
             }
@@ -244,7 +244,7 @@ impl IlluminaPartial {
             primer_match.grammar_type,
         );
 
-        NgsNormalizerSupport::report_orientation(&mut self.stats, primer_match.orientation);
+        NormalizedMolecule::report_orientation(&mut self.stats, primer_match.orientation);
 
         self.candidates.push(IlluminaCandidate {
             dedup_key,
@@ -259,6 +259,7 @@ impl IlluminaPartial {
     }
 }
 
+impl IlluminaNormalizer {
 /// Remove R1-primer read-through from the 3' end of a raw R2 read.
 ///
 /// Encode the R1-derived reverse primer and raw R2 once as nibble-packed
@@ -349,6 +350,7 @@ fn usable_insert(seq: &[u8], min_len: usize, max_single_base_fraction: f64) -> b
 
     (max_count as f64 / acgt as f64) <= max_single_base_fraction
 }
+}
 
 pub struct IlluminaNormalizer {
     config: IlluminaNormalizerConfig,
@@ -367,7 +369,7 @@ impl IlluminaNormalizer {
 
         Ok(Self {
             config,
-            stats: NgsNormalizerSupport::new_stats(),
+            stats: NormalizerPartial::new_stats(),
             read_tags: ReadTagTable::new(),
             feature_tag_counts,
             seen: HashSet::new(),
@@ -477,7 +479,7 @@ impl IlluminaNormalizer {
                 // that this chunk has already been processed.
                 report_progress(&self.stats);
 
-                NgsNormalizerSupport::prepare_emit_batch(&mut output, &mut self.read_tags)?;
+                NormalizedMolecule::prepare_emit_batch(&mut output, &mut self.read_tags)?;
 
                 if !output.is_empty() && !emit(&output)? {
                     return Ok(());
@@ -494,7 +496,7 @@ impl IlluminaNormalizer {
 
             report_progress(&self.stats);
 
-            NgsNormalizerSupport::prepare_emit_batch(&mut output, &mut self.read_tags)?;
+            NormalizedMolecule::prepare_emit_batch(&mut output, &mut self.read_tags)?;
 
             if !output.is_empty() && !emit(&output)? {
                 return Ok(());

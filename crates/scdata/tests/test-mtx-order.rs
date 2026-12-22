@@ -1,5 +1,5 @@
 use flate2::{Compression, write::GzEncoder};
-use scdata::{FeatureIndex, load_mtx_feature_matrix, read_mtx_barcodes};
+use scdata::{FeatureIndex, MexFeatureIndex};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -23,7 +23,7 @@ fn write_mex(dir: &Path, entries: &str) {
 }
 
 fn load_dense(dir: &Path) -> Vec<Vec<f32>> {
-    let (data, index, _) = load_mtx_feature_matrix(dir, "Gene Expression", 1).unwrap();
+    let (data, index, _) = MexFeatureIndex::load_mtx_feature_matrix(dir, "Gene Expression", 1).unwrap();
     let matrix = data.as_sprs().unwrap();
     assert_eq!(index.ordered_feature_ids(), vec![0, 1]);
     matrix
@@ -59,13 +59,13 @@ fn mtx_import_accepts_numeric_vendor_cell_ids() {
         "%%MatrixMarket matrix coordinate integer general\n2 2 2\n1 1 7\n2 2 9\n",
     );
 
-    let barcodes = read_mtx_barcodes(dir.path()).unwrap();
+    let barcodes = MexFeatureIndex::read_mtx_barcodes(dir.path()).unwrap();
     assert_eq!(
         barcodes,
         vec![("1764".to_string(), 1764), ("4422".to_string(), 4422)]
     );
 
-    let (data, _, _) = load_mtx_feature_matrix(dir.path(), "Gene Expression", 1).unwrap();
+    let (data, _, _) = MexFeatureIndex::load_mtx_feature_matrix(dir.path(), "Gene Expression", 1).unwrap();
     assert_eq!(
         data.as_sprs()
             .unwrap()
@@ -90,8 +90,8 @@ fn mtx_import_preserves_arbitrary_cell_labels() {
         "%%MatrixMarket matrix coordinate integer general\n2 2 2\n1 1 3\n2 2 5\n",
     );
 
-    let first = read_mtx_barcodes(dir.path()).unwrap();
-    let second = read_mtx_barcodes(dir.path()).unwrap();
+    let first = MexFeatureIndex::read_mtx_barcodes(dir.path()).unwrap();
+    let second = MexFeatureIndex::read_mtx_barcodes(dir.path()).unwrap();
     assert_eq!(first, second);
     assert_eq!(
         first
@@ -101,7 +101,7 @@ fn mtx_import_preserves_arbitrary_cell_labels() {
         vec!["cell-A", "Horst"]
     );
 
-    let (data, _, _) = load_mtx_feature_matrix(dir.path(), "Gene Expression", 1).unwrap();
+    let (data, _, _) = MexFeatureIndex::load_mtx_feature_matrix(dir.path(), "Gene Expression", 1).unwrap();
     assert_eq!(
         data.as_sprs()
             .unwrap()

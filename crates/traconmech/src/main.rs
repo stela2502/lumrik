@@ -10,8 +10,8 @@ use clap::{Args, Parser, Subcommand};
 use hmm::{CategoricalEmission, Hmm, StateId};
 use ommverse::Ommverse;
 use rayon::prelude::*;
-use sc_analysis::cli::{AnalysisCli, run_analysis};
-use sc_analysis::{AnalysisConfig, SingleCellData, analyze_exon_matrix};
+use sc_analysis::cli::AnalysisCli;
+use sc_analysis::{AnalysisConfig, SingleCellData};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -89,7 +89,7 @@ struct ApplyModelCli {
     case: Vec<String>,
     #[arg(long, num_args = 1.., value_delimiter = ',')]
     control: Vec<String>,
-    #[arg(value_parser = lumrik_clap::parse_output_dir, long)]
+    #[arg(value_parser = lumrik_clap::OutputDir::parse_path, long)]
     out: PathBuf,
     #[arg(long = "no-interactive", visible_alias = "non-interactive")]
     non_interactive: bool,
@@ -121,7 +121,7 @@ struct CreateListCli {
     case: Vec<String>,
     #[arg(long, num_args = 1.., value_delimiter = ',')]
     control: Vec<String>,
-    #[arg(value_parser = lumrik_clap::parse_output_dir, long)]
+    #[arg(value_parser = lumrik_clap::OutputDir::parse_path, long)]
     out: PathBuf,
     #[arg(long)]
     non_interactive: bool,
@@ -132,7 +132,7 @@ struct CreateListCli {
 #[derive(Debug, Args)]
 struct InspectResultsCli {
     /// Existing TraConMech investigation folder.
-    #[arg(value_parser = lumrik_clap::parse_readable_dir)]
+    #[arg(value_parser = lumrik_clap::ReadableDir::parse_path)]
     results: lumrik_clap::ReadableDir,
     /// Only print genes from this module (default: all modules).
     #[arg(long)]
@@ -212,7 +212,7 @@ struct Cli {
     no_developmental_ai: bool,
 
     /// Investigation directory (conversation.md, evidence.jsonl, error.log).
-    #[arg(value_parser = lumrik_clap::parse_output_dir, long, default_value = "investigation")]
+    #[arg(value_parser = lumrik_clap::OutputDir::parse_path, long, default_value = "investigation")]
     out: PathBuf,
 
     /// Ollama model used for evidence-driven investigation.
@@ -254,7 +254,7 @@ struct Cli {
     /// Raw Nelrune/10x exonic MEX folder. When supplied, sc-analysis performs
     /// log-normalization, PCA, over-clustering, correlation merging, and a
     /// within-cluster top-UMI pseudo-deep holdout before TraConMech runs.
-    #[arg(value_parser = lumrik_clap::parse_readable_dir, long, conflicts_with = "data")]
+    #[arg(value_parser = lumrik_clap::ReadableDir::parse_path, long, conflicts_with = "data")]
     exon_matrix: Option<PathBuf>,
 
     /// Cell annotation used to define expression populations for pre-analysed --data.
@@ -329,8 +329,11 @@ struct Cli {
 }
 
 // Keep the existing comma-separated internal API while accepting multiple CLI values.
+impl App {
 fn sample_list(values: &[String]) -> Option<String> {
     if values.is_empty() { None } else { Some(values.join(",")) }
+}
+
 }
 
 #[derive(Debug, Clone)]
@@ -342,12 +345,17 @@ struct GeneLocus {
 }
 
 fn main() -> Result<()> {
-    let cli = match App::parse().mode {
+    App::parse().run()
+}
+
+impl App {
+fn run(self) -> Result<()> {
+    let cli = match self.mode {
         Mode::Analysis(args) => {
-            return run_analysis(args);
+            return args.run();
         }
         Mode::InspectResults(args) => {
-            return inspect_results(&args);
+            return App::inspect_results(&args);
         }
         Mode::GeneModel(GeneModelCli { action: GeneModelAction::CreateList(cli) }) => {
             anyhow::ensure!(!cli.name.trim().is_empty(), "--name must not be empty");
@@ -358,8 +366,8 @@ fn main() -> Result<()> {
             };
             let design = experiment::resolve(
                 &data, &cli.out, &cli.cluster, &cli.condition,
-                sample_list(&cli.case).as_deref(),
-                sample_list(&cli.control).as_deref(),
+                App::sample_list(&cli.case).as_deref(),
+                App::sample_list(&cli.control).as_deref(),
                 100, cli.non_interactive,
             )?;
             let genes = gene_model::read_gene_list(&cli.gene_list)?;
@@ -408,8 +416,8 @@ fn main() -> Result<()> {
             // Resolve labels for the NEW grouping; do not rediscover or refit modules.
             let design = experiment::resolve(
                 &data, &cli.out, &cli.cluster, &cli.condition,
-                sample_list(&cli.case).as_deref(),
-                sample_list(&cli.control).as_deref(),
+                App::sample_list(&cli.case).as_deref(),
+                App::sample_list(&cli.control).as_deref(),
                 100, cli.non_interactive,
             )?;
             gene_model::apply(&data, &cli.model, &cli.condition, &cli.out)?;
@@ -466,8 +474,8 @@ fn main() -> Result<()> {
                 &cli.out,
                 cli.cluster.as_deref().unwrap_or(&cli.group),
                 &cli.condition,
-                sample_list(&cli.case).as_deref(),
-                sample_list(&cli.control).as_deref(),
+                App::sample_list(&cli.case).as_deref(),
+                App::sample_list(&cli.control).as_deref(),
                 cli.min_wt_cells,
                 cli.non_interactive,
             )?;
@@ -610,14 +618,14 @@ fn main() -> Result<()> {
     if cli.list_contracts {
         println!(
             "{}",
-            serde_json::to_string_pretty(&traconmech::contracts::registry_json()?)?
+            serde_json::to_string_pretty(&traconmech::contracts::ContractRegistry::default().registry_json()?)?
         );
         return Ok(());
     }
     println!("{} — {}", traconmech::NAME, traconmech::TAGLINE);
 
     if let Some(path) = &cli.inspect_h5ad {
-        let (overview, warnings) = traconmech::exprs::inspect_overview(path)?;
+        let (overview, warnings) = traconmech::exprs::DatasetSummary::inspect_overview(path)?;
         println!(
             "Dataset: {} cells x {} features",
             overview.cells, overview.features
@@ -641,7 +649,7 @@ fn main() -> Result<()> {
             }
         }
         if let Some(grouping) = &cli.main_grouping {
-            let summary = traconmech::exprs::inspect(path, grouping)?;
+            let summary = traconmech::exprs::DatasetSummary::inspect(path, grouping)?;
             println!("\nSelected grouping: {grouping}");
             for (group, count) in summary.groups {
                 println!("{group}\t{count}");
@@ -661,8 +669,8 @@ fn main() -> Result<()> {
         );
     }
 
-    let case_values = sample_list(&cli.case);
-    let control_values = sample_list(&cli.control);
+    let case_values = App::sample_list(&cli.case);
+    let control_values = App::sample_list(&cli.control);
     if cli.match_wt_clusters {
         let path = cli
             .data
@@ -817,7 +825,7 @@ fn main() -> Result<()> {
         }
         .with_context(|| format!("loading single-cell data {}", data_path.display()))?;
 
-        run_lights(
+        App::run_lights(
             &cli,
             ommverse_path,
             data,
@@ -869,7 +877,7 @@ fn main() -> Result<()> {
             100.0 * config.holdout_fraction
         );
         println!("  analysis output: {}", config.output_dir.display());
-        let (data, summary) = analyze_exon_matrix(exon_path, &config)?;
+        let (data, summary) = SingleCellData::analyze_exon_matrix(exon_path, &config)?;
         println!(
             "  matrix: {} genes x {} cells; variable genes: {}; over-clusters: {}; merged clusters: {}; pseudo-deep holdout: {} cells",
             summary.input_features,
@@ -879,12 +887,15 @@ fn main() -> Result<()> {
             summary.merged_clusters,
             summary.holdout_cells
         );
-        run_lights(&cli, ommverse_path, data, "cluster", Some("pseudo_deep"))
+        App::run_lights(&cli, ommverse_path, data, "cluster", Some("pseudo_deep"))
     } else {
         anyhow::bail!("supply either --data or --exon-matrix");
     }
 }
 
+}
+
+impl App {
 fn run_lights(
     cli: &Cli,
     ommverse_path: &Path,
@@ -939,7 +950,7 @@ fn run_lights(
 
     for (feature_idx, feature) in data.features.iter().enumerate() {
         match model.gene(feature) {
-            Some(gene) => match gene_locus(&model, gene.id) {
+            Some(gene) => match App::gene_locus(&model, gene.id) {
                 Some(locus) => mapped.push((feature_idx, locus)),
                 None => matched_without_locus.push(feature.clone()),
             },
@@ -960,17 +971,17 @@ fn run_lights(
     println!(
         "gene identifiers resolved with loci: {}{}",
         mapped.len(),
-        mapped_example_suffix(&mapped, &data.features, 20)
+        App::mapped_example_suffix(&mapped, &data.features, 20)
     );
     println!(
         "matched but without genomic locus: {}{}",
         matched_without_locus.len(),
-        example_suffix(&matched_without_locus, 12)
+        App::example_suffix(&matched_without_locus, 12)
     );
     println!(
         "unmapped expression features: {}{}",
         unmapped.len(),
-        example_suffix(&unmapped, 20)
+        App::example_suffix(&unmapped, 20)
     );
     println!(
         "genes mapped to Ommverse: {} / {} ({:.2}%)",
@@ -1082,13 +1093,13 @@ fn run_lights(
         }
 
         for i in chr_begin..chr_end {
-            let center = gene_midpoint(&mapped[i].1);
+            let center = mapped[i].1.gene_midpoint();
             let mut candidates = Vec::<(u64, usize)>::new();
             for j in chr_begin..chr_end {
                 if i == j {
                     continue;
                 }
-                let distance = center.abs_diff(gene_midpoint(&mapped[j].1));
+                let distance = center.abs_diff(mapped[j].1.gene_midpoint());
                 candidates.push((distance, j));
             }
             candidates.sort_unstable_by_key(|&(distance, j)| (distance, j));
@@ -1097,8 +1108,8 @@ fn run_lights(
             {
                 let rank = rank0 + 1;
                 let agreement =
-                    light_agreement(&gene_fractions[i], &gene_fractions[j], cli.on_fraction);
-                let pearson = pearson(&gene_fractions[i], &gene_fractions[j]);
+                    App::light_agreement(&gene_fractions[i], &gene_fractions[j], cli.on_fraction);
+                let pearson = lumrik_math::Correlation::pearson(&gene_fractions[i], &gene_fractions[j]);
                 let feature_i = mapped[i].0;
                 let feature_j = mapped[j].0;
                 writeln!(
@@ -1186,7 +1197,7 @@ fn run_lights(
         neighbor_output.display()
     );
 
-    run_splice_bin_hmm(
+    App::run_splice_bin_hmm(
         cli,
         &model,
         &data,
@@ -1200,10 +1211,15 @@ fn run_lights(
     Ok(())
 }
 
-fn gene_midpoint(locus: &GeneLocus) -> u64 {
-    locus.start as u64 + (locus.end as u64 - locus.start as u64) / 2
 }
 
+impl GeneLocus {
+    fn gene_midpoint(&self) -> u64 {
+        self.start as u64 + (self.end as u64 - self.start as u64) / 2
+    }
+}
+
+impl App {
 fn light_agreement(a: &[f64], b: &[f64], on_fraction: f64) -> f64 {
     if a.is_empty() {
         return 0.0;
@@ -1214,27 +1230,6 @@ fn light_agreement(a: &[f64], b: &[f64], on_fraction: f64) -> f64 {
         .filter(|(x, y)| (**x >= on_fraction) == (**y >= on_fraction))
         .count();
     same as f64 / a.len() as f64
-}
-
-fn pearson(a: &[f64], b: &[f64]) -> Option<f64> {
-    if a.len() != b.len() || a.len() < 2 {
-        return None;
-    }
-    let n = a.len() as f64;
-    let mean_a = a.iter().sum::<f64>() / n;
-    let mean_b = b.iter().sum::<f64>() / n;
-    let mut numerator = 0.0;
-    let mut sum_sq_a = 0.0;
-    let mut sum_sq_b = 0.0;
-    for (&x, &y) in a.iter().zip(b) {
-        let da = x - mean_a;
-        let db = y - mean_b;
-        numerator += da * db;
-        sum_sq_a += da * da;
-        sum_sq_b += db * db;
-    }
-    let denominator = (sum_sq_a * sum_sq_b).sqrt();
-    (denominator > 0.0).then_some(numerator / denominator)
 }
 
 fn example_suffix(values: &[String], limit: usize) -> String {
@@ -1296,6 +1291,8 @@ fn gene_locus(model: &Ommverse, gene_id: usize) -> Option<GeneLocus> {
     })
 }
 
+}
+
 #[derive(Debug, Clone)]
 struct HmmSegment {
     chromosome: String,
@@ -1323,6 +1320,7 @@ struct HmmGroupResult {
     rows: Vec<(String, u32, u32, usize, usize, usize, f64)>,
 }
 
+impl App {
 fn run_splice_bin_hmm(
     cli: &Cli,
     model: &Ommverse,
@@ -1409,7 +1407,7 @@ fn run_splice_bin_hmm(
     let mut reference_without_locus = 0usize;
     let mut reference_with_matrix_feature = 0usize;
     for gene in &model.splice.genes {
-        let Some(locus) = gene_locus(model, gene.id) else {
+        let Some(locus) = App::gene_locus(model, gene.id) else {
             reference_without_locus += 1;
             continue;
         };
@@ -1419,14 +1417,14 @@ fn run_splice_bin_hmm(
         }
         let detected = if let Some(feature_idx) = feature_idx {
             if let Some(split) = &holdout {
-                detection_by_membership(
+                App::detection_by_membership(
                     data,
                     feature_idx,
                     group_names.len(),
                     &split.training_group_for_cell,
                 )
             } else {
-                detection_by_membership(data, feature_idx, group_names.len(), &all_group_for_cell)
+                App::detection_by_membership(data, feature_idx, group_names.len(), &all_group_for_cell)
             }
         } else {
             vec![0usize; group_names.len()]
@@ -1492,11 +1490,11 @@ fn run_splice_bin_hmm(
     let stay = cli.hmm_stay_probability;
     let results = (0..group_names.len())
         .into_par_iter()
-        .map(|group_idx| infer_hmm_group(group_idx, &segments, stay, cli.hmm_train_iterations))
+        .map(|group_idx| App::infer_hmm_group(group_idx, &segments, stay, cli.hmm_train_iterations))
         .collect::<Result<Vec<_>>>()?;
 
     if let Some(split) = &holdout {
-        write_holdout_validation(cli, data, &segments, group_names, &results, split)?;
+        App::write_holdout_validation(cli, data, &segments, group_names, &results, split)?;
     }
 
     let hmm_output = cli
@@ -1555,7 +1553,7 @@ fn run_splice_bin_hmm(
 
     print!("  {:<18}", "measurement");
     for result in &results {
-        print!(" {:>8}", hmm_group_label(&group_names[result.group_idx]));
+        print!(" {:>8}", App::hmm_group_label(&group_names[result.group_idx]));
     }
     println!();
     print!("  {:<18}", "detected %");
@@ -1633,6 +1631,8 @@ fn run_splice_bin_hmm(
     Ok(())
 }
 
+}
+
 #[derive(Debug)]
 struct HmmHoldout {
     tech: String,
@@ -1642,6 +1642,7 @@ struct HmmHoldout {
     holdout_group_for_cell: Vec<usize>,
 }
 
+impl App {
 fn detection_by_membership(
     data: &SingleCellData,
     feature_idx: usize,
@@ -1673,7 +1674,7 @@ fn write_holdout_validation(
         .map(|seg| {
             seg.feature_idx
                 .map(|feature_idx| {
-                    detection_by_membership(
+                    App::detection_by_membership(
                         data,
                         feature_idx,
                         group_names.len(),
@@ -1743,11 +1744,11 @@ fn write_holdout_validation(
         }
         let h_neg = h_zero.saturating_sub(h_pos);
         let l_neg = l_zero.saturating_sub(l_pos);
-        let h_rate = fraction(h_pos, h_zero);
-        let l_rate = fraction(l_pos, l_zero);
+        let h_rate = App::fraction(h_pos, h_zero);
+        let l_rate = App::fraction(l_pos, l_zero);
         let odds_ratio = ((h_pos as f64 + 0.5) * (l_neg as f64 + 0.5))
             / ((h_neg as f64 + 0.5) * (l_pos as f64 + 0.5));
-        let fisher = fisher_exact_greater(h_pos, h_neg, l_pos, l_neg);
+        let fisher = App::fisher_exact_greater(h_pos, h_neg, l_pos, l_neg);
         writeln!(
             writer,
             "{}\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{}\t{:.6}\t{:.6}\t{:.6e}",
@@ -1765,7 +1766,7 @@ fn write_holdout_validation(
         )?;
         println!(
             "  {:<18} {:>7} {:>7} {:>8} {:>7} {:>7.1}% {:>8} {:>7} {:>7.1}% {:>8.2} {:>10.3e}",
-            hmm_group_label(&group_names[group_idx]),
+            App::hmm_group_label(&group_names[group_idx]),
             split.training_cells[group_idx].len(),
             split.holdout_cells[group_idx].len(),
             h_zero,
@@ -1810,13 +1811,13 @@ fn fisher_exact_greater(a: usize, b: usize, c: usize, d: usize) -> f64 {
         return 1.0;
     }
     let max_a = row1.min(col1);
-    let denom = ln_choose(total, col1);
+    let denom = App::ln_choose(total, col1);
     let mut p = 0.0;
     for x in a..=max_a {
         if col1 < x || row2 < col1 - x {
             continue;
         }
-        let lp = ln_choose(row1, x) + ln_choose(row2, col1 - x) - denom;
+        let lp = App::ln_choose(row1, x) + App::ln_choose(row2, col1 - x) - denom;
         p += lp.exp();
     }
     p.min(1.0)
@@ -1869,8 +1870,8 @@ fn infer_hmm_group(
     let initial = model.initial_probabilities();
     let emissions = [[emission0[0], emission0[1]], [emission1[0], emission1[1]]];
 
-    let reference_gap_bp = median_positive_gap(segments).max(1.0);
-    let real = infer_distance_aware(
+    let reference_gap_bp = App::median_positive_gap(segments).max(1.0);
+    let real = App::infer_distance_aware(
         segments,
         &values,
         &initial,
@@ -1878,8 +1879,8 @@ fn infer_hmm_group(
         &emissions,
         reference_gap_bp,
     )?;
-    let shuffled_values = deterministic_chr_shuffle(segments, group_idx);
-    let shuffled = infer_distance_aware(
+    let shuffled_values = App::deterministic_chr_shuffle(segments, group_idx);
+    let shuffled = App::infer_distance_aware(
         segments,
         &shuffled_values,
         &initial,
@@ -1887,8 +1888,8 @@ fn infer_hmm_group(
         &emissions,
         reference_gap_bp,
     )?;
-    let real_transitions = transition_count_chr(&real.viterbi, segments);
-    let shuffled_transitions = transition_count_chr(&shuffled.viterbi, segments);
+    let real_transitions = App::transition_count_chr(&real.viterbi, segments);
+    let shuffled_transitions = App::transition_count_chr(&shuffled.viterbi, segments);
     let rows = segments
         .iter()
         .enumerate()
@@ -1922,6 +1923,8 @@ fn infer_hmm_group(
     })
 }
 
+}
+
 #[derive(Debug)]
 struct DistanceHmmResult {
     log_likelihood: f64,
@@ -1929,24 +1932,27 @@ struct DistanceHmmResult {
     posterior: Vec<f64>,
 }
 
-fn genomic_gap(left: &HmmSegment, right: &HmmSegment) -> u64 {
-    if left.chromosome != right.chromosome {
-        return 0;
-    }
-    if right.start >= left.end {
-        (right.start - left.end) as u64
-    } else if left.start >= right.end {
-        (left.start - right.end) as u64
-    } else {
-        0
+impl HmmSegment {
+    fn genomic_gap(&self, right: &HmmSegment) -> u64 {
+        if self.chromosome != right.chromosome {
+            return 0;
+        }
+        if right.start >= self.end {
+            (right.start - self.end) as u64
+        } else if self.start >= right.end {
+            (self.start - right.end) as u64
+        } else {
+            0
+        }
     }
 }
 
+impl App {
 fn median_positive_gap(segments: &[HmmSegment]) -> f64 {
     let mut gaps = segments
         .windows(2)
         .filter(|w| w[0].chromosome == w[1].chromosome)
-        .map(|w| genomic_gap(&w[0], &w[1]))
+        .map(|w| w[0].genomic_gap(&w[1]))
         .filter(|&d| d > 0)
         .collect::<Vec<_>>();
     if gaps.is_empty() {
@@ -2019,15 +2025,15 @@ fn infer_distance_aware(
             vscore[begin * 2 + state] = forward[begin * 2 + state];
         }
         for i in begin + 1..end {
-            let tr = distance_transition(
+            let tr = App::distance_transition(
                 base_transition,
-                genomic_gap(&segments[i - 1], &segments[i]) as f64,
+                segments[i - 1].genomic_gap(&segments[i]) as f64,
                 reference_gap_bp,
             );
             for dst in 0..2 {
                 let a = forward[(i - 1) * 2] + tr[dst].max(1e-300).ln();
                 let b = forward[(i - 1) * 2 + 1] + tr[2 + dst].max(1e-300).ln();
-                forward[i * 2 + dst] = logsum2(a, b) + emissions[dst][values[i]].max(1e-300).ln();
+                forward[i * 2 + dst] = App::logsum2(a, b) + emissions[dst][values[i]].max(1e-300).ln();
                 let va = vscore[(i - 1) * 2] + tr[dst].max(1e-300).ln();
                 let vb = vscore[(i - 1) * 2 + 1] + tr[2 + dst].max(1e-300).ln();
                 let src = usize::from(vb > va);
@@ -2036,15 +2042,15 @@ fn infer_distance_aware(
                 backptr[i * 2 + dst] = src;
             }
         }
-        let chr_ll = logsum2(forward[(end - 1) * 2], forward[(end - 1) * 2 + 1]);
+        let chr_ll = App::logsum2(forward[(end - 1) * 2], forward[(end - 1) * 2 + 1]);
         total_ll += chr_ll;
 
         backward[(end - 1) * 2] = 0.0;
         backward[(end - 1) * 2 + 1] = 0.0;
         for i in (begin..end - 1).rev() {
-            let tr = distance_transition(
+            let tr = App::distance_transition(
                 base_transition,
-                genomic_gap(&segments[i], &segments[i + 1]) as f64,
+                segments[i].genomic_gap(&segments[i + 1]) as f64,
                 reference_gap_bp,
             );
             for src in 0..2 {
@@ -2054,7 +2060,7 @@ fn infer_distance_aware(
                 let b = tr[src * 2 + 1].max(1e-300).ln()
                     + emissions[1][values[i + 1]].max(1e-300).ln()
                     + backward[(i + 1) * 2 + 1];
-                backward[i * 2 + src] = logsum2(a, b);
+                backward[i * 2 + src] = App::logsum2(a, b);
             }
         }
 
@@ -2096,7 +2102,7 @@ fn deterministic_chr_shuffle(segments: &[HmmSegment], group_idx: usize) -> Vec<u
             end += 1;
         }
         let mut idx = (begin..end).collect::<Vec<_>>();
-        idx.sort_unstable_by_key(|&i| splitmix64((i as u64) ^ ((group_idx as u64 + 1) << 32)));
+        idx.sort_unstable_by_key(|&i| App::splitmix64((i as u64) ^ ((group_idx as u64 + 1) << 32)));
         for (dst, src) in (begin..end).zip(idx.into_iter()) {
             out[dst] = segments[src].detected[group_idx];
         }
@@ -2219,4 +2225,5 @@ fn inspect_results(args: &InspectResultsCli) -> Result<()> {
     println!("Module numbers are local to each investigation and are not matched across datasets.");
     let _ = gi;
     Ok(())
+}
 }

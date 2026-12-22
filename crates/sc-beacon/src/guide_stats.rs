@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
-use crate::utils::{percent, quantile};
+use crate::utils::Percentage;
 
 use crate::cell_guide_assignments::CellGuideAssignments;
 
@@ -44,11 +44,11 @@ impl MultiGuideGapStats {
             n_cells,
             mean,
             min: sorted[0],
-            q1: quantile(&sorted, 0.25),
-            median: quantile(&sorted, 0.50),
-            q3: quantile(&sorted, 0.75),
-            p90: quantile(&sorted, 0.90),
-            p95: quantile(&sorted, 0.95),
+            q1: Self::quantile(&sorted, 0.25),
+            median: Self::quantile(&sorted, 0.50),
+            q3: Self::quantile(&sorted, 0.75),
+            p90: Self::quantile(&sorted, 0.90),
+            p95: Self::quantile(&sorted, 0.95),
             max: *sorted.last().expect("non-empty values"),
         }
     }
@@ -317,7 +317,7 @@ impl MultiGuideGapStatsTable for [MultiGuideGapStats] {
             "{:<32} {:>8}  ({:>5.1}%)",
             "No guide assigned:",
             no_guide,
-            percent(no_guide, total),
+            no_guide.percent_of(total),
         )
         .unwrap();
 
@@ -326,7 +326,7 @@ impl MultiGuideGapStatsTable for [MultiGuideGapStats] {
             "{:<32} {:>8}  ({:>5.1}%)",
             "Single guide called:",
             single,
-            percent(single, total),
+            single.percent_of(total),
         )
         .unwrap();
 
@@ -335,7 +335,7 @@ impl MultiGuideGapStatsTable for [MultiGuideGapStats] {
             "{:<32} {:>8}  ({:>5.1}%)",
             "Multiple guides called:",
             multi,
-            percent(multi, total),
+            multi.percent_of(total),
         )
         .unwrap();
 
@@ -352,7 +352,7 @@ impl MultiGuideGapStatsTable for [MultiGuideGapStats] {
             "{:<32} {:>8}  ({:>5.1}%)",
             "Clear best guide (>100:1):",
             clear,
-            percent(clear, multi),
+            clear.percent_of(multi),
         )
         .unwrap();
 
@@ -361,7 +361,7 @@ impl MultiGuideGapStatsTable for [MultiGuideGapStats] {
             "{:<32} {:>8}  ({:>5.1}%)",
             "Moderate separation (10-100:1):",
             moderate,
-            percent(moderate, multi),
+            moderate.percent_of(multi),
         )
         .unwrap();
 
@@ -370,7 +370,7 @@ impl MultiGuideGapStatsTable for [MultiGuideGapStats] {
             "{:<32} {:>8}  ({:>5.1}%)",
             "Ambiguous best guide (<10:1):",
             ambiguous,
-            percent(ambiguous, multi),
+            ambiguous.percent_of(multi),
         )
         .unwrap();
 
@@ -417,4 +417,34 @@ impl MultiGuideGapStatsTable for [MultiGuideGapStats] {
 
         out
     }
+}
+
+impl MultiGuideGapStats {
+pub fn quantile(values: &[f64], q: f64) -> f64 {
+    assert!(
+        !values.is_empty(),
+        "cannot calculate quantile of empty data"
+    );
+
+    assert!((0.0..=1.0).contains(&q), "quantile must be between 0 and 1");
+
+    if values.len() == 1 {
+        return values[0];
+    }
+
+    let position = q * (values.len() - 1) as f64;
+
+    let lower = position.floor() as usize;
+
+    let upper = position.ceil() as usize;
+
+    if lower == upper {
+        return values[lower];
+    }
+
+    let fraction = position - lower as f64;
+
+    values[lower] + fraction * (values[upper] - values[lower])
+}
+
 }

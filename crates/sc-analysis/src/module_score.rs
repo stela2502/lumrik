@@ -11,11 +11,13 @@ pub struct ModuleScores {
     pub coverage: BTreeMap<usize, (usize, usize)>,
 }
 
-fn next_u64(state: &mut u64) -> u64 {
-    *state ^= *state >> 12;
-    *state ^= *state << 25;
-    *state ^= *state >> 27;
-    state.wrapping_mul(0x2545F4914F6CDD1D)
+impl SingleCellData {
+    fn next_u64(state: &mut u64) -> u64 {
+        *state ^= *state >> 12;
+        *state ^= *state << 25;
+        *state ^= *state >> 27;
+        state.wrapping_mul(0x2545F4914F6CDD1D)
+    }
 }
 
 impl SingleCellData {
@@ -65,7 +67,7 @@ impl SingleCellData {
             // across module genes, matching AddModuleScore's control union.
             let mut available = pool.clone();
             for k in 0..take {
-                let pick = k + (next_u64(&mut state) as usize % (available.len()-k));
+                let pick = k + (SingleCellData::next_u64(&mut state) as usize % (available.len()-k));
                 available.swap(k,pick);
                 controls.insert(available[k]);
             }

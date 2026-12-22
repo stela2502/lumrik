@@ -1,0 +1,9 @@
+[package]
+name = "lumrik_math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shared numerical and statistical algorithms for Lumrik"
+
+[dependencies]

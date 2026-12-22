@@ -21,7 +21,7 @@ pub use index::{
 pub use annotation::AnnotationBuilder;
 pub use capabilities::{Axis, Connected, Connection, CoordinateMapper, Identifiable, Plottable};
 
-pub use types::{RefBlock, SplicedRead, Strand};
+pub use types::{RefBlock, RefBlocks, SplicedRead, Strand};
 
 pub use model::gene::Gene;
 pub use model::transcript::Transcript;
@@ -34,6 +34,12 @@ pub use model::{MatchClass, MatchOptions, OverhangClass, PlacementAudit};
 pub use exon_catalog::{ExonMask, GeneExonCatalog, UmiTranscriptMatch};
 
 pub mod transcript_posterior;
-pub use transcript_posterior::{posterior_for_partial_observation, TranscriptPosterior, TranscriptPrior};
+pub use transcript_posterior::{TranscriptPosterior, TranscriptPrior};
 
-pub use transcript_posterior::{posterior_with_snp_evidence, MoleculeSnpEvidence, TranscriptSnpSupport};
+pub use transcript_posterior::{MoleculeSnpEvidence, TranscriptSnpSupport};
+
+impl scdata::ReconcileIndex for SpliceIndex {
+    fn reconcile(&mut self, incoming: &Self) -> anyhow::Result<std::collections::HashMap<u64, u64>> {
+        self.merge_novel_transcripts(incoming)
+    }
+}

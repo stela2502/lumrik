@@ -1,13 +1,14 @@
 // crates/bam_tide/src/quantification/bam_collector/collector.rs
 
 use std::collections::HashSet;
+use crate::fragment_processing::{BamInput, FragmentBuffer};
 use std::process::ChildStdout;
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, anyhow};
 use indicatif::{ProgressBar, ProgressStyle};
 
-use rust_htslib::bam::{self, Read, Reader, record::Aux};
+use rust_htslib::bam::{self, Reader, record::Aux};
 use gtf_splice_index::SpliceMatchMode;
 use crate::cli::AnalysisType;
 use crate::transcriptome_to_genome::BamTranscriptomeMapper;
@@ -35,6 +36,7 @@ const CHUNK: usize = 500_000;
 const BAM_DECODE_THREADS: usize = 4;
 
 pub struct BamCollectorResult {
+    pub index: SpliceIndex,
     pub data: QuantData,
     pub coverage: SummaryTable,
     pub new_transcripts: NewTranscriptData,
@@ -140,7 +142,7 @@ impl BamCollector {
         let handle = thread::spawn(move || {
             let reader = Self::reader_from_stdout(stdout)?;
 
-            self.collect(reader)
+            self.collect(BamInput::Sequential(reader))
         });
 
         Ok(BamCollectorHandle { handle })
@@ -181,10 +183,10 @@ impl BamCollector {
          * Open the first BAM so we have a header from which the
          * SNP side-channel can be constructed.
          */
-        let reader = Reader::from_path(first_path)
+        let reader = BamInput::open_sequential(first_path)
             .with_context(|| format!("reading BAM {}", first_path.display()))?;
 
-        let header = reader.header().clone();
+        let header = reader.header();
 
         let snp_header = self.genomic_header_if_needed(&header)?;
         let snp = self.load_snp_side_channel(&snp_header)?;
@@ -235,7 +237,7 @@ impl BamCollector {
                 )
             };
 
-            let mut reader = Reader::from_path(path)
+            let mut reader = BamInput::open_sequential(path)
                 .with_context(|| format!("reading BAM {}", path.display()))?;
             reader.set_threads(BAM_DECODE_THREADS)
                 .with_context(|| format!("configuring BAM decompression for {}", path.display()))?;
@@ -258,11 +260,11 @@ impl BamCollector {
 
         bar.finish_and_clear();
         new_transcripts.finalize_umi_evidence(&self.index, self.config.quant_mode, &mut data, &mut report)?;
-        Ok(BamCollectorResult { data, new_transcripts, coverage, report, snp })
+        Ok(BamCollectorResult { index: self.index, data, new_transcripts, coverage, report, snp })
     }
 
-    fn collect(&self, mut reader: Reader) -> Result<BamCollectorResult> {
-        let header = reader.header().clone();
+    fn collect(self, mut reader: BamInput) -> Result<BamCollectorResult> {
+        let header = reader.header();
 
         let snp_header = self.genomic_header_if_needed(&header)?;
         let snp = self.load_snp_side_channel(&snp_header)?;
@@ -298,12 +300,12 @@ impl BamCollector {
         )?;
 
         new_transcripts.finalize_umi_evidence(&self.index, self.config.quant_mode, &mut data, &mut report)?;
-        Ok(BamCollectorResult { data, new_transcripts, coverage, report, snp })
+        Ok(BamCollectorResult { index: self.index, data, new_transcripts, coverage, report, snp })
     }
 
     fn collect_reader(
         &self,
-        reader: &mut Reader,
+        reader: &mut BamInput,
         snp: Option<&SnpSideChannel>,
         data: &mut QuantData,
         new_transcripts: &mut NewTranscriptData,
@@ -315,7 +317,7 @@ impl BamCollector {
         bulk_cell_id: u64,
         progress: &mut dyn FnMut(&QuantData, &RunStats),
     ) -> Result<()> {
-        let input_header = reader.header().clone();
+        let input_header = reader.header();
         // Select the alignment pipeline once, before reading any records.
         // The BAM header is transcriptomic; all downstream consumers see
         // genomic coordinates and a matching genomic header.
@@ -351,68 +353,26 @@ impl BamCollector {
         .read1_only(self.config.read1_only);
 
         let mut jobs = Vec::<Job>::with_capacity(CHUNK);
-        let mut current: Option<ReadGroup> = None;
+        let mut fragments = FragmentBuffer::new(false);
 
-        for record_result in reader.records() {
-            let mut record = record_result.context("BAM/SAM read error")?;
+        let mut records = reader.records();
+        while let Some(group) = fragments.next_group(&mut records, |mut record| {
             if let Some(mapper) = projector.as_mut() {
                 if !mapper.map_record_in_place(&mut record, &input_header)? {
                     report.report("transcript projection skipped");
-                    continue;
+                    return Ok(None);
                 }
             }
-
-            if let Some(group) = current.as_mut() {
-                if group.qname() == record.qname() {
-                    group.push(record)?;
-                    continue;
-                }
-            }
-
-            if let Some(group) = current.take() {
-                if self.process_read_group(
-                    group,
-                    &header,
-                    &job_builder,
-                    &processor,
-                    &mut jobs,
-                    data,
-                    new_transcripts,
-                    coverage,
-                    report,
-                    n_seen,
-                    seen_unbarcoded,
-                    bulk_cell_id,
-                    progress,
-                )? {
-                    break;
-                }
-            }
-
-            current = Some(ReadGroup::new(record));
+            Ok(Some(record))
+        }).context("BAM/SAM read error")? {
+            if self.process_read_group(
+                group, &header, &job_builder, &processor, &mut jobs,
+                data, new_transcripts, coverage, report, n_seen,
+                seen_unbarcoded, bulk_cell_id, progress,
+            )? { break; }
         }
 
-        if !self.config.max_reads.is_some_and(|max| *n_seen >= max) {
-            if let Some(group) = current.take() {
-                self.process_read_group(
-                    group,
-                    &header,
-                    &job_builder,
-                    &processor,
-                    &mut jobs,
-                    data,
-                    new_transcripts,
-                    coverage,
-                    report,
-                    n_seen,
-                    seen_unbarcoded,
-                    bulk_cell_id,
-                    progress,
-                )?;
-            }
-        }
-
-        self.flush_jobs(&processor, &mut jobs, data, new_transcripts, coverage, report)?;
+        self.flush_jobs(&processor, &mut jobs, new_transcripts, coverage, report)?;
         progress(data, report);
         Ok(())
     }
@@ -445,7 +405,7 @@ impl BamCollector {
         // QNAME so mates from the same fragment collapse together without
         // requiring CB/UB tags or query-name sorting.
         if self.config.analysis_type == AnalysisType::Bulk {
-            let molecule_id = bulk_molecule_id(qname.as_bytes());
+            let molecule_id = BamCollector::bulk_molecule_id(qname.as_bytes());
             report.report("bulk synthetic identity");
 
             for record in group.records() {
@@ -513,7 +473,7 @@ impl BamCollector {
         }
 
         if let Some(grammar) = self.grammar.as_ref().filter(|g| g.is_unbarcoded()) {
-            if !header_is_queryname_sorted(header) {
+            if !BamCollector::header_is_queryname_sorted(header) {
                 anyhow::bail!(
                     "unbarcoded BAM quantification (NONE / INSERT-only grammar) requires a query-name sorted BAM; run `samtools sort -n -o name_sorted.bam input.bam`"
                 );
@@ -580,7 +540,7 @@ impl BamCollector {
         progress: &mut dyn FnMut(&QuantData, &RunStats),
     ) -> Result<bool> {
         if jobs.len() >= CHUNK {
-            self.flush_jobs(processor, jobs, data, new_transcripts, coverage, report)?;
+            self.flush_jobs(processor, jobs, new_transcripts, coverage, report)?;
             progress(data, report);
         }
         Ok(self.config.max_reads.is_some_and(|max| n_seen >= max))
@@ -590,7 +550,6 @@ impl BamCollector {
         &self,
         processor: &ChunkProcessor<'_>,
         jobs: &mut Vec<Job>,
-        data: &mut QuantData,
         new_transcripts: &mut NewTranscriptData,
         coverage: &mut SummaryTable,
         report: &mut RunStats,
@@ -602,7 +561,7 @@ impl BamCollector {
         report.stop_file_io_time();
 
         let mut counts = coverage.empty_counts();
-        processor.process_into(jobs, data, new_transcripts, report, &mut counts)?;
+        processor.process_into(jobs, new_transcripts, report, &mut counts)?;
         coverage.merge(&counts);
 
         // Collection metrics are cumulative. QuantData is populated only
@@ -657,6 +616,7 @@ impl BamCollector {
     }
 }
 
+impl BamCollector {
 /// Stable FNV-1a hash used as a pseudo-UMI for bulk fragments.
 ///
 /// QNAME is shared by paired mates, so both alignments receive the same
@@ -673,11 +633,15 @@ fn bulk_molecule_id(qname: &[u8]) -> u64 {
     }
     hash
 }
-
-fn header_is_queryname_sorted(header: &bam::HeaderView) -> bool {
-    header_text_is_queryname_sorted(&String::from_utf8_lossy(header.as_bytes()))
 }
 
+impl BamCollector {
+    fn header_is_queryname_sorted(header: &bam::HeaderView) -> bool {
+        BamCollector::header_text_is_queryname_sorted(&String::from_utf8_lossy(header.as_bytes()))
+    }
+}
+
+impl BamCollector {
 fn header_text_is_queryname_sorted(text: &str) -> bool {
     text.lines().any(|line| {
         line.starts_with("@HD")
@@ -686,15 +650,16 @@ fn header_text_is_queryname_sorted(text: &str) -> bool {
                 .any(|field| field.eq_ignore_ascii_case("SO:queryname"))
     })
 }
+}
 
 #[cfg(test)]
 mod bulk_tests {
-    use super::bulk_molecule_id;
+    use super::BamCollector;
 
     #[test]
     fn bulk_qname_identity_is_stable_and_fragment_scoped() {
-        assert_eq!(bulk_molecule_id(b"read-1"), bulk_molecule_id(b"read-1"));
-        assert_ne!(bulk_molecule_id(b"read-1"), bulk_molecule_id(b"read-2"));
+        assert_eq!(BamCollector::bulk_molecule_id(b"read-1"), BamCollector::bulk_molecule_id(b"read-1"));
+        assert_ne!(BamCollector::bulk_molecule_id(b"read-1"), BamCollector::bulk_molecule_id(b"read-2"));
     }
 }
 
@@ -708,18 +673,18 @@ impl BamCollectorHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::header_text_is_queryname_sorted;
+    use super::BamCollector;
 
     #[test]
     fn queryname_sort_header_is_accepted() {
-        assert!(header_text_is_queryname_sorted(
+        assert!(BamCollector::header_text_is_queryname_sorted(
             "@HD\tVN:1.6\tSO:queryname\tSS:queryname:natural\n@SQ\tSN:chr1\tLN:1000\n"
         ));
     }
 
     #[test]
     fn coordinate_sort_header_is_rejected_for_none_path() {
-        assert!(!header_text_is_queryname_sorted(
+        assert!(!BamCollector::header_text_is_queryname_sorted(
             "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n"
         ));
     }

@@ -4,6 +4,7 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
+lumrik_math = { path = "../lumrik_math" }
 onehot_dna = { path = "../onehot_dna" }
 anyhow = "1.0.100"
 indicatif = "0.18"
@@ -41,3 +42,6 @@ sc-beacon = { path = "../sc-beacon" }
 [features]
 manual-tests = []
 manual-snp-tests = ["manual-tests"]
+
+[dev-dependencies]
+sc-simulate = { path = "../sc-simulate" }

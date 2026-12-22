@@ -290,11 +290,11 @@ fn bd_cell_umi_primer_qname_round_trip_preserves_identity() -> Result<()> {
 
                 assert_eq!(
                     decoded.cell_seq, canonical_cell,
-                    "QNAME hex CELL round trip changed identity at cell_index={cell_index} cell_id={cell_id} umi_index={umi_index} copy={copy}; qname={qname}"
+                    "QNAME CELL round trip changed identity at cell_index={cell_index} cell_id={cell_id} umi_index={umi_index} copy={copy}; qname={qname}"
                 );
                 assert_eq!(
                     decoded.umi_seq, *umi,
-                    "QNAME hex UMI round trip changed identity at cell_index={cell_index} umi_index={umi_index} copy={copy}; qname={qname}"
+                    "QNAME UMI round trip changed identity at cell_index={cell_index} umi_index={umi_index} copy={copy}; qname={qname}"
                 );
 
                 let after_identity = grammar

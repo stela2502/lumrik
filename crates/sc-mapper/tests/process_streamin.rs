@@ -139,9 +139,9 @@ fn minimap2_maps_a_real_fastq_record() -> Result<()> {
     let call = &calls[0];
 
     assert_eq!(call.read_id, "read_001");
-    assert_eq!(call.records.records.len(), 1);
+    assert_eq!(call.records.len(), 1);
 
-    let record = &call.records.records[0].record;
+    let record = &call.records[0].record;
 
     assert!(
         !record.is_unmapped(),
@@ -200,7 +200,7 @@ fn minimap2_streaming_returns_every_submitted_read_exactly_once() -> Result<()> 
 
     for call in &calls {
         assert!(
-            !call.records.records.is_empty(),
+            !call.records.is_empty(),
             "{} returned no mapper records",
             call.read_id
         );

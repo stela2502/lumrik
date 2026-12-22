@@ -2,7 +2,7 @@ use crate::chemistry::Chemistry;
 use crate::error::{PrimerError, PrimerResult};
 use crate::grammar::{Grammar, GrammarOp};
 use crate::model::{
-    BdPrimerDiagnostics, Orientation, PrimerAttempt, PrimerMatch, PrimerMatchDiagnostics,
+    BdPrimerDiagnostics, Orientation, PrimerAttempt, PrimerMatch,
     PrimerSegmentAttempt,
 };
 
@@ -199,7 +199,7 @@ impl PrimerDetector {
     /// not a distinct read. Both orientations are inspected independently.
     pub fn cassette_failure_diagnostics(&self, seq: &[u8], accepted: &[PrimerMatch]) -> Vec<&'static str> {
         if self.barcode_crosscheck.is_none() { return Vec::new(); }
-        // self.nearest_barcode_diagnostic(seq, accepted); // opt-in deep debug
+        self.nearest_barcode_diagnostic(seq, accepted); // opt-in deep debug
         let ops = match self.grammar.ops.as_slice() {
             [GrammarOp::Search { .. }, rest @ ..] => rest,
             ops => ops,
@@ -598,7 +598,7 @@ impl PrimerDetector {
         &self,
         seq: &[u8],
         qual: &[u8],
-    ) -> PrimerResult<(Option<PrimerMatch>, Option<PrimerMatchDiagnostics>)> {
+    ) -> PrimerResult<(Option<PrimerMatch>, Option<Option<BdPrimerDiagnostics>>)> {
         let hit = self.detect_first(seq, qual)?;
         let diagnostics = hit.as_ref().map(|hit| hit.diagnostics);
         Ok((hit, diagnostics))
@@ -1081,7 +1081,7 @@ impl PrimerDetector {
 
                     primer_match.bd_cell_id = Some(call.cell_id);
                     if let Some(diagnostics) = call.diagnostics {
-                        primer_match.diagnostics.bd = Some(BdPrimerDiagnostics {
+                        primer_match.diagnostics = Some(BdPrimerDiagnostics {
                             shift: call.shift,
                             linker_signature: diagnostics.linker_signature,
                             linker_mismatches: diagnostics.linker_mismatches,
@@ -1254,10 +1254,8 @@ impl PrimerDetector {
 
     pub fn complement(base: u8) -> u8 {
         match base {
-            b'A' | b'a' => b'T',
-            b'C' | b'c' => b'G',
-            b'G' | b'g' => b'C',
-            b'T' | b't' => b'A',
+            b'A' | b'a' | b'C' | b'c' | b'G' | b'g' | b'T' | b't' =>
+                int_to_dna::IntToDna::complement_ascii(base.to_ascii_uppercase()),
             other => other,
         }
     }

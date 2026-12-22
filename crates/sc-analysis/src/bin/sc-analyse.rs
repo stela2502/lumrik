@@ -1,10 +1,10 @@
 use anyhow::Result;
-use sc_analysis::add_vdj::{AddVdjCli, run_add_vdj};
+use sc_analysis::add_vdj::AddVdjCli;
 use clap::{Parser, Subcommand};
-use sc_analysis::annotate::{AnnotateCli, run_annotate};
-use sc_analysis::cli::{AnalysisCli, run_analysis};
-use sc_analysis::snp::{SnpCli, run};
-use sc_analysis::split::{SplitCli, run_split};
+use sc_analysis::annotate::AnnotateCli;
+use sc_analysis::cli::AnalysisCli;
+use sc_analysis::snp::SnpCli;
+use sc_analysis::split::SplitCli;
 
 #[derive(Parser)]
 #[command(name = "sc-analyse", version, about = "Lumrik single-cell analysis")]
@@ -29,10 +29,10 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Gex(cli) => run_analysis(cli),
-        Command::Snp(cli) => run(cli),
-        Command::Annotate(cli) => run_annotate(cli),
-        Command::AddVdj(cli) => run_add_vdj(cli),
-        Command::Split(cli) => run_split(cli),
+        Command::Gex(cli) => cli.run(),
+        Command::Snp(cli) => cli.run(),
+        Command::Annotate(cli) => cli.run(),
+        Command::AddVdj(cli) => cli.run(),
+        Command::Split(cli) => cli.run(),
     }
 }

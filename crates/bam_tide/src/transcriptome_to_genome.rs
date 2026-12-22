@@ -26,7 +26,7 @@ use rust_htslib::bam::record::{Cigar, CigarString};
 use std::fmt;
 use std::path::Path;
 
-use gtf_splice_index::{IdNameKeys, RefBlock, SpliceIndex, Strand, Transcript};
+use gtf_splice_index::{IdNameKeys, RefBlocks, SpliceIndex, Strand, Transcript};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MappedCigar {
@@ -534,23 +534,18 @@ impl BamTranscriptomeMapper {
     }
 
     fn map_cigar(&self, tx: &Transcript, tx_start0: u32, cigar: &[Cigar]) -> Result<MappedCigar> {
-        let exons = self.exons_in_transcript_order(tx);
+        let exons = tx.exons_in_transcript_order();
 
         if exons.is_empty() {
             bail!("transcript {:?} has no exons", tx.names);
         }
 
-        let mut exon_idx = self
-            .exon_index_for_tx_pos(&exons, tx_start0)
-            .with_context(|| {
-                format!(
-                    "transcript start {tx_start0} outside transcript {:?}",
-                    tx.names
-                )
-            })?;
-
+        if tx.strand == Strand::Unknown {
+            bail!("cannot map unknown-strand transcript");
+        }
+        let (mut exon_idx, mut genome_pos0) = tx.exon_position_of_transcript(tx_start0 as usize)
+            .with_context(|| format!("transcript start {tx_start0} outside transcript {:?}", tx.names))?;
         let mut tx_pos0 = tx_start0;
-        let mut genome_pos0 = self.tx_pos_to_genome_in_ordered_exons(tx, &exons, tx_start0)?;
         let mut leftmost: Option<u32> = None;
         let mut out = Vec::with_capacity(cigar.len() + 8);
 
@@ -642,7 +637,7 @@ impl BamTranscriptomeMapper {
     fn consume_transcript_ref_op<F>(
         &self,
         tx: &Transcript,
-        exons: &[RefBlock],
+        exons: &RefBlocks,
         exon_idx: &mut usize,
         tx_pos0: &mut u32,
         genome_pos0: &mut u32,
@@ -655,15 +650,11 @@ impl BamTranscriptomeMapper {
         F: Fn(u32) -> Cigar + Copy,
     {
         while len > 0 {
-            if self.cursor_is_past_current_exon(tx.strand, exons, *exon_idx, *genome_pos0)? {
-                let intron_len = self.move_to_next_exon(tx, exons, exon_idx, genome_pos0)?;
+            if exons.cursor_is_past_current_exon(tx.strand, *exon_idx, *genome_pos0)? {
+                let intron_len = exons.move_to_next_exon(tx.strand, exon_idx, genome_pos0)?;
                 out.push(Cigar::RefSkip(intron_len));
             }
-            let exon = exons
-                .get(*exon_idx)
-                .ok_or_else(|| anyhow!("CIGAR extends beyond transcript {:?}", tx.names))?;
-
-            let available = self.remaining_in_current_exon(tx.strand, exon, *genome_pos0)?;
+            let available = exons.remaining_in_current_exon(tx.strand, *exon_idx, *genome_pos0)?;
             let take = available.min(len);
 
             self.mark_leftmost(leftmost, tx.strand, *genome_pos0, take);
@@ -676,119 +667,12 @@ impl BamTranscriptomeMapper {
             len -= take;
 
             if len > 0 {
-                let intron_len = self.move_to_next_exon(tx, exons, exon_idx, genome_pos0)?;
+                let intron_len = exons.move_to_next_exon(tx.strand, exon_idx, genome_pos0)?;
                 out.push(Cigar::RefSkip(intron_len));
             }
         }
 
         Ok(())
-    }
-
-    fn cursor_is_past_current_exon(
-        &self,
-        strand: Strand,
-        exons: &[RefBlock],
-        exon_idx: usize,
-        genome_pos0: u32,
-    ) -> Result<bool> {
-        let exon = exons
-            .get(exon_idx)
-            .ok_or_else(|| anyhow!("CIGAR extends beyond transcript"))?;
-
-        Ok(match strand {
-            Strand::Plus => genome_pos0 >= exon.end,
-            Strand::Minus => genome_pos0 < exon.start,
-            _ => bail!("cannot map unknown-strand transcript"),
-        })
-    }
-
-    fn exons_in_transcript_order(&self, tx: &Transcript) -> Vec<RefBlock> {
-        let mut exons = tx.exons().to_vec();
-        if tx.strand == Strand::Minus {
-            exons.reverse();
-        }
-        exons
-    }
-
-    fn exon_index_for_tx_pos(&self, exons_in_tx_order: &[RefBlock], tx_pos0: u32) -> Result<usize> {
-        let mut cursor = 0u32;
-
-        for (idx, exon) in exons_in_tx_order.iter().enumerate() {
-            let len = self.ref_block_len(*exon)?;
-            let next = cursor
-                .checked_add(len)
-                .ok_or_else(|| anyhow!("transcript length overflow"))?;
-
-            if tx_pos0 >= cursor && tx_pos0 < next {
-                return Ok(idx);
-            }
-
-            cursor = next;
-        }
-
-        bail!("position {tx_pos0} is outside transcript length {cursor}")
-    }
-
-    fn tx_pos_to_genome_in_ordered_exons(
-        &self,
-        tx: &Transcript,
-        exons_in_tx_order: &[RefBlock],
-        tx_pos0: u32,
-    ) -> Result<u32> {
-        let mut cursor = 0u32;
-
-        for exon in exons_in_tx_order {
-            let len = self.ref_block_len(*exon)?;
-            let next = cursor
-                .checked_add(len)
-                .ok_or_else(|| anyhow!("transcript length overflow"))?;
-
-            if tx_pos0 >= cursor && tx_pos0 < next {
-                let offset = tx_pos0 - cursor;
-                return match tx.strand {
-                    Strand::Plus => Ok(exon.start + offset),
-                    Strand::Minus => Ok(exon.end - 1 - offset),
-                    Strand::Unknown => bail!("cannot map unknown-strand transcript"),
-                };
-            }
-
-            cursor = next;
-        }
-
-        bail!("position {tx_pos0} is outside transcript length {cursor}")
-    }
-
-    fn remaining_in_current_exon(
-        &self,
-        strand: Strand,
-        exon: &RefBlock,
-        genome_pos0: u32,
-    ) -> Result<u32> {
-        match strand {
-            Strand::Plus => exon
-                .end
-                .checked_sub(genome_pos0)
-                .filter(|n| *n > 0)
-                .ok_or_else(|| {
-                    anyhow!(
-                        "genome position {genome_pos0} not inside plus-strand exon [{}, {})",
-                        exon.start,
-                        exon.end
-                    )
-                }),
-            Strand::Minus => genome_pos0
-                .checked_sub(exon.start)
-                .map(|n| n + 1)
-                .filter(|n| *n > 0)
-                .ok_or_else(|| {
-                    anyhow!(
-                        "genome position {genome_pos0} not inside minus-strand exon [{}, {})",
-                        exon.start,
-                        exon.end
-                    )
-                }),
-            _ => bail!("cannot map unknown-strand transcript"),
-        }
     }
 
     fn mark_leftmost(
@@ -829,52 +713,6 @@ impl BamTranscriptomeMapper {
         Ok(())
     }
 
-    fn move_to_next_exon(
-        &self,
-        tx: &Transcript,
-        exons: &[RefBlock],
-        exon_idx: &mut usize,
-        genome_pos0: &mut u32,
-    ) -> Result<u32> {
-        let current = *exons
-            .get(*exon_idx)
-            .ok_or_else(|| anyhow!("missing current exon"))?;
-
-        *exon_idx += 1;
-
-        let next = *exons
-            .get(*exon_idx)
-            .ok_or_else(|| anyhow!("CIGAR extends beyond transcript"))?;
-
-        let intron_len = match tx.strand {
-            Strand::Plus => next
-                .start
-                .checked_sub(current.end)
-                .ok_or_else(|| anyhow!("overlapping or unsorted plus-strand exons"))?,
-            Strand::Minus => current
-                .start
-                .checked_sub(next.end)
-                .ok_or_else(|| anyhow!("overlapping or unsorted minus-strand exons"))?,
-            gtf_splice_index::Strand::Unknown => bail!("cannot map unknown-strand transcript"),
-        };
-
-        *genome_pos0 = match tx.strand {
-            Strand::Plus => next.start,
-            Strand::Minus => next.end - 1,
-            _ => bail!("cannot map unknown-strand transcript"),
-        };
-
-        Ok(intron_len)
-    }
-
-    fn ref_block_len(&self, block: RefBlock) -> Result<u32> {
-        block
-            .end
-            .checked_sub(block.start)
-            .filter(|len| *len > 0)
-            .ok_or_else(|| anyhow!("invalid RefBlock [{}, {})", block.start, block.end))
-    }
-
     fn reverse_complement_record(&self, record: &mut bam::Record) {
         let was_reverse = record.is_reverse();
 
@@ -899,25 +737,7 @@ impl BamTranscriptomeMapper {
     }
 
     fn complement_base(&self, base: u8) -> u8 {
-        match base.to_ascii_uppercase() {
-            b'A' => b'T',
-            b'C' => b'G',
-            b'G' => b'C',
-            b'T' => b'A',
-            b'U' => b'A',
-            b'R' => b'Y',
-            b'Y' => b'R',
-            b'S' => b'S',
-            b'W' => b'W',
-            b'K' => b'M',
-            b'M' => b'K',
-            b'B' => b'V',
-            b'D' => b'H',
-            b'H' => b'D',
-            b'V' => b'B',
-            b'N' => b'N',
-            _ => b'N',
-        }
+        int_to_dna::IntToDna::complement_iupac(if base.eq_ignore_ascii_case(&b'U') { b'T' } else { base })
     }
 
     fn merge_cigar(&self, cigar: &mut Vec<Cigar>) {
@@ -1130,29 +950,24 @@ chrA\ttest\texon\t201\t210\t.\t.\t.\tgene_id \"gene_unknown_two\"; transcript_id
     fn minus_tx_position_zero_maps_to_last_base_of_last_genomic_exon() {
         let mapper = dummy_mapper();
         let tx = tx(&mapper, "tx_minus_two");
-        let exons = mapper.exons_in_transcript_order(tx);
 
         assert_eq!(
-            mapper
-                .tx_pos_to_genome_in_ordered_exons(tx, &exons, 0)
+            tx.genomic_position_of_transcript(0)
                 .unwrap(),
             249
         );
         assert_eq!(
-            mapper
-                .tx_pos_to_genome_in_ordered_exons(tx, &exons, 49)
+            tx.genomic_position_of_transcript(49)
                 .unwrap(),
             200
         );
         assert_eq!(
-            mapper
-                .tx_pos_to_genome_in_ordered_exons(tx, &exons, 50)
+            tx.genomic_position_of_transcript(50)
                 .unwrap(),
             149
         );
         assert_eq!(
-            mapper
-                .tx_pos_to_genome_in_ordered_exons(tx, &exons, 99)
+            tx.genomic_position_of_transcript(99)
                 .unwrap(),
             100
         );

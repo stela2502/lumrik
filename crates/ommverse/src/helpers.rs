@@ -1,11 +1,14 @@
+impl Ommverse {
 fn add_identifier(identifiers: &mut Vec<String>, value: &str) {
     let value = value.trim();
     if value.is_empty() { return; }
     if !identifiers.iter().any(|known| known == value) { identifiers.push(value.to_owned()); }
-    let base = strip_version(value);
+    let base = Ommverse::strip_version(value);
     if base != value && !identifiers.iter().any(|known| known == base) { identifiers.push(base.to_owned()); }
 }
+}
 
+impl Ommverse {
 fn read_all_bigbed(
     path: &Path,
     mut visit: impl FnMut(&str, u32, u32, &str) -> Result<()>,
@@ -26,6 +29,7 @@ fn read_all_bigbed(
     }
     Ok(())
 }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MappingSchema {
@@ -33,6 +37,7 @@ enum MappingSchema {
     UnipAliSwissprot,
 }
 
+impl Ommverse {
 fn find_swissprot_mapping_bigbed(dir: &Path) -> Result<(PathBuf, MappingSchema)> {
     // unipAliSwissprot.bb is the canonical Swiss-Prot alignment track exposed
     // by UCSC's UniProt trackDb.  Hashed ensGene_*.swissprot.bb files are
@@ -67,17 +72,23 @@ fn find_swissprot_mapping_bigbed(dir: &Path) -> Result<(PathBuf, MappingSchema)>
         ),
     }
 }
+}
 
+impl Ommverse {
 fn strip_version(s: &str) -> &str {
     s.rsplit_once('.')
         .filter(|(_, v)| v.chars().all(|c| c.is_ascii_digit()))
         .map(|(a, _)| a)
         .unwrap_or(s)
 }
+}
+impl Ommverse {
 fn nonempty(s: &str) -> Option<String> {
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_owned())
 }
+}
+impl Ommverse {
 fn review_status(s: &str) -> ReviewStatus {
     if s.contains("Swiss-Prot") || s.eq_ignore_ascii_case("swissprot") {
         ReviewStatus::SwissProt
@@ -87,35 +98,33 @@ fn review_status(s: &str) -> ReviewStatus {
         ReviewStatus::Other
     }
 }
+}
+impl Ommverse {
 fn parse_aliases(a: &str, b: &str) -> Vec<String> {
     let mut v = Vec::new();
+    let mut seen = HashSet::new();
     for x in a
         .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
         .chain(b.split(|c: char| c == ',' || c == ';' || c.is_whitespace()))
     {
         let x = x.trim();
-        if !x.is_empty() && !v.iter().any(|y| y == x) {
+        if !x.is_empty() && seen.insert(x) {
             v.push(x.to_owned());
         }
     }
     v
 }
-fn complement(b: u8) -> u8 {
-    match b.to_ascii_uppercase() {
-        b'A' => b'T',
-        b'C' => b'G',
-        b'G' => b'C',
-        b'T' => b'A',
-        x => x,
-    }
 }
 
+impl Ommverse {
 fn protein_accession_from_feature_text(text: &str) -> Option<&str> {
     text.rsplit_once(" on protein ")
         .map(|(_, accession)| accession.trim())
         .filter(|accession| !accession.is_empty())
 }
+}
 
+impl Ommverse {
 fn parse_amino_acid_range(text: &str) -> Option<(u32, u32)> {
     let tail = text
         .strip_prefix("amino acids ")
@@ -128,6 +137,7 @@ fn parse_amino_acid_range(text: &str) -> Option<(u32, u32)> {
     let start: u32 = a.parse().ok()?;
     let end: u32 = b.parse().ok()?;
     (start > 0 && end >= start).then_some((start - 1, end))
+}
 }
 
 impl AaModelVault {
@@ -242,6 +252,7 @@ impl ExactAaFeatureModel {
     }
 }
 
+impl AaModelVault {
 fn chemistry_observations(sequence: &IntToProt, categories: &[u16]) -> Result<Vec<usize>> {
     let unknown = categories.len();
     (0..sequence.len())
@@ -254,7 +265,9 @@ fn chemistry_observations(sequence: &IntToProt, categories: &[u16]) -> Result<Ve
         })
         .collect()
 }
+}
 
+impl TopologyState {
 fn topology_state_from_index(index: usize) -> Option<TopologyState> {
     Some(match index {
         0 => TopologyState::Other,
@@ -268,7 +281,9 @@ fn topology_state_from_index(index: usize) -> Option<TopologyState> {
         _ => return None,
     })
 }
+}
 
+impl TopologyEvaluation {
 fn evaluate_topology(
     examples: &[TopologyTrainingExample],
     predict: impl Fn(&TopologyTrainingExample) -> Result<Vec<usize>> + Sync,
@@ -296,14 +311,14 @@ fn evaluate_topology(
                     .truth
                     .iter()
                     .map(|&x| {
-                        topology_state_from_index(x).and_then(TopologyState::feature)
+                        TopologyState::topology_state_from_index(x).and_then(TopologyState::feature)
                             == Some(*feature)
                     })
                     .collect();
                 let pred_mask: Vec<bool> = predicted
                     .iter()
                     .map(|&x| {
-                        topology_state_from_index(x).and_then(TopologyState::feature)
+                        TopologyState::topology_state_from_index(x).and_then(TopologyState::feature)
                             == Some(*feature)
                     })
                     .collect();
@@ -318,8 +333,8 @@ fn evaluate_topology(
                         (true, false) => r.false_negative += 1,
                     }
                 }
-                let truth_segments = bool_segments(&truth_mask);
-                let pred_segments = bool_segments(&pred_mask);
+                let truth_segments = AaModelVault::bool_segments(&truth_mask);
+                let pred_segments = AaModelVault::bool_segments(&pred_mask);
                 r.truth_segments += truth_segments.len();
                 r.predicted_segments += pred_segments.len();
                 r.recovered_segments += truth_segments
@@ -327,7 +342,7 @@ fn evaluate_topology(
                     .filter(|truth| {
                         pred_segments
                             .iter()
-                            .any(|pred| overlap_fraction(**truth, *pred) >= 0.5)
+                            .any(|pred| AaModelVault::overlap_fraction(**truth, *pred) >= 0.5)
                     })
                     .count();
             }
@@ -341,9 +356,11 @@ fn evaluate_topology(
         .collect();
     Ok(partials?
         .into_iter()
-        .fold(empty_topology_evaluation(), merge_topology_evaluation))
+        .fold(TopologyEvaluation::empty_topology_evaluation(), TopologyEvaluation::merge_topology_evaluation))
+}
 }
 
+impl TopologyEvaluation {
 fn empty_topology_evaluation() -> TopologyEvaluation {
     TopologyEvaluation {
         states: vec![FeatureEvaluation::default(); TopologyState::BIOLOGICAL.len()],
@@ -352,13 +369,15 @@ fn empty_topology_evaluation() -> TopologyEvaluation {
         latent_confusion: vec![0; TopologyState::COUNT * TopologyState::COUNT],
     }
 }
+}
 
+impl TopologyEvaluation {
 fn merge_topology_evaluation(
     mut a: TopologyEvaluation,
     b: TopologyEvaluation,
 ) -> TopologyEvaluation {
     for (dst, src) in a.states.iter_mut().zip(b.states) {
-        *dst = merge_feature_evaluation(dst.clone(), src);
+        *dst = FeatureEvaluation::merge_feature_evaluation(dst.clone(), src);
     }
     for (dst, src) in a
         .latent_truth_residues
@@ -379,7 +398,9 @@ fn merge_topology_evaluation(
     }
     a
 }
+}
 
+impl FeatureEvaluation {
 fn merge_feature_evaluation(mut a: FeatureEvaluation, b: FeatureEvaluation) -> FeatureEvaluation {
     a.proteins += b.proteins;
     a.residues += b.residues;
@@ -392,7 +413,9 @@ fn merge_feature_evaluation(mut a: FeatureEvaluation, b: FeatureEvaluation) -> F
     a.recovered_segments += b.recovered_segments;
     a
 }
+}
 
+impl FeatureEvaluation {
 fn accumulate_evaluation(
     report: &mut FeatureEvaluation,
     predicted: &[bool],
@@ -408,8 +431,8 @@ fn accumulate_evaluation(
             (true, false) => report.false_negative += 1,
         }
     }
-    let truth_segments = bool_segments(&example.truth);
-    let pred_segments = bool_segments(predicted);
+    let truth_segments = AaModelVault::bool_segments(&example.truth);
+    let pred_segments = AaModelVault::bool_segments(predicted);
     report.truth_segments += truth_segments.len();
     report.predicted_segments += pred_segments.len();
     report.recovered_segments += truth_segments
@@ -417,11 +440,13 @@ fn accumulate_evaluation(
         .filter(|truth| {
             pred_segments
                 .iter()
-                .any(|pred| overlap_fraction(**truth, *pred) >= 0.5)
+                .any(|pred| AaModelVault::overlap_fraction(**truth, *pred) >= 0.5)
         })
         .count();
 }
+}
 
+impl AaModelVault {
 fn normalize_slice(values: &mut [f64]) {
     let sum: f64 = values.iter().sum();
     if sum > 0.0 {
@@ -430,7 +455,9 @@ fn normalize_slice(values: &mut [f64]) {
         }
     }
 }
+}
 
+impl DistributionSummary {
 fn distribution_summary(values: &[usize]) -> DistributionSummary {
     if values.is_empty() {
         return DistributionSummary::default();
@@ -468,7 +495,9 @@ fn distribution_summary(values: &[usize]) -> DistributionSummary {
         max: sorted[count - 1],
     }
 }
+}
 
+impl AaModelVault {
 fn aa_observations(sequence: &IntToProt) -> Result<Vec<usize>> {
     (0..sequence.len())
         .map(|pos| {
@@ -479,7 +508,9 @@ fn aa_observations(sequence: &IntToProt) -> Result<Vec<usize>> {
         })
         .collect()
 }
+}
 
+impl AaModelVault {
 /// Convert binary feature truth into four supervised states:
 /// 0 BACKGROUND, 1 PRE_FEATURE, 2 FEATURE, 3 POST_FEATURE.
 ///
@@ -487,7 +518,7 @@ fn aa_observations(sequence: &IntToProt) -> Result<Vec<usize>> {
 /// nearest boundary; ties go to PRE_FEATURE. This avoids order-dependent flank
 /// overwrites while retaining both sides of nearby features.
 fn feature_context_states(truth: &[bool], flank_width: usize) -> Vec<usize> {
-    let segments = bool_segments(truth);
+    let segments = AaModelVault::bool_segments(truth);
     let mut states = vec![0usize; truth.len()];
     for &(start, end) in &segments {
         states[start..end].fill(2);
@@ -523,7 +554,9 @@ fn feature_context_states(truth: &[bool], flank_width: usize) -> Vec<usize> {
     }
     states
 }
+}
 
+impl AaModelVault {
 fn bool_segments(values: &[bool]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = None;
@@ -542,7 +575,9 @@ fn bool_segments(values: &[bool]) -> Vec<(usize, usize)> {
     }
     out
 }
+}
 
+impl AaModelVault {
 fn overlap_fraction(a: (usize, usize), b: (usize, usize)) -> f64 {
     let overlap = a.1.min(b.1).saturating_sub(a.0.max(b.0));
     if overlap == 0 {
@@ -551,7 +586,9 @@ fn overlap_fraction(a: (usize, usize), b: (usize, usize)) -> f64 {
         overlap as f64 / (a.1 - a.0) as f64
     }
 }
+}
 
+impl FeatureEvaluation {
 fn ratio(num: usize, den: usize) -> f64 {
     if den == 0 {
         0.0
@@ -559,11 +596,14 @@ fn ratio(num: usize, den: usize) -> f64 {
         num as f64 / den as f64
     }
 }
+}
+impl AaModelVault {
 fn normalize_array<const N: usize>(values: &mut [f64; N]) {
     let sum: f64 = values.iter().sum();
     for x in values {
         *x /= sum;
     }
+}
 }
 
 
@@ -580,7 +620,7 @@ impl AaModelVault {
             bail!("cannot predict an empty amino-acid sequence");
         }
         let sequence = IntToProt::new(sequence);
-        let aa = aa_observations(&sequence)?;
+        let aa = AaModelVault::aa_observations(&sequence)?;
         let mut responses = Vec::with_capacity(self.models.len() + self.interpro_models.len());
         let mut intervals = Vec::new();
 
@@ -589,34 +629,34 @@ impl AaModelVault {
                 ProteinFeatureModel::ExactAa { model, evaluation } => {
                     let result = model.hmm()?.infer(&aa)?;
                     let name = format!("{:?}", model.feature);
-                    push_feature_prediction(
+                    AaModelVault::push_feature_prediction(
                         &mut responses, &mut intervals, name.clone(), name, "exact-AA",
                         result.log_likelihood(), result.viterbi().iter().map(|s| s.0 == 2), evaluation,
                     );
                 }
                 ProteinFeatureModel::Chemistry { model, evaluation } => {
-                    let obs = chemistry_observations(&sequence, &model.categories)?;
+                    let obs = AaModelVault::chemistry_observations(&sequence, &model.categories)?;
                     let result = model.hmm()?.infer(&obs)?;
                     let name = format!("{:?}", model.feature);
-                    push_feature_prediction(
+                    AaModelVault::push_feature_prediction(
                         &mut responses, &mut intervals, name.clone(), name, "chemistry",
                         result.log_likelihood(), result.viterbi().iter().map(|s| s.0 == 2), evaluation,
                     );
                 }
                 ProteinFeatureModel::TopologyExactAa { model, evaluation } => {
                     let result = model.hmm()?.infer(&aa)?;
-                    push_topology_prediction(&mut responses, &mut intervals, "topology", "topology", "topology-exact-AA", result, evaluation);
+                    AaModelVault::push_topology_prediction(&mut responses, &mut intervals, "topology", "topology", "topology-exact-AA", result, evaluation);
                 }
                 ProteinFeatureModel::TopologyChemistry { model, evaluation } => {
-                    let obs = chemistry_observations(&sequence, &model.categories)?;
+                    let obs = AaModelVault::chemistry_observations(&sequence, &model.categories)?;
                     let result = model.hmm()?.infer(&obs)?;
-                    push_topology_prediction(&mut responses, &mut intervals, "topology", "topology", "topology-chemistry", result, evaluation);
+                    AaModelVault::push_topology_prediction(&mut responses, &mut intervals, "topology", "topology", "topology-chemistry", result, evaluation);
                 }
             }
         }
         for entry in &self.interpro_models {
             let result = entry.model.hmm()?.infer(&aa)?;
-            push_feature_prediction(
+            AaModelVault::push_feature_prediction(
                 &mut responses, &mut intervals,
                 entry.model.feature.clone(), entry.model.description.clone(), "interpro-exact-AA",
                 result.log_likelihood(), result.viterbi().iter().map(|s| s.0 == 2), &entry.evaluation,
@@ -626,6 +666,7 @@ impl AaModelVault {
     }
 }
 
+impl AaModelVault {
 fn push_feature_prediction(
     responses: &mut Vec<ModelVaultResponse>,
     intervals: &mut Vec<ModelVaultInterval>,
@@ -644,14 +685,16 @@ fn push_feature_prediction(
         model_id: model_id.clone(), model_name: model_name.clone(), model_kind, raw_score,
         precision, recall, f1,
     });
-    for (start, end) in bool_segments(&predicted) {
+    for (start, end) in AaModelVault::bool_segments(&predicted) {
         intervals.push(ModelVaultInterval {
             start, end, model_id: model_id.clone(), model_name: model_name.clone(), model_kind,
             raw_score, calibrated_p_value: None, precision, recall, f1,
         });
     }
 }
+}
 
+impl AaModelVault {
 fn push_topology_prediction(
     responses: &mut Vec<ModelVaultResponse>,
     intervals: &mut Vec<ModelVaultInterval>,
@@ -666,7 +709,7 @@ fn push_topology_prediction(
         raw_score: result.log_likelihood(), precision: None, recall: None, f1: None,
     });
     let states: Vec<Option<ProteinFeatureKind>> = result.viterbi().iter()
-        .map(|s| topology_state_from_index(s.0).and_then(TopologyState::feature))
+        .map(|s| TopologyState::topology_state_from_index(s.0).and_then(TopologyState::feature))
         .collect();
     for feature in TopologyState::BIOLOGICAL {
         let mask: Vec<bool> = states.iter().map(|x| *x == Some(feature)).collect();
@@ -675,7 +718,7 @@ fn push_topology_prediction(
         let recall = metrics.map(FeatureEvaluation::recall);
         let f1 = metrics.map(FeatureEvaluation::f1);
         let feature_name = format!("{:?}", feature);
-        for (start, end) in bool_segments(&mask) {
+        for (start, end) in AaModelVault::bool_segments(&mask) {
             let model_id = format!("{}:{}", model_id, feature_name ); 
             intervals.push(ModelVaultInterval {
                 start, end, model_id, model_name: feature_name.clone(),
@@ -684,4 +727,5 @@ fn push_topology_prediction(
             });
         }
     }
+}
 }

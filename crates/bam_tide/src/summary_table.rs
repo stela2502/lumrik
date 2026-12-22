@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use anyhow::{Context, Result};
-use gtf_splice_index::SpliceIndex;
+use gtf_splice_index::{RefBlocks, SpliceIndex};
 
 const THRESHOLDS: [u64; 6] = [10, 25, 50, 75, 90, 100];
 const LABELS: [&str; 8] = ["<250 bp", "250-500 bp", "500-1000 bp", "1000-2000 bp", "2000-3000 bp", "3000-4000 bp", "4000-5000 bp", ">=5000 bp"];
@@ -59,21 +59,6 @@ impl CoverageCounts {
     }
 }
 
-fn union_length(exons: &[gtf_splice_index::RefBlock]) -> u64 {
-    let mut blocks = exons.to_vec();
-    blocks.sort_unstable_by_key(|b| (b.start, b.end));
-    let (mut total, mut end) = (0u64, 0u64);
-    for exon in blocks {
-        let start = u64::from(exon.start);
-        let next_end = u64::from(exon.end);
-        if next_end > end {
-            total += next_end - start.max(end);
-            end = next_end;
-        }
-    }
-    total
-}
-
 /// Initialized once from the splice index; never stores per-read or per-UMI lengths.
 pub struct SummaryTable {
     gene_lengths: Vec<u64>,
@@ -82,7 +67,7 @@ pub struct SummaryTable {
 impl SummaryTable {
     pub fn new(index: &SpliceIndex) -> Self {
         let gene_lengths = (0..index.genes.len()).map(|gene_id| {
-            index.gene_exon_catalogue(gene_id).map(union_length).unwrap_or(0)
+            index.gene_exon_catalogue(gene_id).map(RefBlocks::union_length).unwrap_or(0)
         }).collect::<Vec<_>>();
         let counts = CoverageCounts::new(gene_lengths.len());
         Self { gene_lengths, counts }
@@ -143,6 +128,6 @@ mod tests {
     #[test]
     fn union_merges_overlaps() {
         use gtf_splice_index::RefBlock;
-        assert_eq!(union_length(&[RefBlock::new(100, 200), RefBlock::new(150, 250)]), 150);
+        assert_eq!(RefBlocks::union_length(&[RefBlock::new(100, 200), RefBlock::new(150, 250)]), 150);
     }
 }

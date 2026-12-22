@@ -5,7 +5,7 @@ use int_to_dna::int_to_dna::IntToDna;
 use read_tag_table::ReadTagRecord;
 use run_stats::RunStats;
 use rust_htslib::bam::HeaderView;
-use sc_mapper::process::SamReadCluster;
+use sc_mapper::process::MapperRecord;
 use scdata::{GeneUmiHash, MatrixValueType, Scdata};
 
 use crate::TeIndex;
@@ -119,16 +119,17 @@ impl TeCollector {
     /// distinct spatial TE features, not raw STAR alignment count.
     pub fn push_cluster(
         &mut self,
-        cluster: SamReadCluster,
+        read_id: &str,
+        records: Vec<MapperRecord>,
         header: &HeaderView,
         index: &mut TeIndex,
     ) -> Result<bool> {
-        let tag = ReadTagRecord::from_qname(&cluster.read_id)
-            .with_context(|| format!("failed to decode cell/UMI from {}", cluster.read_id))?;
+        let tag = ReadTagRecord::from_qname(read_id)
+            .with_context(|| format!("failed to decode cell/UMI from {}", read_id))?;
         let cell_id = IntToDna::new(&tag.cell_seq).into_u64();
         let umi_id = IntToDna::new(&tag.umi_seq).into_u64();
         let mut candidates = HashSet::new();
-        for mapped in cluster.records {
+        for mapped in records {
             candidates.extend(index.record_overlaps(&mapped.record, header)?);
         }
         if candidates.is_empty() {

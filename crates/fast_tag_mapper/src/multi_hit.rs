@@ -35,7 +35,7 @@ impl MultiHitBuilder {
     }
 
     pub fn add_reference(&mut self, id: ReferenceId, sequence: &[u8]) {
-        for seed in seeds(sequence, self.k) {
+        for seed in MultiHitMapper::seeds(sequence, self.k) {
             self.seeds.entry(seed).or_default().insert(id);
         }
     }
@@ -76,7 +76,7 @@ impl MultiHitMapper {
     pub fn matching_sets(&self, query: &[u8]) -> BTreeMap<CandidateSetId, usize> {
         let mut seen = BTreeSet::new();
         let mut counts = BTreeMap::new();
-        for seed in seeds(query, self.k) {
+        for seed in MultiHitMapper::seeds(query, self.k) {
             if seen.insert(seed) {
                 if let Some(&id) = self.seeds.get(&seed) {
                     *counts.entry(id).or_insert(0) += 1;
@@ -103,6 +103,7 @@ impl MultiHitMapper {
     }
 }
 
+impl MultiHitMapper {
 /// Rolling canonical exact seeds. Ambiguous bases break a window.
 fn seeds(sequence: &[u8], k: usize) -> impl Iterator<Item = u64> + '_ {
     let mask = u64::MAX >> (64 - 2 * k);
@@ -118,6 +119,7 @@ fn seeds(sequence: &[u8], k: usize) -> impl Iterator<Item = u64> + '_ {
         valid = (valid + 1).min(k);
         (valid == k).then_some(forward.min(reverse))
     })
+}
 }
 
 #[cfg(test)]

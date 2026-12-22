@@ -303,7 +303,7 @@ fn styled_bait(runner: &VdjRunner, call: Option<&Recombination>, bait: &[u8]) ->
         let Some(segment) = runner.index.segment(segment_id) else {
             continue;
         };
-        let alignment = sc_vdj::recombination::local_alignment(bait, &segment.sequence);
+        let alignment = sc_vdj::recombination::LocalAlignment::local_alignment(bait, &segment.sequence);
         if alignment.score <= 0 {
             continue;
         }

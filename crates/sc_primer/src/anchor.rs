@@ -69,32 +69,9 @@ impl AnchorSearch {
         // anchor/mismatch policy is evaluated.
         const FAST_SEED: usize = 8;
         let seed_len = FAST_SEED.min(self.anchor.len());
-        let mut anchor_start = first_anchor;
-        while anchor_start <= last_anchor {
-            let candidate = observed.find_next_compatible_seed_with_mismatches(
-                &self.anchor_onehot,
-                anchor_start,
-                seed_len,
-                self.max_mismatches,
-            )?;
-            if candidate > last_anchor {
-                return None;
-            }
-            let Some((informative, compatible)) =
-                observed.compatibility_counts(candidate, &self.anchor_onehot, 0, self.anchor.len())
-            else {
-                return None;
-            };
-            let mismatches = self.anchor.len().saturating_sub(compatible);
-            if informative == self.anchor.len() && mismatches <= self.max_mismatches {
-                let primer_start = candidate.saturating_sub(self.anchor_offset);
-                if primer_start >= from {
-                    return Some(primer_start);
-                }
-            }
-            anchor_start = candidate.saturating_add(1);
-        }
-        None
+        let candidate = observed.find_match(&self.anchor_onehot, first_anchor, last_anchor,
+                                            seed_len, self.max_mismatches)?;
+        Some(candidate.saturating_sub(self.anchor_offset))
     }
 
     /// Find a FIXED anchor only within an explicit primer-start window.
@@ -125,33 +102,8 @@ impl AnchorSearch {
 
         const FAST_SEED: usize = 8;
         let seed_len = FAST_SEED.min(self.anchor.len());
-        let mut anchor_start = first_anchor;
-        while anchor_start <= last_anchor {
-            let candidate = observed.find_next_compatible_seed_with_mismatches(
-                &self.anchor_onehot,
-                anchor_start,
-                seed_len,
-                self.max_mismatches,
-            )?;
-            if candidate > last_anchor {
-                return None;
-            }
-
-            let Some((informative, compatible)) =
-                observed.compatibility_counts(candidate, &self.anchor_onehot, 0, self.anchor.len())
-            else {
-                return None;
-            };
-            let mismatches = self.anchor.len().saturating_sub(compatible);
-            if informative == self.anchor.len() && mismatches <= self.max_mismatches {
-                let primer_start = candidate.checked_sub(self.anchor_offset)?;
-                if primer_start >= min_start && primer_start <= max_start {
-                    return Some(primer_start);
-                }
-            }
-            anchor_start = candidate.saturating_add(1);
-        }
-        None
+        observed.find_match(&self.anchor_onehot, first_anchor, last_anchor,
+                            seed_len, self.max_mismatches)?.checked_sub(self.anchor_offset)
     }
 
     pub fn identify_all_cell_starts(&self, read: &[u8]) -> Vec<usize> {

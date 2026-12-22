@@ -219,6 +219,7 @@ impl SingleCellFormat {
     }
 }
 
+impl SingleCellFormat {
 fn classify_single_cell(path: &Path, input: bool) -> Result<SingleCellFormat, String> {
     if input && path.is_dir() {
         fs::read_dir(path).map_err(|e| format!("cannot read single-cell directory '{}': {e}", path.display()))?;
@@ -240,11 +241,14 @@ fn classify_single_cell(path: &Path, input: bool) -> Result<SingleCellFormat, St
     }
     Ok(format)
 }
+}
 
+impl SingleCellFormat {
 fn check_allowed(format: SingleCellFormat, allowed: &[SingleCellFormat]) -> Result<(), String> {
     if allowed.contains(&format) { return Ok(()); }
     Err(format!("detected {}, but this argument supports only {}", format.label(),
         allowed.iter().map(|f| f.label()).collect::<Vec<_>>().join(", ")))
+}
 }
 
 /// An existing single-cell file or MTX/MEX directory. Parsing does not load matrices.
@@ -261,7 +265,7 @@ impl FromStr for ReadableSingleCellData {
     type Err = String;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let path = PathBuf::from(value);
-        let format = classify_single_cell(&path, true)?;
+        let format = SingleCellFormat::classify_single_cell(&path, true)?;
         Ok(Self { path, format })
     }
 }
@@ -289,29 +293,33 @@ impl FromStr for OutputSingleCellData {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         if value.is_empty() { return Err("single-cell output path must not be empty".into()); }
         let path = PathBuf::from(value);
-        let format = classify_single_cell(&path, false)?;
+        let format = SingleCellFormat::classify_single_cell(&path, false)?;
         Ok(Self { path, format })
     }
 }
 
 /// Clap parser restricting an input argument to the storage formats its reader supports.
+impl ReadableSingleCellData {
 pub fn single_cell_input<const N: usize>(allowed: [SingleCellFormat; N])
     -> impl Fn(&str) -> Result<ReadableSingleCellData, String> + Clone {
     move |value: &str| {
         let data: ReadableSingleCellData = value.parse()?;
-        check_allowed(data.format(), &allowed)?;
+        SingleCellFormat::check_allowed(data.format(), &allowed)?;
         Ok(data)
     }
 }
+}
 
 /// Clap parser restricting the output formats supported by a writer.
+impl OutputSingleCellData {
 pub fn single_cell_output<const N: usize>(allowed: [SingleCellFormat; N])
     -> impl Fn(&str) -> Result<OutputSingleCellData, String> + Clone {
     move |value: &str| {
         let data: OutputSingleCellData = value.parse()?;
-        check_allowed(data.format(), &allowed)?;
+        SingleCellFormat::check_allowed(data.format(), &allowed)?;
         Ok(data)
     }
+}
 }
 
 // Keep the wrapper types ergonomic for libraries expecting paths, while ensuring
@@ -367,17 +375,25 @@ impl FromStr for OutputDir {
 /// Clap value parsers for APIs that still store filesystem paths as `PathBuf`.
 /// These enforce the same validation as the typed wrappers without changing
 /// downstream library APIs or internal path ownership.
-pub fn parse_readable_file(value: &str) -> Result<PathBuf, String> {
-    value.parse::<ReadableFile>().map(ReadableFile::into_path_buf)
+impl ReadableFile {
+    pub fn parse_path(value: &str) -> Result<PathBuf, String> {
+        value.parse::<ReadableFile>().map(ReadableFile::into_path_buf)
+    }
 }
-pub fn parse_readable_dir(value: &str) -> Result<PathBuf, String> {
-    value.parse::<ReadableDir>().map(ReadableDir::into_path_buf)
+impl ReadableDir {
+    pub fn parse_path(value: &str) -> Result<PathBuf, String> {
+        value.parse::<ReadableDir>().map(ReadableDir::into_path_buf)
+    }
 }
-pub fn parse_output_file(value: &str) -> Result<PathBuf, String> {
-    value.parse::<OutputFile>().map(OutputFile::into_path_buf)
+impl OutputFile {
+    pub fn parse_path(value: &str) -> Result<PathBuf, String> {
+        value.parse::<OutputFile>().map(OutputFile::into_path_buf)
+    }
 }
-pub fn parse_output_dir(value: &str) -> Result<PathBuf, String> {
-    value.parse::<OutputDir>().map(OutputDir::into_path_buf)
+impl OutputDir {
+    pub fn parse_path(value: &str) -> Result<PathBuf, String> {
+        value.parse::<OutputDir>().map(OutputDir::into_path_buf)
+    }
 }
 
 #[cfg(test)]
@@ -567,10 +583,10 @@ mod single_cell_tests {
         fs::create_dir_all(&base).unwrap();
         let h5ad = base.join("data.h5ad");
         fs::write(&h5ad, b"fixture").unwrap();
-        let data = single_cell_input([SingleCellFormat::H5ad])(h5ad.to_str().unwrap()).unwrap();
+        let data = ReadableSingleCellData::single_cell_input([SingleCellFormat::H5ad])(h5ad.to_str().unwrap()).unwrap();
         assert_eq!(data.format(), SingleCellFormat::H5ad);
-        assert!(single_cell_input([SingleCellFormat::Mtx])(h5ad.to_str().unwrap()).unwrap_err().contains("supports only mtx"));
-        assert_eq!(single_cell_input([SingleCellFormat::Mtx])(base.to_str().unwrap()).unwrap().format(), SingleCellFormat::Mtx);
+        assert!(ReadableSingleCellData::single_cell_input([SingleCellFormat::Mtx])(h5ad.to_str().unwrap()).unwrap_err().contains("supports only mtx"));
+        assert_eq!(ReadableSingleCellData::single_cell_input([SingleCellFormat::Mtx])(base.to_str().unwrap()).unwrap().format(), SingleCellFormat::Mtx);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -578,12 +594,12 @@ mod single_cell_tests {
     fn output_parser_does_not_create_files_and_prepares_correctly() {
         let base = std::env::temp_dir().join(format!("lumrik_sc_out_{}_{}", std::process::id(), line!()));
         let file = base.join("nested").join("data.h5ad");
-        let output = single_cell_output([SingleCellFormat::H5ad])(file.to_str().unwrap()).unwrap();
+        let output = OutputSingleCellData::single_cell_output([SingleCellFormat::H5ad])(file.to_str().unwrap()).unwrap();
         assert!(!base.exists());
         output.prepare().unwrap();
         assert!(file.parent().unwrap().is_dir());
         assert!(!file.exists());
-        assert!(single_cell_output([SingleCellFormat::Mtx])(file.to_str().unwrap()).is_err());
+        assert!(OutputSingleCellData::single_cell_output([SingleCellFormat::Mtx])(file.to_str().unwrap()).is_err());
         fs::remove_dir_all(base).unwrap();
     }
 }
@@ -594,13 +610,7 @@ mod single_cell_tests {
 #[cfg(target_os = "linux")]
 #[used]
 #[unsafe(link_section = ".init_array")]
-static LUMRIK_COMMAND_HISTORY_INIT: extern "C" fn() = lumrik_command_history_init;
-
-#[cfg(target_os = "linux")]
-extern "C" fn lumrik_command_history_init() {
-    // A logging failure must never prevent an analysis from starting.
-    let _ = std::panic::catch_unwind(|| command_history::record());
-}
+static LUMRIK_COMMAND_HISTORY_INIT: extern "C" fn() = command_history::CommandHistory::init;
 
 #[cfg(target_os = "linux")]
 mod command_history {
@@ -622,6 +632,13 @@ mod command_history {
     const MAX_BYTES: u64 = 10 * 1024 * 1024;
     const ROTATIONS: usize = 5;
 
+    pub(super) struct CommandHistory { path: PathBuf }
+    impl CommandHistory {
+    pub(super) extern "C" fn init() {
+        let _ = std::panic::catch_unwind(|| {
+            if let Some(path) = Self::history_path() { let _ = Self { path }.record(); }
+        });
+    }
     fn shell_quote(value: &OsStr) -> String {
         let bytes = value.as_bytes();
         if !bytes.is_empty()
@@ -669,8 +686,8 @@ mod command_history {
         Ok(())
     }
 
-    pub(super) fn record() -> io::Result<()> {
-        let Some(path) = history_path() else { return Ok(()); };
+    fn record(&self) -> io::Result<()> {
+        let path = &self.path;
         let cwd = env::current_dir()?;
         let args: Vec<_> = env::args_os().collect();
         if args.is_empty() { return Ok(()); }
@@ -684,8 +701,8 @@ mod command_history {
             .unwrap_or_else(|| format!("{:?}", std::time::SystemTime::now()));
         let entry = format!(
             "# {date}\ncd {}\n{}\n\n",
-            shell_quote(cwd.as_os_str()),
-            args.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" ")
+            Self::shell_quote(cwd.as_os_str()),
+            args.iter().map(|a| Self::shell_quote(a)).collect::<Vec<_>>().join(" ")
         );
         if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
         // Separate stable lock file prevents concurrent writers from interleaving
@@ -696,13 +713,15 @@ mod command_history {
             return Err(io::Error::last_os_error());
         }
         let result = (|| {
-            if fs::metadata(&path).is_ok_and(|m| m.len() + entry.len() as u64 > MAX_BYTES) {
-                rotate(&path)?;
+            if fs::metadata(path).is_ok_and(|m| m.len() + entry.len() as u64 > MAX_BYTES) {
+                Self::rotate(path)?;
             }
-            let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+            let mut file = OpenOptions::new().create(true).append(true).open(path)?;
             file.write_all(entry.as_bytes())
         })();
         unsafe { flock(lock.as_raw_fd(), LOCK_UN); }
         result
     }
+}
+
 }

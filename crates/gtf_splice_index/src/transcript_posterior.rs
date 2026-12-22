@@ -28,49 +28,50 @@ pub struct TranscriptPosterior {
     pub probability: f64,
 }
 
-/// Score models given a partially observed molecule and informative-molecule priors.
-///
-/// Uses a symmetric Dirichlet pseudocount `alpha` for every candidate and a
-/// strict likelihood (1 for agreement within the observed span, 0 otherwise).
-/// This is a conservative Bayesian baseline, not a sequencing-error model.
-/// Incompatible models receive zero probability even when very abundant.
-/// The caller must provide priors derived from informative molecules, **not**
-/// from the same ambiguous molecules being scored.
-///
-/// Returns an empty vector for no exon observations, invalid `alpha`, or when
-/// no candidate explains the evidence. Results are sorted by posterior then ID.
-pub fn posterior_for_partial_observation(
-    catalog: &GeneExonCatalog,
-    observed: &ExonMask,
-    candidates: &[TranscriptPrior<'_>],
-    alpha: f64,
-) -> Vec<TranscriptPosterior> {
-    if !alpha.is_finite() || alpha <= 0.0 { return Vec::new(); }
-    let n = catalog.units.len();
-    let bit = |mask: &ExonMask, i: usize| {
-        let mut probe = ExonMask::default();
-        probe.set(2 * i);
-        mask.contains(&probe)
-    };
-    let Some(first) = (0..n).find(|&i| bit(observed, i)) else { return Vec::new(); };
-    let last = (first..n).rfind(|&i| bit(observed, i)).unwrap();
-    // Intronic evidence must not be mistaken for a mature transcript.
-    for i in 0..n.saturating_sub(1) {
-        let mut probe = ExonMask::default();
-        probe.set(2 * i + 1);
-        if observed.contains(&probe) { return Vec::new(); }
+impl GeneExonCatalog {
+    /// Score models given a partially observed molecule and informative-molecule priors.
+    ///
+    /// Uses a symmetric Dirichlet pseudocount `alpha` for every candidate and a
+    /// strict likelihood (1 for agreement within the observed span, 0 otherwise).
+    /// This is a conservative Bayesian baseline, not a sequencing-error model.
+    /// Incompatible models receive zero probability even when very abundant.
+    /// The caller must provide priors derived from informative molecules, **not**
+    /// from the same ambiguous molecules being scored.
+    ///
+    /// Returns an empty vector for no exon observations, invalid `alpha`, or when
+    /// no candidate explains the evidence. Results are sorted by posterior then ID.
+    pub fn posterior_for_partial_observation(&self,
+        observed: &ExonMask,
+        candidates: &[TranscriptPrior<'_>],
+        alpha: f64,
+    ) -> Vec<TranscriptPosterior> {
+        if !alpha.is_finite() || alpha <= 0.0 { return Vec::new(); }
+        let n = self.units.len();
+        let bit = |mask: &ExonMask, i: usize| {
+            let mut probe = ExonMask::default();
+            probe.set(2 * i);
+            mask.contains(&probe)
+        };
+        let Some(first) = (0..n).find(|&i| bit(observed, i)) else { return Vec::new(); };
+        let last = (first..n).rfind(|&i| bit(observed, i)).unwrap();
+        // Intronic evidence must not be mistaken for a mature transcript.
+        for i in 0..n.saturating_sub(1) {
+            let mut probe = ExonMask::default();
+            probe.set(2 * i + 1);
+            if observed.contains(&probe) { return Vec::new(); }
+        }
+        let mut weights: Vec<_> = candidates.iter().filter_map(|candidate| {
+            let compatible = (first..=last).all(|i| bit(observed, i) == bit(candidate.exon_mask, i));
+            compatible.then_some((candidate.id, candidate.support as f64 + alpha))
+        }).collect();
+        let total: f64 = weights.iter().map(|(_, weight)| weight).sum();
+        if !total.is_finite() || total <= 0.0 { return Vec::new(); }
+        let mut result: Vec<_> = weights.drain(..).map(|(id, weight)| TranscriptPosterior {
+            id, probability: weight / total,
+        }).collect();
+        result.sort_by(|a, b| b.probability.total_cmp(&a.probability).then(a.id.cmp(&b.id)));
+        result
     }
-    let mut weights: Vec<_> = candidates.iter().filter_map(|candidate| {
-        let compatible = (first..=last).all(|i| bit(observed, i) == bit(candidate.exon_mask, i));
-        compatible.then_some((candidate.id, candidate.support as f64 + alpha))
-    }).collect();
-    let total: f64 = weights.iter().map(|(_, weight)| weight).sum();
-    if !total.is_finite() || total <= 0.0 { return Vec::new(); }
-    let mut result: Vec<_> = weights.drain(..).map(|(id, weight)| TranscriptPosterior {
-        id, probability: weight / total,
-    }).collect();
-    result.sort_by(|a, b| b.probability.total_cmp(&a.probability).then(a.id.cmp(&b.id)));
-    result
 }
 
 /// Reference/alternative observations at one SNP on one deduplicated molecule.
@@ -92,89 +93,90 @@ pub struct TranscriptSnpSupport {
     pub alt_molecules: u64,
 }
 
-/// Combine structural compatibility, molecule-derived transcript priors, and
-/// allele evidence without modifying the existing exon-only resolver.
-///
-/// The structural posterior is computed first: an observed exon contradiction
-/// always excludes a transcript. SNP evidence only redistributes probability
-/// among structurally compatible models. A SNP outside the molecule's observed
-/// region, or one without learned association for *every* surviving candidate,
-/// is ignored rather than silently treated as wild type.
-///
-/// The allele likelihood is a beta-binomial predictive distribution (up to a
-/// candidate-independent binomial coefficient), with symmetric `beta` smoothing.
-/// Training counts are deduplicated *molecules*, and the queried molecule MUST
-/// be excluded from training to prevent self-reinforcement. Multiple reads at
-/// the same SNP on one UMI are correlated; we deliberately reduce them to one
-/// allele observation (ref, alt or mixed), not independent trials.
-///
-/// For mixed ref/alt reads, both outcomes are given half weight. This avoids
-/// overconfidence from PCR/ONT read depth and does not claim allele phasing
-/// when the UMI contains conflicting calls. SNPs are conditionally treated as
-/// independent across loci; correlated SNPs require a future haplotype model.
-///
-/// Invalid smoothing, duplicate training entries, or invalid observations
-/// fail closed with an empty result. No SNP evidence yields the exon-only
-/// posterior exactly.
-pub fn posterior_with_snp_evidence(
-    catalog: &GeneExonCatalog,
-    observed: &ExonMask,
-    candidates: &[TranscriptPrior<'_>],
-    alpha: f64,
-    snps: &[MoleculeSnpEvidence],
-    training: &[TranscriptSnpSupport],
-    beta: f64,
-) -> Vec<TranscriptPosterior> {
-    if !beta.is_finite() || beta <= 0.0 { return Vec::new(); }
-    let structural = posterior_for_partial_observation(catalog, observed, candidates, alpha);
-    if structural.is_empty() || snps.is_empty() { return structural; }
-    let mut seen = std::collections::HashSet::new();
-    if training.iter().any(|t| !seen.insert((t.transcript_id, t.snp_id))) {
-        return Vec::new();
-    }
-    let mut observed_ids = std::collections::HashSet::new();
-    if snps.iter().any(|s| !observed_ids.insert(s.snp_id)) { return Vec::new(); }
-    let mut log_weights: Vec<(usize, f64)> = structural.iter()
-        .map(|p| (p.id, p.probability.ln())).collect();
-    let mut informative_snp = false;
-    for snp in snps {
-        if snp.ref_reads == 0 && snp.alt_reads == 0 { continue; }
-        // Missing training for any compatible model makes this locus
-        // non-discriminating. Never mistake missing evidence for REF.
-        let Some(supports) = log_weights.iter().map(|(id, _)|
-            training.iter().find(|t| t.transcript_id == *id && t.snp_id == snp.snp_id)
-        ).collect::<Option<Vec<_>>>() else { continue; };
-        let mut first_likelihood: Option<f64> = None;
-        for ((_, weight), t) in log_weights.iter_mut().zip(supports) {
-            let denom = t.ref_molecules as f64 + t.alt_molecules as f64 + 2.0 * beta;
-            if !denom.is_finite() || denom <= 0.0 { return Vec::new(); }
-            let pref = (t.ref_molecules as f64 + beta) / denom;
-            let palt = (t.alt_molecules as f64 + beta) / denom;
-            let likelihood = match (snp.ref_reads > 0, snp.alt_reads > 0) {
-                (true, false) => pref,
-                (false, true) => palt,
-                (true, true) => 0.5 * (pref + palt),
-                (false, false) => 1.0,
-            };
-            if let Some(first) = first_likelihood {
-                if likelihood != first { informative_snp = true; }
-            } else {
-                first_likelihood = Some(likelihood);
-            }
-            *weight += likelihood.ln();
+impl GeneExonCatalog {
+    /// Combine structural compatibility, molecule-derived transcript priors, and
+    /// allele evidence without modifying the existing exon-only resolver.
+    ///
+    /// The structural posterior is computed first: an observed exon contradiction
+    /// always excludes a transcript. SNP evidence only redistributes probability
+    /// among structurally compatible models. A SNP outside the molecule's observed
+    /// region, or one without learned association for *every* surviving candidate,
+    /// is ignored rather than silently treated as wild type.
+    ///
+    /// The allele likelihood is a beta-binomial predictive distribution (up to a
+    /// candidate-independent binomial coefficient), with symmetric `beta` smoothing.
+    /// Training counts are deduplicated *molecules*, and the queried molecule MUST
+    /// be excluded from training to prevent self-reinforcement. Multiple reads at
+    /// the same SNP on one UMI are correlated; we deliberately reduce them to one
+    /// allele observation (ref, alt or mixed), not independent trials.
+    ///
+    /// For mixed ref/alt reads, both outcomes are given half weight. This avoids
+    /// overconfidence from PCR/ONT read depth and does not claim allele phasing
+    /// when the UMI contains conflicting calls. SNPs are conditionally treated as
+    /// independent across loci; correlated SNPs require a future haplotype model.
+    ///
+    /// Invalid smoothing, duplicate training entries, or invalid observations
+    /// fail closed with an empty result. No SNP evidence yields the exon-only
+    /// posterior exactly.
+    pub fn posterior_with_snp_evidence(&self,
+        observed: &ExonMask,
+        candidates: &[TranscriptPrior<'_>],
+        alpha: f64,
+        snps: &[MoleculeSnpEvidence],
+        training: &[TranscriptSnpSupport],
+        beta: f64,
+    ) -> Vec<TranscriptPosterior> {
+        if !beta.is_finite() || beta <= 0.0 { return Vec::new(); }
+        let structural = self.posterior_for_partial_observation(observed, candidates, alpha);
+        if structural.is_empty() || snps.is_empty() { return structural; }
+        let mut seen = std::collections::HashSet::new();
+        if training.iter().any(|t| !seen.insert((t.transcript_id, t.snp_id))) {
+            return Vec::new();
         }
+        let mut observed_ids = std::collections::HashSet::new();
+        if snps.iter().any(|s| !observed_ids.insert(s.snp_id)) { return Vec::new(); }
+        let mut log_weights: Vec<(usize, f64)> = structural.iter()
+            .map(|p| (p.id, p.probability.ln())).collect();
+        let mut informative_snp = false;
+        for snp in snps {
+            if snp.ref_reads == 0 && snp.alt_reads == 0 { continue; }
+            // Missing training for any compatible model makes this locus
+            // non-discriminating. Never mistake missing evidence for REF.
+            let Some(supports) = log_weights.iter().map(|(id, _)|
+                training.iter().find(|t| t.transcript_id == *id && t.snp_id == snp.snp_id)
+            ).collect::<Option<Vec<_>>>() else { continue; };
+            let mut first_likelihood: Option<f64> = None;
+            for ((_, weight), t) in log_weights.iter_mut().zip(supports) {
+                let denom = t.ref_molecules as f64 + t.alt_molecules as f64 + 2.0 * beta;
+                if !denom.is_finite() || denom <= 0.0 { return Vec::new(); }
+                let pref = (t.ref_molecules as f64 + beta) / denom;
+                let palt = (t.alt_molecules as f64 + beta) / denom;
+                let likelihood = match (snp.ref_reads > 0, snp.alt_reads > 0) {
+                    (true, false) => pref,
+                    (false, true) => palt,
+                    (true, true) => 0.5 * (pref + palt),
+                    (false, false) => 1.0,
+                };
+                if let Some(first) = first_likelihood {
+                    if likelihood != first { informative_snp = true; }
+                } else {
+                    first_likelihood = Some(likelihood);
+                }
+                *weight += likelihood.ln();
+            }
+        }
+        // Non-discriminating SNPs must leave the structural posterior unchanged.
+        if !informative_snp { return structural; }
+        let max_log = log_weights.iter().map(|(_, w)| *w)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let total: f64 = log_weights.iter().map(|(_, w)| (*w - max_log).exp()).sum();
+        if !total.is_finite() || total <= 0.0 { return Vec::new(); }
+        let mut result: Vec<_> = log_weights.into_iter().map(|(id, w)| TranscriptPosterior {
+            id, probability: (w - max_log).exp() / total,
+        }).collect();
+        result.sort_by(|a, b| b.probability.total_cmp(&a.probability).then(a.id.cmp(&b.id)));
+        result
     }
-    // Non-discriminating SNPs must leave the structural posterior unchanged.
-    if !informative_snp { return structural; }
-    let max_log = log_weights.iter().map(|(_, w)| *w)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let total: f64 = log_weights.iter().map(|(_, w)| (*w - max_log).exp()).sum();
-    if !total.is_finite() || total <= 0.0 { return Vec::new(); }
-    let mut result: Vec<_> = log_weights.into_iter().map(|(id, w)| TranscriptPosterior {
-        id, probability: (w - max_log).exp() / total,
-    }).collect();
-    result.sort_by(|a, b| b.probability.total_cmp(&a.probability).then(a.id.cmp(&b.id)));
-    result
 }
 
 #[cfg(test)]
@@ -196,13 +198,13 @@ mod tests {
             TranscriptPrior { id: 1, exon_mask: &first, support: 0 },
             TranscriptPrior { id: 2, exon_mask: &second, support: 0 },
         ];
-        let posterior = posterior_for_partial_observation(&catalog, &observed, &priors, 1.0);
+        let posterior = catalog.posterior_for_partial_observation(&observed, &priors, 1.0);
         assert_eq!(posterior.len(), 2, "unobserved 5' exons must not define a deletion");
         assert_eq!(posterior[0].probability, 0.5);
         assert_eq!(posterior[1].probability, 0.5);
         // No SNP associations were learned; an allele observation cannot
         // invent transcript identity without training evidence.
-        let with_snp = posterior_with_snp_evidence(&catalog, &observed, &priors,
+        let with_snp = catalog.posterior_with_snp_evidence(&observed, &priors,
             1.0, &[MoleculeSnpEvidence { snp_id: 42, ref_reads: 0, alt_reads: 1 }], &[], 1.0);
         assert_eq!(with_snp, posterior);
         // A 10-base overlap with the first exon is positive evidence.
@@ -211,7 +213,7 @@ mod tests {
         let informative = catalog.mask_for_blocks(&[
             RefBlock::new(0, 10), catalog.units[40],
         ]);
-        let identified = posterior_for_partial_observation(&catalog, &informative, &priors, 1.0);
+        let identified = catalog.posterior_for_partial_observation(&informative, &priors, 1.0);
         assert_eq!(identified.len(), 1);
         assert_eq!(identified[0].id, 1);
     }
@@ -221,7 +223,7 @@ mod tests {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(100, 130), RefBlock::new(200, 230),
             RefBlock::new(300, 330), RefBlock::new(400, 430),
-        ] };
+        ].into() };
         // Negative-strand gene: the observed window covers only 10 bases of
         // one flank, skips the middle exon, and reaches the other flank.
         let observed = catalog.mask_for_blocks(&[
@@ -237,7 +239,7 @@ mod tests {
             TranscriptPrior { id: 231, exon_mask: &extra_skip, support: 90 },
             TranscriptPrior { id: 100, exon_mask: &retained, support: 100 },
         ];
-        let result = posterior_for_partial_observation(&catalog, &observed, &priors, 1.0);
+        let result = catalog.posterior_for_partial_observation(&observed, &priors, 1.0);
         // The unobserved terminal exon cannot distinguish 230 from 231;
         // their informative-molecule priors determine their relative weight.
         assert_eq!(result.len(), 2);
@@ -250,9 +252,9 @@ mod tests {
 
     #[test]
     fn no_evidence_has_no_posterior() {
-        let catalog = GeneExonCatalog { units: vec![RefBlock::new(10, 20)] };
+        let catalog = GeneExonCatalog { units: vec![RefBlock::new(10, 20)].into() };
         let mask = catalog.mask_for_blocks(&catalog.units);
-        assert!(posterior_for_partial_observation(&catalog, &ExonMask::default(),
+        assert!(catalog.posterior_for_partial_observation(&ExonMask::default(),
             &[TranscriptPrior { id: 1, exon_mask: &mask, support: 10 }], 1.0).is_empty());
     }
 
@@ -282,7 +284,7 @@ mod tests {
             let observed = catalog.mask_for_blocks(&[
                 RefBlock::new(300, 300 + flank), RefBlock::new(500, 540),
             ]);
-            let result = posterior_for_partial_observation(&catalog, &observed, &priors, 1.0);
+            let result = catalog.posterior_for_partial_observation(&observed, &priors, 1.0);
             assert_eq!(result.len(), 2, "flank={flank}: {result:?}");
             assert_eq!(result[0].id, 231); // prior resolves the unknown terminal exon
             assert!(!result.iter().any(|p| p.id == 100),
@@ -295,7 +297,7 @@ mod tests {
             RefBlock::new(100, 110), RefBlock::new(200, 210),
             RefBlock::new(300, 310), RefBlock::new(500, 540),
         ]);
-        let result = posterior_for_partial_observation(&catalog, &observed, &priors, 1.0);
+        let result = catalog.posterior_for_partial_observation(&observed, &priors, 1.0);
         assert_eq!(result, vec![TranscriptPosterior { id: 230, probability: 1.0 }]);
     }
 
@@ -306,7 +308,7 @@ mod tests {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(10, 50), RefBlock::new(100, 140),
             RefBlock::new(200, 240), RefBlock::new(300, 340),
-        ] };
+        ].into() };
         let retained = catalog.mask_for_blocks(&catalog.units);
         let skipped = catalog.mask_for_blocks(&[catalog.units[0], catalog.units[2], catalog.units[3]]);
         let priors = [
@@ -314,7 +316,7 @@ mod tests {
             TranscriptPrior { id: 2, exon_mask: &skipped, support: 7 },
         ];
         let observed = catalog.mask_for_blocks(&[RefBlock::new(300, 310)]);
-        let result = posterior_for_partial_observation(&catalog, &observed, &priors, 1.0);
+        let result = catalog.posterior_for_partial_observation(&observed, &priors, 1.0);
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].id, 2);
         assert!((result[0].probability - 8.0/12.0).abs() < 1e-12);
@@ -326,13 +328,13 @@ mod tests {
     fn nasty_intron_and_invalid_hyperparameters_fail_closed() {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(10, 20), RefBlock::new(30, 40), RefBlock::new(50, 60),
-        ] };
+        ].into() };
         let retained = catalog.mask_for_blocks(&catalog.units);
         let priors = [TranscriptPrior { id: 1, exon_mask: &retained, support: 100 }];
         let intronic = catalog.mask_for_blocks(&[RefBlock::new(20, 21), RefBlock::new(30, 40)]);
-        assert!(posterior_for_partial_observation(&catalog, &intronic, &priors, 1.0).is_empty());
+        assert!(catalog.posterior_for_partial_observation(&intronic, &priors, 1.0).is_empty());
         for alpha in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(posterior_for_partial_observation(&catalog, &retained, &priors, alpha).is_empty(),
+            assert!(catalog.posterior_for_partial_observation(&retained, &priors, alpha).is_empty(),
                 "invalid alpha={alpha:?} was accepted");
         }
     }
@@ -343,7 +345,7 @@ mod tests {
     fn nasty_large_catalog_preserves_high_exon_bits() {
         let catalog = GeneExonCatalog { units: (0..80)
             .map(|i| RefBlock::new(100*i, 100*i + 40)).collect() };
-        let mut skip_blocks = catalog.units.clone();
+        let mut skip_blocks = catalog.units.to_vec();
         skip_blocks.remove(65);
         let skipped = catalog.mask_for_blocks(&skip_blocks);
         let retained = catalog.mask_for_blocks(&catalog.units);
@@ -354,7 +356,7 @@ mod tests {
         let observed = catalog.mask_for_blocks(&[
             RefBlock::new(6400, 6410), RefBlock::new(6600, 6610),
         ]);
-        let result = posterior_for_partial_observation(&catalog, &observed, &priors, 1.0);
+        let result = catalog.posterior_for_partial_observation(&observed, &priors, 1.0);
         assert_eq!(result, vec![TranscriptPosterior { id: 230, probability: 1.0 }]);
     }
 
@@ -364,7 +366,7 @@ mod tests {
     fn nasty_prior_order_independence_and_dirichlet_smoothing() {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(10, 20), RefBlock::new(30, 40), RefBlock::new(50, 60),
-        ] };
+        ].into() };
         let a = catalog.mask_for_blocks(&catalog.units);
         let b = catalog.mask_for_blocks(&[catalog.units[0], catalog.units[2]]);
         let observed = catalog.mask_for_blocks(&[RefBlock::new(50, 60)]);
@@ -372,8 +374,8 @@ mod tests {
             TranscriptPrior { id: 7, exon_mask: &a, support: 0 },
             TranscriptPrior { id: 2, exon_mask: &b, support: 0 },
         ];
-        let forward = posterior_for_partial_observation(&catalog, &observed, &priors, 0.5);
-        let reverse = posterior_for_partial_observation(&catalog, &observed,
+        let forward = catalog.posterior_for_partial_observation(&observed, &priors, 0.5);
+        let reverse = catalog.posterior_for_partial_observation(&observed,
             &[priors[1].clone(), priors[0].clone()], 0.5);
         assert_eq!(forward, reverse);
         assert_eq!(forward, vec![
@@ -401,15 +403,15 @@ mod tests {
         // Only the 3'-most exon is observed: structural priors favor WT.
         let short = catalog.mask_for_blocks(&[RefBlock::new(600, 610)]);
         let alt = [MoleculeSnpEvidence { snp_id: 7, ref_reads: 0, alt_reads: 50 }];
-        let without = posterior_with_snp_evidence(&catalog, &short, &priors, 1.0, &[], &training, 1.0);
+        let without = catalog.posterior_with_snp_evidence(&short, &priors, 1.0, &[], &training, 1.0);
         assert_eq!(without[0].id, 100);
-        let with = posterior_with_snp_evidence(&catalog, &short, &priors, 1.0, &alt, &training, 1.0);
+        let with = catalog.posterior_with_snp_evidence(&short, &priors, 1.0, &alt, &training, 1.0);
         assert_eq!(with[0].id, 230, "allele-linked evidence should resolve a short read");
         assert!(with[0].probability > 0.5);
         // Even a strong ALT association cannot erase directly observed exon 3.
         let retained = catalog.mask_for_blocks(&[RefBlock::new(400, 410),
             RefBlock::new(500, 510), RefBlock::new(600, 610)]);
-        let hard = posterior_with_snp_evidence(&catalog, &retained, &priors, 1.0, &alt, &training, 1.0);
+        let hard = catalog.posterior_with_snp_evidence(&retained, &priors, 1.0, &alt, &training, 1.0);
         assert_eq!(hard, vec![TranscriptPosterior { id: 100, probability: 1.0 }]);
     }
 
@@ -417,7 +419,7 @@ mod tests {
     fn snp_missing_unlinked_mixed_and_invalid_inputs() {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(100, 140), RefBlock::new(200, 240), RefBlock::new(300, 340),
-        ] };
+        ].into() };
         let a = catalog.mask_for_blocks(&catalog.units);
         let b = catalog.mask_for_blocks(&[catalog.units[0], catalog.units[2]]);
         let priors = [
@@ -425,7 +427,7 @@ mod tests {
             TranscriptPrior { id: 2, exon_mask: &b, support: 1 },
         ];
         let short = catalog.mask_for_blocks(&[RefBlock::new(300, 310)]);
-        let base = posterior_for_partial_observation(&catalog, &short, &priors, 1.0);
+        let base = catalog.posterior_for_partial_observation(&short, &priors, 1.0);
         let training = [
             TranscriptSnpSupport { transcript_id: 1, snp_id: 7, ref_molecules: 90, alt_molecules: 0 },
             TranscriptSnpSupport { transcript_id: 2, snp_id: 7, ref_molecules: 0, alt_molecules: 10 },
@@ -436,14 +438,14 @@ mod tests {
             vec![MoleculeSnpEvidence { snp_id: 999, ref_reads: 0, alt_reads: 2 }],
             vec![MoleculeSnpEvidence { snp_id: 7, ref_reads: 1, alt_reads: 1000 }],
         ] {
-            let result = posterior_with_snp_evidence(&catalog, &short, &priors, 1.0, &snps, &training, 1.0);
+            let result = catalog.posterior_with_snp_evidence(&short, &priors, 1.0, &snps, &training, 1.0);
             assert_eq!(result, base, "unavailable or mixed evidence must not change prior");
         }
         let alt = [MoleculeSnpEvidence { snp_id: 7, ref_reads: 0, alt_reads: 1 }];
-        assert!(posterior_with_snp_evidence(&catalog, &short, &priors, 1.0, &alt, &training, 0.0).is_empty());
-        assert!(posterior_with_snp_evidence(&catalog, &short, &priors, 1.0, &alt, &[training[0]], 1.0) == base);
-        assert!(posterior_with_snp_evidence(&catalog, &short, &priors, 1.0, &[alt[0], alt[0]], &training, 1.0).is_empty());
-        assert!(posterior_with_snp_evidence(&catalog, &short, &priors, 1.0, &alt, &[training[0], training[0]], 1.0).is_empty());
+        assert!(catalog.posterior_with_snp_evidence(&short, &priors, 1.0, &alt, &training, 0.0).is_empty());
+        assert!(catalog.posterior_with_snp_evidence(&short, &priors, 1.0, &alt, &[training[0]], 1.0) == base);
+        assert!(catalog.posterior_with_snp_evidence(&short, &priors, 1.0, &[alt[0], alt[0]], &training, 1.0).is_empty());
+        assert!(catalog.posterior_with_snp_evidence(&short, &priors, 1.0, &alt, &[training[0], training[0]], 1.0).is_empty());
     }
 
 }

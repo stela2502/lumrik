@@ -55,6 +55,7 @@ struct ReferenceSegment {
 #[derive(Debug, Clone, Default)]
 pub struct AnnotationIndex { references: Vec<ReferenceSegment> }
 
+impl AnnotationIndex {
 fn anchors(dna: &IntToDna, kind: SegmentKind, frame: Option<usize>) -> Vec<usize> {
     let mut out = Vec::new();
     for f in 0..3 {
@@ -70,6 +71,7 @@ fn anchors(dna: &IntToDna, kind: SegmentKind, frame: Option<usize>) -> Vec<usize
         }
     }
     out
+}
 }
 
 /// Observed variable-domain core, not a germline assignment or inferred V boundary.
@@ -96,31 +98,33 @@ impl UnknownV {
     }
 }
 
-/// Broad residue-spacing windows, not literal IMGT numbering. Keep all
-/// plausible triples; ambiguity must not be resolved by arbitrary ordering.
-fn domain_triples(query: &IntToDna) -> Vec<(usize, usize, usize)> {
-    let mut out = Vec::new();
-    for frame in 0..3 {
-        let aa = query.translate_frame(frame).to_bytes();
-        for (c1, &a) in aa.iter().enumerate() {
-            if a != b'C' { continue; }
-            for w in c1+12..=(c1+25).min(aa.len().saturating_sub(1)) {
-                if aa[w] != b'W' { continue; }
-                for c2 in w+48..=(w+78).min(aa.len().saturating_sub(1)) {
-                    if aa[c2] == b'C' && !aa[c1..=c2].contains(&b'*') {
-                        out.push((frame+3*c1, frame+3*w, frame+3*c2));
+impl AnnotationIndex {
+    /// Broad residue-spacing windows, not literal IMGT numbering. Keep all
+    /// plausible triples; ambiguity must not be resolved by arbitrary ordering.
+    fn domain_triples(query: &IntToDna) -> Vec<(usize, usize, usize)> {
+        let mut out = Vec::new();
+        for frame in 0..3 {
+            let aa = query.translate_frame(frame).to_bytes();
+            for (c1, &a) in aa.iter().enumerate() {
+                if a != b'C' { continue; }
+                for w in c1+12..=(c1+25).min(aa.len().saturating_sub(1)) {
+                    if aa[w] != b'W' { continue; }
+                    for c2 in w+48..=(w+78).min(aa.len().saturating_sub(1)) {
+                        if aa[c2] == b'C' && !aa[c1..=c2].contains(&b'*') {
+                            out.push((frame+3*c1, frame+3*w, frame+3*c2));
+                        }
                     }
                 }
             }
         }
+        out
     }
-    out
 }
 
 impl AnnotationIndex {
     fn add(&mut self, id: u64, name: &str, chain: Chain, kind: SegmentKind, seq: &[u8], coding: Option<usize>) {
         let Ok(dna) = IntToDna::try_new(seq) else { return; };
-        let mut positions = anchors(&dna, kind, coding.map(|x| x % 3));
+        let mut positions = AnnotationIndex::anchors(&dna, kind, coding.map(|x| x % 3));
         if kind == SegmentKind::V {
             // Last cysteine per possible frame, within the terminal V window.
             positions.retain(|&p| p >= dna.size.saturating_sub(90) && coding.map_or(true, |x| p >= x));
@@ -129,7 +133,7 @@ impl AnnotationIndex {
         // Prefer structurally supported terminal cysteines when a full domain
         // is available, but retain the existing fallback for partial references.
         if kind == SegmentKind::V {
-            let supported: Vec<_> = domain_triples(&dna).into_iter().map(|(_,_,c)| c)
+            let supported: Vec<_> = AnnotationIndex::domain_triples(&dna).into_iter().map(|(_,_,c)| c)
                 .filter(|c| coding.map_or(true, |x| c%3 == x%3 && *c >= x)).collect();
             if !supported.is_empty() { positions = supported; positions.sort_unstable(); positions.dedup(); }
         }
@@ -139,7 +143,7 @@ impl AnnotationIndex {
 
     pub(super) fn genomic(index: &VdjIndex) -> Self {
         let mut out = Self::default();
-        for s in &index.segments { out.add(s.id.into(), &s.name, s.chain, s.kind, &s.sequence, s.coding_start()); }
+        for s in index.segments.iter().filter(|s| !s.chromosome.is_empty()) { out.add(s.id.into(), &s.name, s.chain, s.kind, &s.sequence, s.coding_start()); }
         out
     }
 
@@ -148,8 +152,8 @@ impl AnnotationIndex {
     /// Returns one candidate annotation per locus with evidence, ranked by score.
     pub fn annotate(&self, sequence: &[u8]) -> Result<Vec<ReceptorAnnotation>> {
         let query = IntToDna::try_new(sequence).map_err(|e| anyhow!(e))?;
-        let v_anchors = anchors(&query, SegmentKind::V, None);
-        let j_anchors = anchors(&query, SegmentKind::J, None);
+        let v_anchors = AnnotationIndex::anchors(&query, SegmentKind::V, None);
+        let j_anchors = AnnotationIndex::anchors(&query, SegmentKind::J, None);
         let seeds = query.overlap_seeds();
         let mut out = Vec::new();
         for chain in Chain::ALL {
@@ -168,17 +172,17 @@ impl AnnotationIndex {
                 if best.is_some() {
                     v = v.into_iter().enumerate().filter_map(|(i,x)| vi.contains(&i).then_some(x)).collect();
                     j = j.into_iter().enumerate().filter_map(|(i,x)| ji.contains(&i).then_some(x)).collect();
-                } else { retain_best(&mut v); retain_best(&mut j); if v[0].score() >= j[0].score() { j.clear(); } else { v.clear(); } }
-            } else { retain_best(&mut v); retain_best(&mut j); }
+                } else { AnnotationIndex::retain_best(&mut v); AnnotationIndex::retain_best(&mut j); if v[0].score() >= j[0].score() { j.clear(); } else { v.clear(); } }
+            } else { AnnotationIndex::retain_best(&mut v); AnnotationIndex::retain_best(&mut j); }
             let mut d = Vec::new();
             if chain.has_d() && !v.is_empty() && !j.is_empty() {
                 let lo = v.iter().map(|x| x.query_end).max().unwrap();
                 let hi = j.iter().map(|x| x.query_start).min().unwrap();
-                if lo < hi { d = self.find(chain, SegmentKind::D, &query, &seeds, &[], lo, hi); retain_best(&mut d); }
+                if lo < hi { d = self.find(chain, SegmentKind::D, &query, &seeds, &[], lo, hi); AnnotationIndex::retain_best(&mut d); }
             }
             let lo = j.iter().map(|x| x.query_end).max().or_else(|| v.iter().map(|x| x.query_end).max()).unwrap_or(0);
             let mut c = self.find(chain, SegmentKind::C, &query, &seeds, &[], lo, query.size);
-            retain_best(&mut c);
+            AnnotationIndex::retain_best(&mut c);
             if v.is_empty() && j.is_empty() && c.is_empty() { continue; }
             let mut frames = BTreeSet::new();
             for a in &v { for b in &j { frames.insert(a.query_anchor.zip(b.query_anchor).map(|(x,y)| x%3 == y%3)); }}
@@ -198,7 +202,7 @@ impl AnnotationIndex {
         if !call.v.is_empty() || call.j.is_empty() { return Ok(None); }
         let query = IntToDna::try_new(sequence).map_err(|e| anyhow!(e))?;
         let seeds = query.overlap_seeds();
-        let triples = domain_triples(&query);
+        let triples = AnnotationIndex::domain_triples(&query);
         let mut candidates = Vec::new();
         for (c1,w,c2) in triples {
             for j in &call.j {
@@ -210,7 +214,7 @@ impl AnnotationIndex {
                 let mut d = Vec::new();
                 if chain.has_d() {
                     d = self.find(chain, SegmentKind::D, &query, &seeds, &[], c2+3, j.query_start);
-                    retain_best(&mut d);
+                    AnnotationIndex::retain_best(&mut d);
                     if d.is_empty() { continue; }
                 }
                 candidates.push(UnknownV { chain, first_cys:c1, conserved_trp:w, terminal_cys:c2,
@@ -267,8 +271,10 @@ impl AnnotationIndex {
         out
     }
 }
-fn retain_best(hits: &mut Vec<SegmentMatch>) {
-    if let Some(best)=hits.iter().map(SegmentMatch::score).max() { hits.retain(|x|x.score()==best); }
+impl AnnotationIndex {
+    fn retain_best(hits: &mut Vec<SegmentMatch>) {
+        if let Some(best)=hits.iter().map(SegmentMatch::score).max() { hits.retain(|x|x.score()==best); }
+    }
 }
 
 impl VdjIndex {

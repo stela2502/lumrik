@@ -17,7 +17,6 @@ mod evidence;
 mod summary;
 
 pub use evidence::{RawEvidenceDisplay, SummarizedEvidenceDisplay};
-use summary::{consolidate_final_models, merge_completed_models, ChainSummaryWork};
 pub use summary::{GermlineAnchor, ReceptorSequenceEvidence};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -68,13 +67,8 @@ impl SequencePart {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BamFeatureSequenceParts {
-    pub r1: Option<SequencePart>,
-    pub r2: Option<SequencePart>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AlignmentGeometry {
+pub struct MapperEvidence {
+    pub segment_id: SegmentId,
     pub tid: i32,
     pub start: u32,
     pub end: u32,
@@ -83,12 +77,6 @@ pub struct AlignmentGeometry {
     pub is_supplementary: bool,
     pub mapq: u8,
     pub ref_blocks: Vec<(u32, u32)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapperEvidence {
-    pub segment_id: SegmentId,
-    pub alignment: AlignmentGeometry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +98,13 @@ pub struct RawBamFeatureEvidence {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RawCellEvidence {
     pub records: Vec<RawBamFeatureEvidence>,
+}
+
+impl scdata::CellMerge for RawCellEvidence {
+    fn merge_cell(&mut self, mut other: Self, _stats: &mut RunStats) {
+        // Preserve source order: UMI territory reduction is order-sensitive.
+        self.records.append(&mut other.records);
+    }
 }
 
 const UMI_REGION_JOIN_GAP: u32 = 8;
@@ -179,7 +174,7 @@ impl RawCellEvidence {
                 .iter()
                 .any(|&(known_start, known_end)| known_start <= start && end <= known_end)
             {
-                crate::cell_report::event(read.id, "umi_region", "NO", || format!("contained span {start}..{end} tid={} seq={}", read.tid, String::from_utf8_lossy(&read.bases)));
+                crate::cell_report::Report::event(read.id, "umi_region", "NO", || format!("contained span {start}..{end} tid={} seq={}", read.tid, String::from_utf8_lossy(&read.bases)));
                 return false;
             }
 
@@ -192,7 +187,8 @@ impl RawCellEvidence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BamFeatureEvidence {
     pub id: EvidenceId,
-    pub sequence: BamFeatureSequenceParts,
+    pub r1: Option<SequencePart>,
+    pub r2: Option<SequencePart>,
     /// Corrected molecule barcode (BAM UB tag), retained so receptor support can
     /// be reported as independent UMIs rather than amplified/read-level evidence.
     pub umi: Option<Vec<u8>>,
@@ -212,7 +208,10 @@ pub struct FragmentLinkSignature {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct CellEvidenceStats {
+pub struct CellEvidence {
+    summaries: HashMap<Chain, Vec<ReceptorSequenceEvidence>>,
+    unknown: HashMap<Chain, Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>,
+    fragment_link_support: HashMap<FragmentLinkSignature, u32>,
     accepted_records: usize,
     physical_fragments: usize,
     single_segment_records: usize,
@@ -223,14 +222,6 @@ pub struct CellEvidenceStats {
     intronic_constant_records: HashMap<Chain, usize>,
     intronic_constant_segments: HashMap<SegmentId, usize>,
     segment_mappings: HashMap<(Chain, SegmentKind), usize>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct CellEvidence {
-    summaries: HashMap<Chain, Vec<ReceptorSequenceEvidence>>,
-    unknown: HashMap<Chain, Vec<(EvidenceId, SequencePart, Option<Vec<u8>>)>>,
-    fragment_link_support: HashMap<FragmentLinkSignature, u32>,
-    stats: CellEvidenceStats,
 }
 
 #[derive(Debug, Default)]
@@ -323,7 +314,7 @@ impl CellEvidenceVdj {
         // Phase 2: build a completely independent model tree from only reads that
         // add molecule territory. No historical depth/saturation analysis is used.
         let mut loci = HashMap::<(Chain, &str), (u32, u32)>::new();
-        for seg in &index.segments {
+        for seg in index.segments.iter().filter(|s| !s.chromosome.is_empty()) {
             let span = loci.entry((seg.chain, seg.chromosome.as_str())).or_insert((seg.start, seg.end));
             span.0 = span.0.min(seg.start);
             span.1 = span.1.max(seg.end);
@@ -337,7 +328,7 @@ impl CellEvidenceVdj {
                 for (cell_id, raw_cell) in raw_bucket {
                     let mut cell = CellEvidence::default();
                     let features: Vec<BamFeatureEvidence> = raw_cell.records.into_iter()
-                        .filter_map(|raw| interpret_raw_feature(raw, contig_names, index, &loci, &mut cell))
+                        .filter_map(|raw| RawCellEvidence::interpret_raw_feature(raw, contig_names, index, &loci, &mut cell))
                         .collect();
                     if features.is_empty() && cell.unknown.is_empty() { continue; }
                     let feature_refs: Vec<_> = features.iter().collect();
@@ -348,19 +339,13 @@ impl CellEvidenceVdj {
                             .iter()
                             .copied()
                             .filter(|feature| {
-                                feature_has_rearrangement_segment(feature, index, chain)
+                                RawCellEvidence::feature_has_rearrangement_segment(feature, index, chain)
                             })
                             .collect();
                         if chain_features.is_empty() {
                             continue;
                         }
-                        let summaries = ChainSummaryWork {
-                            features: &chain_features,
-                            index,
-                            chain,
-                            min_overlap,
-                        }
-                        .summarize(local_stats);
+                        let summaries = ReceptorSequenceEvidence::summarize_chain(&chain_features, index, chain, min_overlap, local_stats);
                         if !summaries.is_empty() {
                             cell.summaries.insert(chain, summaries);
                         }
@@ -391,10 +376,10 @@ impl CellEvidenceVdj {
                 for (cell_id, delta) in model_bucket {
                     mapping.ok_reads = mapping
                         .ok_reads
-                        .saturating_add(delta.stats.accepted_records);
+                        .saturating_add(delta.accepted_records);
                     let cell = self_bucket.entry(cell_id).or_default();
                     let before = cell.summary_count();
-                    cell.merge_compact_delta(delta, index, min_overlap, mapping);
+                    cell.merge_compact_delta(delta, min_overlap, mapping);
                     let after = cell.summary_count();
                     if after >= before {
                         mapping.report_n("vdj.batch.models_added", after - before);
@@ -484,29 +469,23 @@ impl CellEvidenceVdj {
                             .iter()
                             .copied()
                             .filter(|feature| {
-                                feature_has_rearrangement_segment(feature, index, chain)
+                                RawCellEvidence::feature_has_rearrangement_segment(feature, index, chain)
                             })
                             .collect();
                         if chain_features.is_empty() {
                             continue;
                         }
-                        let summaries = ChainSummaryWork {
-                            features: &chain_features,
-                            index,
-                            chain,
-                            min_overlap,
-                        }
-                        .summarize(mapping);
+                        let summaries = ReceptorSequenceEvidence::summarize_chain(&chain_features, index, chain, min_overlap, mapping);
                         if !summaries.is_empty() {
                             delta.summaries.insert(chain, summaries);
                         }
                     }
                     mapping.ok_reads = mapping
                         .ok_reads
-                        .saturating_add(delta.stats.accepted_records);
+                        .saturating_add(delta.accepted_records);
                     let cell = self_bucket.entry(cell_id).or_default();
                     let before = cell.summary_count();
-                    cell.merge_compact_delta(delta, index, min_overlap, mapping);
+                    cell.merge_compact_delta(delta, min_overlap, mapping);
                     let after = cell.summary_count();
                     if after >= before {
                         mapping.report_n("vdj.batch.models_added", after - before);
@@ -553,7 +532,7 @@ impl CellEvidenceVdj {
                         stats.report("vdj.unmapped.ambiguous"); continue;
                     }
                     let Ok(forward) = IntToDna::try_new(&part.bases) else { continue; };
-                    let reverse_bases = crate::index::reverse_complement(&part.bases);
+                    let reverse_bases = int_to_dna::IntToDna::reverse_complement_iupac(&part.bases);
                     let Ok(reverse) = IntToDna::try_new(&reverse_bases) else { continue; };
                     let forward_seeds = forward.overlap_seeds();
                     let reverse_seeds = reverse.overlap_seeds();
@@ -576,7 +555,7 @@ impl CellEvidenceVdj {
                         stats.report("vdj.unmapped.matched");
                         stats.report(if extended { "vdj.unmapped.extended" } else { "vdj.unmapped.contained" });
                         matched_cell = true;
-                        crate::cell_report::event(id, "unmapped_refinement", "YES", || chain.as_str().into());
+                        crate::cell_report::Report::event(id, "unmapped_refinement", "YES", || chain.as_str().into());
                     } else {
                         stats.report("vdj.unmapped.rejected");
                     }
@@ -601,7 +580,7 @@ impl CellEvidenceVdj {
                 let mut local_stats = RunStats::new(None, 0.0, 0);
                 for cell in bucket.values_mut() {
                     for summaries in cell.summaries.values_mut() {
-                        consolidate_final_models(
+                        ReceptorSequenceEvidence::consolidate_final_models(
                             summaries,
                             index,
                             min_overlap,
@@ -622,13 +601,13 @@ impl CellEvidenceVdj {
         run_stats.merge(&stats);
     }
 
-    pub(crate) fn correct_insertion_errors(&mut self, index: &VdjIndex, stats: &mut RunStats) {
+    pub(crate) fn correct_insertion_errors(&mut self, stats: &mut RunStats) {
         for bucket in self.cells.buckets_mut().iter_mut() {
             for cell in bucket.values_mut() {
                 for summaries in cell.summaries.values_mut() {
                     for summary in summaries {
                         stats.report("vdj.insertion_correction.examined");
-                        let removed = summary.correct_insertion_errors(index);
+                        let removed = summary.correct_insertion_errors();
                         if removed > 0 {
                             stats.report("vdj.insertion_correction.corrected");
                             stats.report_n("vdj.insertion_correction.bases", removed);
@@ -673,9 +652,6 @@ impl CellEvidence {
         self.summaries.get(&chain).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    pub(crate) fn unknown_for_chain(&self, chain: Chain) -> &[(EvidenceId, SequencePart, Option<Vec<u8>>)] {
-        self.unknown.get(&chain).map(Vec::as_slice).unwrap_or(&[])
-    }
 
     pub fn summary_count(&self) -> usize {
         self.summaries.values().map(Vec::len).sum()
@@ -686,46 +662,43 @@ impl CellEvidence {
     }
 
     pub fn accepted_records(&self) -> usize {
-        self.stats.accepted_records
+        self.accepted_records
     }
     pub fn physical_fragments(&self) -> usize {
-        self.stats.physical_fragments
+        self.physical_fragments
     }
     pub fn single_segment_records(&self) -> usize {
-        self.stats.single_segment_records
+        self.single_segment_records
     }
     pub fn multi_segment_records(&self) -> usize {
-        self.stats.multi_segment_records
+        self.multi_segment_records
     }
     pub fn linked_fragments(&self) -> usize {
-        self.stats.linked_fragments
+        self.linked_fragments
     }
     pub fn chain_records(&self, chain: Chain) -> usize {
-        self.stats.chain_records.get(&chain).copied().unwrap_or(0)
+        self.chain_records.get(&chain).copied().unwrap_or(0)
     }
 
     /// Records carrying V or J evidence for this receptor class. Constant-only
     /// transcription is deliberately excluded so noisy/sterile C-region signal
     /// cannot decide which cell/locus combinations enter reconstruction.
     pub fn reconstruction_records(&self, chain: Chain) -> usize {
-        self.stats
-            .reconstruction_records
+        self.reconstruction_records
             .get(&chain)
             .copied()
             .unwrap_or(0)
     }
 
     pub fn intronic_constant_records(&self, chain: Chain) -> usize {
-        self.stats
-            .intronic_constant_records
+        self.intronic_constant_records
             .get(&chain)
             .copied()
             .unwrap_or(0)
     }
 
     pub fn intronic_constant_segment_records(&self, segment: SegmentId) -> usize {
-        self.stats
-            .intronic_constant_segments
+        self.intronic_constant_segments
             .get(&segment)
             .copied()
             .unwrap_or(0)
@@ -748,8 +721,7 @@ impl CellEvidence {
             .sum()
     }
     pub fn segment_mappings(&self, chain: Chain, kind: SegmentKind) -> usize {
-        self.stats
-            .segment_mappings
+        self.segment_mappings
             .get(&(chain, kind))
             .copied()
             .unwrap_or(0)
@@ -758,7 +730,6 @@ impl CellEvidence {
     fn merge_compact_delta(
         &mut self,
         mut delta: CellEvidence,
-        index: &VdjIndex,
         min_overlap: usize,
         stats: &mut RunStats,
     ) {
@@ -767,7 +738,7 @@ impl CellEvidence {
         }
         for (chain, batch_summaries) in delta.summaries.drain() {
             let summaries = self.summaries.entry(chain).or_default();
-            merge_completed_models(summaries, batch_summaries, index, min_overlap, stats, true);
+            ReceptorSequenceEvidence::merge_completed_models(summaries, batch_summaries, min_overlap, stats, true);
         }
 
         for (signature, count) in delta.fragment_link_support.drain() {
@@ -775,68 +746,54 @@ impl CellEvidence {
             *support = support.saturating_add(count);
         }
 
-        self.stats.accepted_records = self
-            .stats
-            .accepted_records
-            .saturating_add(delta.stats.accepted_records);
-        self.stats.physical_fragments = self
-            .stats
-            .physical_fragments
-            .saturating_add(delta.stats.physical_fragments);
-        self.stats.single_segment_records = self
-            .stats
-            .single_segment_records
-            .saturating_add(delta.stats.single_segment_records);
-        self.stats.multi_segment_records = self
-            .stats
-            .multi_segment_records
-            .saturating_add(delta.stats.multi_segment_records);
-        self.stats.linked_fragments = self
-            .stats
-            .linked_fragments
-            .saturating_add(delta.stats.linked_fragments);
+        self.accepted_records = self.accepted_records
+            .saturating_add(delta.accepted_records);
+        self.physical_fragments = self.physical_fragments
+            .saturating_add(delta.physical_fragments);
+        self.single_segment_records = self.single_segment_records
+            .saturating_add(delta.single_segment_records);
+        self.multi_segment_records = self.multi_segment_records
+            .saturating_add(delta.multi_segment_records);
+        self.linked_fragments = self.linked_fragments
+            .saturating_add(delta.linked_fragments);
 
-        for (chain, count) in delta.stats.chain_records.drain() {
-            let n = self.stats.chain_records.entry(chain).or_default();
+        for (chain, count) in delta.chain_records.drain() {
+            let n = self.chain_records.entry(chain).or_default();
             *n = n.saturating_add(count);
         }
-        for (chain, count) in delta.stats.reconstruction_records.drain() {
-            let n = self.stats.reconstruction_records.entry(chain).or_default();
+        for (chain, count) in delta.reconstruction_records.drain() {
+            let n = self.reconstruction_records.entry(chain).or_default();
             *n = n.saturating_add(count);
         }
-        for (chain, count) in delta.stats.intronic_constant_records.drain() {
-            let n = self
-                .stats
-                .intronic_constant_records
+        for (chain, count) in delta.intronic_constant_records.drain() {
+            let n = self.intronic_constant_records
                 .entry(chain)
                 .or_default();
             *n = n.saturating_add(count);
         }
-        for (segment, count) in delta.stats.intronic_constant_segments.drain() {
-            let n = self
-                .stats
-                .intronic_constant_segments
+        for (segment, count) in delta.intronic_constant_segments.drain() {
+            let n = self.intronic_constant_segments
                 .entry(segment)
                 .or_default();
             *n = n.saturating_add(count);
         }
-        for (key, count) in delta.stats.segment_mappings.drain() {
-            let n = self.stats.segment_mappings.entry(key).or_default();
+        for (key, count) in delta.segment_mappings.drain() {
+            let n = self.segment_mappings.entry(key).or_default();
             *n = n.saturating_add(count);
         }
     }
 
     fn consume_compact_metadata(&mut self, features: &[&BamFeatureEvidence], index: &VdjIndex) {
-        self.stats.accepted_records = self.stats.accepted_records.saturating_add(features.len());
+        self.accepted_records = self.accepted_records.saturating_add(features.len());
 
         let mut fragments = HashMap::<EvidenceId, Vec<&BamFeatureEvidence>>::new();
         for feature in features {
             if feature.mappings.len() <= 1 {
-                self.stats.single_segment_records =
-                    self.stats.single_segment_records.saturating_add(1);
+                self.single_segment_records =
+                    self.single_segment_records.saturating_add(1);
             } else {
-                self.stats.multi_segment_records =
-                    self.stats.multi_segment_records.saturating_add(1);
+                self.multi_segment_records =
+                    self.multi_segment_records.saturating_add(1);
             }
 
             let mut record_chains = HashSet::<Chain>::new();
@@ -849,17 +806,15 @@ impl CellEvidence {
                 if matches!(segment.kind, SegmentKind::V | SegmentKind::J) {
                     reconstruction_chains.insert(segment.chain);
                 }
-                *self
-                    .stats
-                    .segment_mappings
+                *self.segment_mappings
                     .entry((segment.chain, segment.kind))
                     .or_default() += 1;
             }
             for chain in record_chains {
-                *self.stats.chain_records.entry(chain).or_default() += 1;
+                *self.chain_records.entry(chain).or_default() += 1;
             }
             for chain in reconstruction_chains {
-                *self.stats.reconstruction_records.entry(chain).or_default() += 1;
+                *self.reconstruction_records.entry(chain).or_default() += 1;
             }
 
             let mut intronic_chains = HashSet::<Chain>::new();
@@ -868,16 +823,12 @@ impl CellEvidence {
                     continue;
                 };
                 intronic_chains.insert(segment.chain);
-                *self
-                    .stats
-                    .intronic_constant_segments
+                *self.intronic_constant_segments
                     .entry(segment_id)
                     .or_default() += 1;
             }
             for chain in intronic_chains {
-                *self
-                    .stats
-                    .intronic_constant_records
+                *self.intronic_constant_records
                     .entry(chain)
                     .or_default() += 1;
             }
@@ -885,9 +836,7 @@ impl CellEvidence {
             fragments.entry(feature.id).or_default().push(feature);
         }
 
-        self.stats.physical_fragments = self
-            .stats
-            .physical_fragments
+        self.physical_fragments = self.physical_fragments
             .saturating_add(fragments.len());
 
         for fragment in fragments.values() {
@@ -902,7 +851,7 @@ impl CellEvidence {
                 }
 
                 for chain in Chain::ALL {
-                    for (j, c) in splice_supported_jc_links(feature, index, chain, 8) {
+                    for (j, c) in RawCellEvidence::splice_supported_jc_links(feature, index, chain, 8) {
                         validated_links.insert(FragmentLinkSignature {
                             chain,
                             receptor_segments: vec![j],
@@ -913,7 +862,7 @@ impl CellEvidence {
             }
 
             if all_kinds.len() > 1 {
-                self.stats.linked_fragments = self.stats.linked_fragments.saturating_add(1);
+                self.linked_fragments = self.linked_fragments.saturating_add(1);
             }
 
             for signature in validated_links {
@@ -924,210 +873,214 @@ impl CellEvidence {
     }
 }
 
-fn interpret_raw_feature(
-    raw: RawBamFeatureEvidence,
-    contig_names: &[String],
-    index: &VdjIndex,
-    loci: &HashMap<(Chain, &str), (u32, u32)>,
-    cell: &mut CellEvidence,
-) -> Option<BamFeatureEvidence> {
-    let chr = contig_names.get(raw.tid as usize)?;
-    let blocks = aligned_blocks_from_cigar(raw.pos, &raw.cigar);
-    let segment_ids = index.overlapping(chr, &blocks);
-    let intronic_constant_segments = index.intronic_constant_overlapping(chr, &blocks, 8);
-    let rearrangement_chains: HashSet<_> = segment_ids
-        .iter()
-        .filter_map(|id| index.segment(*id))
-        .filter(|segment| segment.kind != SegmentKind::C)
-        .map(|segment| segment.chain)
-        .collect();
-    if segment_ids.is_empty() && intronic_constant_segments.is_empty() {
-        for chain in Chain::ALL {
-            if loci.get(&(chain, chr.as_str())).is_some_and(|&(a,b)| blocks.iter().any(|&(x,y)| x < b && a < y)) {
-                cell.unknown.entry(chain).or_default().push((raw.id, SequencePart::new(raw.bases.clone(), raw.qualities.clone()), raw.umi.clone()));
-                crate::cell_report::event(raw.id, "unknown_pool", "RETAINED", || format!("chain={chain}"));
-            }
-        }
-        crate::cell_report::event(raw.id, "segment_gate", "NO", || format!("no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
-        return None;
-    }
-
-    crate::cell_report::event(raw.id, "segment_gate", if rearrangement_chains.is_empty() { "METADATA_ONLY" } else { "YES" }, || format!("chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
-    let geometry = AlignmentGeometry {
-        tid: raw.tid,
-        start: blocks.first().map_or(raw.pos, |x| x.0),
-        end: blocks.last().map_or(raw.pos, |x| x.1),
-        is_reverse: raw.is_reverse,
-        is_secondary: raw.is_secondary,
-        is_supplementary: raw.is_supplementary,
-        mapq: raw.mapq,
-        ref_blocks: blocks,
-    };
-    let mappings: Vec<_> = segment_ids
-        .into_iter()
-        .filter(|segment_id| {
-            index.segment(*segment_id).is_some_and(|segment| {
-                segment.kind == SegmentKind::C || rearrangement_chains.contains(&segment.chain)
-            })
-        })
-        .map(|segment_id| MapperEvidence {
-            segment_id,
-            alignment: geometry.clone(),
-        })
-        .collect();
-
-    let mut sequence = BamFeatureSequenceParts::default();
-    if !mappings.is_empty() {
-        let part = SequencePart {
-            bases: raw.bases,
-            qualities: raw.qualities,
-        };
-        if raw.is_last_in_template {
-            sequence.r2 = Some(part);
-        } else {
-            sequence.r1 = Some(part);
-        }
-    }
-    Some(BamFeatureEvidence {
-        id: raw.id,
-        sequence,
-        umi: raw.umi,
-        mappings,
-        intronic_constant_segments,
-    })
-}
-
-fn aligned_blocks_from_cigar(start: u32, cigar: &[Cigar]) -> Vec<(u32, u32)> {
-    let mut ref_pos = start;
-    let mut out = Vec::new();
-    let mut block_start = None;
-    for c in cigar {
-        match *c {
-            Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) => {
-                if block_start.is_none() {
-                    block_start = Some(ref_pos);
-                }
-                ref_pos = ref_pos.saturating_add(n);
-            }
-            Cigar::Del(n) => {
-                if block_start.is_none() {
-                    block_start = Some(ref_pos);
-                }
-                ref_pos = ref_pos.saturating_add(n);
-            }
-            Cigar::RefSkip(n) => {
-                if let Some(a) = block_start.take() {
-                    if a < ref_pos {
-                        out.push((a, ref_pos));
-                    }
-                }
-                ref_pos = ref_pos.saturating_add(n);
-            }
-            Cigar::Ins(_) | Cigar::SoftClip(_) | Cigar::HardClip(_) | Cigar::Pad(_) => {}
-        }
-    }
-    if let Some(a) = block_start {
-        if a < ref_pos {
-            out.push((a, ref_pos));
-        }
-    }
-    out
-}
-
-fn feature_has_rearrangement_segment(
-    feature: &BamFeatureEvidence,
-    index: &VdjIndex,
-    chain: Chain,
-) -> bool {
-    feature.mappings.iter().any(|mapping| {
-        index
-            .segment(mapping.segment_id)
-            .is_some_and(|segment| segment.chain == chain)
-    })
-}
-
-fn splice_supported_jc_links(
-    feature: &BamFeatureEvidence,
-    index: &VdjIndex,
-    chain: Chain,
-    min_anchor: u32,
-) -> Vec<(SegmentId, SegmentId)> {
-    let mut js = Vec::new();
-    let mut cs = Vec::new();
-    for mapping in &feature.mappings {
-        let Some(segment) = index.segment(mapping.segment_id) else {
-            continue;
-        };
-        if segment.chain != chain {
-            continue;
-        }
-        match segment.kind {
-            SegmentKind::J => js.push(mapping.segment_id),
-            SegmentKind::C => cs.push(mapping.segment_id),
-            _ => {}
-        }
-    }
-
-    let Some(geometry) = feature.mappings.first().map(|m| &m.alignment) else {
-        return Vec::new();
-    };
-    if geometry.ref_blocks.len() < 2 {
-        return Vec::new();
-    }
-
-    let mut out = Vec::new();
-    for j in js {
-        let Some(jseg) = index.segment(j) else {
-            continue;
-        };
-        for &c in &cs {
-            let Some(cseg) = index.segment(c) else {
-                continue;
-            };
-            if jseg.chromosome != cseg.chromosome || jseg.strand != cseg.strand {
-                continue;
-            }
-            if has_splice_bridge(geometry, jseg, cseg, min_anchor) {
-                out.push((j, c));
-            }
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
-fn has_splice_bridge(
-    geometry: &AlignmentGeometry,
-    j: &crate::index::VdjSegment,
-    c: &crate::index::VdjSegment,
-    min_anchor: u32,
-) -> bool {
-    let block_overlap = |block: (u32, u32), exons: &[(u32, u32)]| -> u32 {
-        exons
+impl RawCellEvidence {
+    fn interpret_raw_feature(
+        raw: RawBamFeatureEvidence,
+        contig_names: &[String],
+        index: &VdjIndex,
+        loci: &HashMap<(Chain, &str), (u32, u32)>,
+        cell: &mut CellEvidence,
+    ) -> Option<BamFeatureEvidence> {
+        let chr = contig_names.get(raw.tid as usize)?;
+        let blocks = RawCellEvidence::aligned_blocks_from_cigar(raw.pos, &raw.cigar);
+        let segment_ids = index.overlapping(chr, &blocks);
+        let intronic_constant_segments = index.intronic_constant_overlapping(chr, &blocks, 8);
+        let rearrangement_chains: HashSet<_> = segment_ids
             .iter()
-            .map(|&(a, b)| block.1.min(b).saturating_sub(block.0.max(a)))
-            .sum()
-    };
-
-    for (ji, &jb) in geometry.ref_blocks.iter().enumerate() {
-        if block_overlap(jb, &j.exon_blocks) < min_anchor {
-            continue;
+            .filter_map(|id| index.segment(*id))
+            .filter(|segment| segment.kind != SegmentKind::C)
+            .map(|segment| segment.chain)
+            .collect();
+        if segment_ids.is_empty() && intronic_constant_segments.is_empty() {
+            for chain in Chain::ALL {
+                if loci.get(&(chain, chr.as_str())).is_some_and(|&(a,b)| blocks.iter().any(|&(x,y)| x < b && a < y)) {
+                    cell.unknown.entry(chain).or_default().push((raw.id, SequencePart::new(raw.bases.clone(), raw.qualities.clone()), raw.umi.clone()));
+                    crate::cell_report::Report::event(raw.id, "unknown_pool", "RETAINED", || format!("chain={chain}"));
+                }
+            }
+            crate::cell_report::Report::event(raw.id, "segment_gate", "NO", || format!("no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
+            return None;
         }
-        for (ci, &cb) in geometry.ref_blocks.iter().enumerate() {
-            if ji == ci || block_overlap(cb, &c.exon_blocks) < min_anchor {
+
+        crate::cell_report::Report::event(raw.id, "segment_gate", if rearrangement_chains.is_empty() { "METADATA_ONLY" } else { "YES" }, || format!("chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
+        let geometry = MapperEvidence {
+            segment_id: 0,
+            tid: raw.tid,
+            start: blocks.first().map_or(raw.pos, |x| x.0),
+            end: blocks.last().map_or(raw.pos, |x| x.1),
+            is_reverse: raw.is_reverse,
+            is_secondary: raw.is_secondary,
+            is_supplementary: raw.is_supplementary,
+            mapq: raw.mapq,
+            ref_blocks: blocks,
+        };
+        let mappings: Vec<_> = segment_ids
+            .into_iter()
+            .filter(|segment_id| {
+                index.segment(*segment_id).is_some_and(|segment| {
+                    segment.kind == SegmentKind::C || rearrangement_chains.contains(&segment.chain)
+                })
+            })
+            .map(|segment_id| MapperEvidence {
+                segment_id,
+                ..geometry.clone()
+            })
+            .collect();
+
+        let (mut r1, mut r2) = (None, None);
+        if !mappings.is_empty() {
+            let part = SequencePart {
+                bases: raw.bases,
+                qualities: raw.qualities,
+            };
+            if raw.is_last_in_template {
+                r2 = Some(part);
+            } else {
+                r1 = Some(part);
+            }
+        }
+        Some(BamFeatureEvidence {
+            id: raw.id,
+            r1,
+            r2,
+            umi: raw.umi,
+            mappings,
+            intronic_constant_segments,
+        })
+    }
+
+    fn aligned_blocks_from_cigar(start: u32, cigar: &[Cigar]) -> Vec<(u32, u32)> {
+        let mut ref_pos = start;
+        let mut out = Vec::new();
+        let mut block_start = None;
+        for c in cigar {
+            match *c {
+                Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) => {
+                    if block_start.is_none() {
+                        block_start = Some(ref_pos);
+                    }
+                    ref_pos = ref_pos.saturating_add(n);
+                }
+                Cigar::Del(n) => {
+                    if block_start.is_none() {
+                        block_start = Some(ref_pos);
+                    }
+                    ref_pos = ref_pos.saturating_add(n);
+                }
+                Cigar::RefSkip(n) => {
+                    if let Some(a) = block_start.take() {
+                        if a < ref_pos {
+                            out.push((a, ref_pos));
+                        }
+                    }
+                    ref_pos = ref_pos.saturating_add(n);
+                }
+                Cigar::Ins(_) | Cigar::SoftClip(_) | Cigar::HardClip(_) | Cigar::Pad(_) => {}
+            }
+        }
+        if let Some(a) = block_start {
+            if a < ref_pos {
+                out.push((a, ref_pos));
+            }
+        }
+        out
+    }
+
+    fn feature_has_rearrangement_segment(
+        feature: &BamFeatureEvidence,
+        index: &VdjIndex,
+        chain: Chain,
+    ) -> bool {
+        feature.mappings.iter().any(|mapping| {
+            index
+                .segment(mapping.segment_id)
+                .is_some_and(|segment| segment.chain == chain)
+        })
+    }
+
+    fn splice_supported_jc_links(
+        feature: &BamFeatureEvidence,
+        index: &VdjIndex,
+        chain: Chain,
+        min_anchor: u32,
+    ) -> Vec<(SegmentId, SegmentId)> {
+        let mut js = Vec::new();
+        let mut cs = Vec::new();
+        for mapping in &feature.mappings {
+            let Some(segment) = index.segment(mapping.segment_id) else {
+                continue;
+            };
+            if segment.chain != chain {
                 continue;
             }
-            let transcript_order_ok = match j.strand {
-                crate::index::Strand::Plus => ji < ci,
-                crate::index::Strand::Minus => ji > ci,
-            };
-            if transcript_order_ok {
-                return true;
+            match segment.kind {
+                SegmentKind::J => js.push(mapping.segment_id),
+                SegmentKind::C => cs.push(mapping.segment_id),
+                _ => {}
             }
         }
+
+        let Some(geometry) = feature.mappings.first() else {
+            return Vec::new();
+        };
+        if geometry.ref_blocks.len() < 2 {
+            return Vec::new();
+        }
+
+        let mut out = Vec::new();
+        for j in js {
+            let Some(jseg) = index.segment(j) else {
+                continue;
+            };
+            for &c in &cs {
+                let Some(cseg) = index.segment(c) else {
+                    continue;
+                };
+                if jseg.chromosome != cseg.chromosome || jseg.strand != cseg.strand {
+                    continue;
+                }
+                if RawCellEvidence::has_splice_bridge(geometry, jseg, cseg, min_anchor) {
+                    out.push((j, c));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
-    false
+
+    fn has_splice_bridge(
+        geometry: &MapperEvidence,
+        j: &crate::index::VdjSegment,
+        c: &crate::index::VdjSegment,
+        min_anchor: u32,
+    ) -> bool {
+        let block_overlap = |block: (u32, u32), exons: &[(u32, u32)]| -> u32 {
+            exons
+                .iter()
+                .map(|&(a, b)| block.1.min(b).saturating_sub(block.0.max(a)))
+                .sum()
+        };
+
+        for (ji, &jb) in geometry.ref_blocks.iter().enumerate() {
+            if block_overlap(jb, &j.exon_blocks) < min_anchor {
+                continue;
+            }
+            for (ci, &cb) in geometry.ref_blocks.iter().enumerate() {
+                if ji == ci || block_overlap(cb, &c.exon_blocks) < min_anchor {
+                    continue;
+                }
+                let transcript_order_ok = match j.strand {
+                    crate::index::Strand::Plus => ji < ci,
+                    crate::index::Strand::Minus => ji > ci,
+                };
+                if transcript_order_ok {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 #[cfg(test)]
@@ -1142,5 +1095,29 @@ mod terminal_quality_tests {
         assert_eq!(trimmed.bases, b"ACGTGCTAGCTCCC");
         assert_eq!(trimmed.bases.len(), trimmed.qualities.len());
         assert!(SequencePart::uniform(b"ACGTGCTAGCT", 255).trim_unreliable_ends().is_none());
+    }
+}
+
+#[cfg(test)]
+mod collector_contract_tests {
+    use super::*;
+    use scdata::DataCollector;
+
+    #[test]
+    fn raw_vdj_batches_merge_without_reference() {
+        let raw = |entry| RawBamFeatureEvidence {
+            id: EvidenceId { flush: 0, entry }, umi: None, tid: 0, pos: 0,
+            cigar: vec![Cigar::Match(1)], bases: vec![b'A'], qualities: vec![30],
+            is_last_in_template: false, is_reverse: false, is_secondary: false,
+            is_supplementary: false, mapq: 60,
+        };
+        let mut left = CellHash::<RawCellEvidence>::new();
+        let mut right = CellHash::<RawCellEvidence>::new();
+        left.entry_cell(1).or_default().records.push(raw(1));
+        right.entry_cell(1).or_default().records.push(raw(2));
+        right.entry_cell(2).or_default().records.push(raw(3));
+        DataCollector::merge(&mut left, right).unwrap();
+        assert_eq!(left.get_cell(&1).unwrap().records, vec![raw(1), raw(2)]);
+        assert_eq!(left.get_cell(&2).unwrap().records, vec![raw(3)]);
     }
 }

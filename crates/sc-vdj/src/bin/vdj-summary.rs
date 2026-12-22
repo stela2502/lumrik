@@ -3,7 +3,7 @@ mod evidence_report;
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use sc_vdj::{NelruneIdentityResolver, VdjIndex, VdjIndexBuilder, VdjRunner, VdjRunnerConfig};
+use sc_vdj::{NelruneIdentityResolver, VdjIndex, VdjIndexBuilder, VdjRunner};
 #[derive(Debug, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
 #[command(
@@ -57,9 +57,7 @@ fn main() -> Result<()> {
     };
     let mut runner = VdjRunner::new(
         index,
-        VdjRunnerConfig {
-            min_sequence_overlap: c.min_sequence_overlap,
-        },
+        c.min_sequence_overlap,
     );
     runner.read_bam(&c.bam, &NelruneIdentityResolver)?;
 

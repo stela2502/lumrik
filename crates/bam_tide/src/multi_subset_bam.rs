@@ -76,11 +76,12 @@ impl Subsetter {
     }
 
     pub fn process_record(&self, record: &Record, tag: &[u8; 2]) -> Option<usize> {
-        let tag_value = get_tag_value(record, tag)?;
+        let tag_value = Subsetter::get_tag_value(record, tag)?;
         self.tags.get(&tag_value).copied()
     }
 }
 
+impl Subsetter {
 fn get_tag_value(record: &Record, tag: &[u8; 2]) -> Option<String> {
     match record.aux(tag).ok()? {
         Aux::String(s) => Some(s.to_string()),
@@ -94,4 +95,5 @@ fn get_tag_value(record: &Record, tag: &[u8; 2]) -> Option<String> {
         Aux::Float(v) => Some(v.to_string()),
         _ => None,
     }
+}
 }

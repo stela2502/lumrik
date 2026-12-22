@@ -15,15 +15,12 @@ categories = ["data-structures", "science"]
 
 [dependencies]
 anyhow = "1.0.100"
-clap = "4.5.50"
 csv = "1.4.0"
 ndarray = "0.16.1"
 ordered-float = "5.1.0"
 rand = "0.9.2"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
-tempfile = "3.23.0"
 
 [dev-dependencies]
 tempfile = "3"
-clap = { version = "4", features = ["derive"] }

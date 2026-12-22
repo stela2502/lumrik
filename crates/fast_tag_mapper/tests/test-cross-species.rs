@@ -1,4 +1,4 @@
-use fast_tag_mapper::{FastTagMapper, MapStatus, HUMAN_SAMPLE_TAGS, MOUSE_SAMPLE_TAGS};
+use fast_tag_mapper::{FastMapper, MapStatus, HUMAN_SAMPLE_TAGS, MOUSE_SAMPLE_TAGS};
 use run_stats::RunStats;
 
 fn info() -> RunStats {
@@ -7,7 +7,7 @@ fn info() -> RunStats {
 
 #[test]
 fn mouse_mapper_accepts_mouse_and_rejects_human() {
-    let mapper = FastTagMapper::mouse_samples();
+    let mapper = FastMapper::mouse_samples();
 
     // Every mouse sample maps to itself.
     for (idx, seq) in MOUSE_SAMPLE_TAGS.iter().enumerate() {
@@ -36,7 +36,7 @@ fn mouse_mapper_accepts_mouse_and_rejects_human() {
 
 #[test]
 fn human_mapper_accepts_human_and_rejects_mouse() {
-    let mapper = FastTagMapper::human_samples();
+    let mapper = FastMapper::human_samples();
 
     // Every human sample maps to itself.
     for (idx, seq) in HUMAN_SAMPLE_TAGS.iter().enumerate() {
@@ -64,7 +64,7 @@ fn human_mapper_accepts_human_and_rejects_mouse() {
 }
 #[test]
 fn report_max_cross_species_vote_count() {
-    let mapper = FastTagMapper::mouse_samples();
+    let mapper = FastMapper::mouse_samples();
 
     let mut max_votes = 0;
 
@@ -85,7 +85,7 @@ fn report_max_cross_species_vote_count() {
 
 #[test]
 fn report_cross_species_vote_counts() {
-    let mapper = FastTagMapper::mouse_samples().with_min_hits(1);
+    let mapper = FastMapper::mouse_samples().with_min_hits(1);
 
     let mut max_hits = 0;
 

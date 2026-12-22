@@ -1,8 +1,9 @@
 //! An independent annotation + UMI matrix for newly observed splice isoforms.
+use gtf_splice_index::RefBlocks;
 use anyhow::{Result, Context};
 use std::io::{BufWriter, Write};
 use std::path::Path;
-use gtf_splice_index::{SpliceIndex, SpliceMatchMode, UmiTranscriptMatch, RefBlock, TranscriptPrior, TranscriptSnpSupport, MoleculeSnpEvidence, posterior_with_snp_evidence};
+use gtf_splice_index::{SpliceIndex, SpliceMatchMode, UmiTranscriptMatch, RefBlock, TranscriptPrior, TranscriptSnpSupport, MoleculeSnpEvidence};
 use std::collections::BTreeMap;
 use super::cli::QuantMode;
 use run_stats::RunStats;
@@ -12,26 +13,167 @@ use std::time::Instant;
 use scdata::{MatrixValueType, Scdata, GeneUmiHash, SnpUmiEvidence, ExonMask, TranscriptUmiEvidence, UmiCoverageRange};
 
 pub struct NewTranscriptData {
-    pub scdata: Scdata<SnpUmiEvidence>,
+    pub indexed: scdata::IndexedData<Scdata<SnpUmiEvidence>, SpliceIndex>,
     /// Raw gene-wide exon evidence, keyed by (cell, gene, UMI).
     /// Transcript assignment must happen only after collection.
     pub exon_evidence: Scdata<TranscriptUmiEvidence>,
-    pub gtf_splice_index: SpliceIndex,
     /// Genomic span supported by each novel-model UMI (0-based, half-open).
     supported_regions: HashMap<(u64, usize, u64), (u32, u32)>,
     /// Reference-compatible UMIs whose transcript identity is unresolved.
     /// These are not novel transcript features.
-    ambiguity: BTreeMap<(usize, Vec<usize>), AmbiguityGroup>,
+    ambiguity: BTreeMap<(usize, Vec<usize>), Vec<(u64, u64, SnpUmiEvidence)>>,
     posterior_rows: Vec<PosteriorRow>,
     ambiguity_gene_names: HashMap<usize, String>,
     ambiguity_transcript_names: HashMap<usize, String>,
 
 }
 
-// Use the same coordinate convention in production and in splice-event tests:
-// RefBlock is 0-based half-open; names use 1-based inclusive coordinates.
-fn skip_event_name(chr: &str, exon: RefBlock) -> String {
-    format!("skip_{chr}:{}-{}", exon.start + 1, exon.end)
+impl NewTranscriptData {
+    /// The only hot-path quantification operation: collect gene-wide evidence.
+    pub(crate) fn collect_gene_evidence(
+        &mut self,
+        job: &super::job::Job,
+        idx: &SpliceIndex,
+        exon_catalogs: &[gtf_splice_index::GeneExonCatalog],
+        gene_lengths: &[u64],
+        require_strand: bool,
+        report: &mut RunStats,
+        snps: SnpUmiEvidence,
+        coverage: &mut crate::summary_table::CoverageCounts,
+    ) {
+        let started = Instant::now();
+        let mut gene_ids = Vec::new();
+        for block in &job.spliced.blocks {
+            gene_ids.extend(
+                idx.overlapping_genes_with_bins(job.spliced.chr_id, block.start, block.end)
+                    .into_iter().map(|(_, gene_id)| gene_id),
+            );
+        }
+        gene_ids.sort_unstable();
+        gene_ids.dedup();
+        report.add_timer_duration("bam_tide/profile/gene_lookup", started.elapsed());
+        if gene_ids.is_empty() {
+            report.report("no hit");
+            return;
+        }
+        report.report("collect/gene_hit_reads");
+        for gene_id in gene_ids {
+            // A genomic overlap alone does not establish a strand-compatible gene.
+            // The gene has no strand field; its annotated transcripts do.
+            if require_strand
+                && !idx.genes[gene_id]
+                    .transcript_ids()
+                    .iter()
+                    .any(|&tx_id| {
+                        idx.transcripts[tx_id]
+                            .strand
+                            .is_compatible_with(job.spliced.strand)
+                    })
+            {
+                continue;
+            }
+            if let Some(catalog) = exon_catalogs.get(gene_id) {
+                let mask = catalog.observed_mask(&job.spliced);
+                if mask.count_ones() == 0 { continue; }
+                // Aligned blocks exclude genomic introns; do not retain read lengths in UMI evidence.
+                let aligned_bases = RefBlocks::overlap_total(&catalog.units, &job.spliced.blocks);
+                coverage.add(gene_id, gene_lengths[gene_id], aligned_bases);
+                report.report("collect/umi_observations");
+                let has_intron = mask.has_intronic_evidence();
+                if has_intron { report.report("collect/intron_observations"); }
+                if snps.snps.iter().any(|s| s.ref_reads > 0) {
+                    report.report("collect/snp_ref_observations");
+                }
+                if snps.snps.iter().any(|s| s.alt_reads > 0) {
+                    report.report("collect/snp_alt_observations");
+                }
+                let mut coverage = UmiCoverageRange::default();
+                let blocks: Vec<_> = job.spliced.blocks.iter().map(|b| (b.start, b.end)).collect();
+                coverage.observe_blocks(&blocks);
+                for &(donor, acceptor) in &job.spliced.junctions {
+                    coverage.observe_junction(donor, acceptor);
+                }
+                self.add_exon_evidence_with_coverage(gene_id, job.cell, job.umi,
+                    mask, snps.clone(), coverage);
+                report.report("bam_tide/profile/matched");
+            }
+        }
+    }
+
+    /// Represent one new splice junction as one event, regardless of how many
+    /// reference exons it bypasses. Only build a transcript on the first sighting.
+    #[allow(dead_code)] // Retained temporarily for legacy tests; no longer used by the hot path.
+    pub(crate) fn discover_novel(
+        &mut self,
+        idx: &SpliceIndex,
+        match_opts: &gtf_splice_index::MatchOptions,
+        job: &super::job::Job,
+        reference: &gtf_splice_index::Transcript,
+        report: &mut RunStats,
+    ) -> Option<usize> {
+        let exons = reference.exons();
+        if exons.is_empty() { return None; }
+
+        let known = reference.junctions();
+        let mut event = None;
+        // Avoid allocating a Vec of observed junctions on this hot path.
+        for pair in job.spliced.blocks.windows(2) {
+            let donor = pair[0].end;
+            let acceptor = pair[1].start;
+            if acceptor <= donor ||
+                acceptor - donor <= match_opts.allowed_intronic_gap_size ||
+                known.contains(&(donor, acceptor)) {
+                continue;
+            }
+            if event.replace((donor, acceptor)).is_some() {
+                return None; // Multiple novel junctions: not a single-event model.
+            }
+        }
+        let (donor, acceptor) = event?;
+        let chr_name = idx.chr_names.get(reference.chr_id)?;
+        let gene_name = idx.genes.get(reference.gene_id)?.primary_name()?;
+        // The junction is an event, not an isoform ID. Reuse either annotated
+        // effect variant before doing any exon reconstruction.
+        let base_name = format!("{gene_name}*{chr_name}:{donor}-{acceptor}*del");
+        let shifted_name = format!("{base_name}_frameshift");
+        if let Some(id) = self.indexed.index.novel_transcript_id(&base_name)
+            .or_else(|| self.indexed.index.novel_transcript_id(&shifted_name)) {
+            return Some(id);
+        }
+        let frameshift = reference.coding_bases_removed_by_junction(donor, acceptor)
+            .is_some_and(|removed| removed % 3 != 0);
+        let name = if frameshift { shifted_name } else { base_name };
+
+        // A splice boundary may lie inside an annotated exon. Reconstruct only
+        // the first model for this event; subsequent reads reuse its ID.
+        let left = exons.iter().position(|e| e.start < donor && donor <= e.end)?;
+        let right = exons.iter().position(|e| e.start <= acceptor && acceptor < e.end)?;
+        if right < left { return None; }
+        let mut revised = Vec::with_capacity(exons.len() + 1);
+        revised.extend_from_slice(&exons[..left]);
+        if exons[left].start < donor {
+            revised.push(RefBlock::new(exons[left].start, donor));
+        }
+        if acceptor < exons[right].end {
+            revised.push(RefBlock::new(acceptor, exons[right].end));
+        }
+        revised.extend_from_slice(&exons[right + 1..]);
+        if revised.is_empty() || revised == exons { return None; }
+
+        match self.indexed.index.insert_novel_transcript(
+            gene_name, &name, chr_name, reference.strand, &revised,
+        ) {
+            Ok(id) => { report.report("novel splice event"); Some(id) }
+            Err(err) => { eprintln!("[bam_tide] WARNING: novel splice event insertion: {err}"); None }
+        }
+    }
+
+
+    // Use the same coordinate convention in production and in splice-event tests:
+    // RefBlock is 0-based half-open; names use 1-based inclusive coordinates.
+    fn skip_event_name(chr: &str, exon: RefBlock) -> String {
+        format!("skip_{chr}:{}-{}", exon.start + 1, exon.end)
+    }
 }
 
 // Characterization helper: model only positively observed splice junctions.
@@ -54,11 +196,6 @@ fn reference_relative_event_candidates(
     (skipped, added)
 }
 
-#[derive(Clone, Debug, Default)]
-struct AmbiguityGroup {
-    molecules: Vec<(u64, u64, SnpUmiEvidence)>,
-}
-
 #[derive(Clone, Debug)]
 struct PosteriorRow {
     cell: u64,
@@ -69,77 +206,78 @@ struct PosteriorRow {
     snp_informed: bool,
 }
 
-/// Only molecules with exactly one structurally compatible reference transcript
-/// train priors and SNP associations. Ambiguous molecules never train themselves.
-/// Exons outside the observed window are unknown, not deletions.
-fn reference_posteriors(
-    reference: &SpliceIndex,
-    molecules: &[(u64, GeneUmiHash, TranscriptUmiEvidence)],
-) -> HashMap<(u64, usize, u64), Vec<(usize, f64, bool)>> {
-    let mut by_gene: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (idx, (_, key, _)) in molecules.iter().enumerate() {
-        by_gene.entry(key.0 as usize).or_default().push(idx);
-    }
-    let mut result = HashMap::new();
-    for (gene_id, indices) in by_gene {
-        let Some(gene) = reference.genes.get(gene_id) else { continue; };
-        let Some(catalog) = reference.gene_exon_catalog(gene_id) else { continue; };
-        let masks: Vec<_> = gene.transcript_ids().iter().filter_map(|&id| {
-            reference.transcripts.get(id).map(|tx| (id, catalog.transcript_mask(tx)))
-        }).collect();
-        if masks.is_empty() { continue; }
-        let mut counts: HashMap<usize, usize> = HashMap::new();
-        let mut snp_counts: HashMap<(usize, usize), (u64, u64)> = HashMap::new();
-        // First pass: structural evidence alone identifies training UMIs.
-        for &idx in &indices {
-            let (_, _, evidence) = &molecules[idx];
-            let candidates: Vec<_> = masks.iter().map(|(id, mask)| TranscriptPrior {
-                id: *id, exon_mask: mask, support: 0,
+impl NewTranscriptData {
+    /// Only molecules with exactly one structurally compatible reference transcript
+    /// train priors and SNP associations. Ambiguous molecules never train themselves.
+    /// Exons outside the observed window are unknown, not deletions.
+    fn reference_posteriors(
+        reference: &SpliceIndex,
+        molecules: &[(u64, GeneUmiHash, TranscriptUmiEvidence)],
+    ) -> HashMap<(u64, usize, u64), Vec<(usize, f64, bool)>> {
+        let mut by_gene: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (idx, (_, key, _)) in molecules.iter().enumerate() {
+            by_gene.entry(key.0 as usize).or_default().push(idx);
+        }
+        let mut result = HashMap::new();
+        for (gene_id, indices) in by_gene {
+            let Some(gene) = reference.genes.get(gene_id) else { continue; };
+            let Some(catalog) = reference.gene_exon_catalog(gene_id) else { continue; };
+            let masks: Vec<_> = gene.transcript_ids().iter().filter_map(|&id| {
+                reference.transcripts.get(id).map(|tx| (id, catalog.transcript_mask(tx)))
             }).collect();
-            let posterior = gtf_splice_index::posterior_for_partial_observation(
-                &catalog, &evidence.splice, &candidates, 1.0);
-            if posterior.len() != 1 { continue; }
-            let id = posterior[0].id;
-            *counts.entry(id).or_default() += 1;
-            for snp in &evidence.snps.snps {
-                let entry = snp_counts.entry((id, snp.snp_id as usize)).or_default();
-                match snp.ref_reads.cmp(&snp.alt_reads) {
-                    std::cmp::Ordering::Greater => entry.0 += 1,
-                    std::cmp::Ordering::Less => entry.1 += 1,
-                    std::cmp::Ordering::Equal => {},
+            if masks.is_empty() { continue; }
+            let mut counts: HashMap<usize, usize> = HashMap::new();
+            let mut snp_counts: HashMap<(usize, usize), (u64, u64)> = HashMap::new();
+            // First pass: structural evidence alone identifies training UMIs.
+            for &idx in &indices {
+                let (_, _, evidence) = &molecules[idx];
+                let candidates: Vec<_> = masks.iter().map(|(id, mask)| TranscriptPrior {
+                    id: *id, exon_mask: mask, support: 0,
+                }).collect();
+                let posterior = catalog.posterior_for_partial_observation(&evidence.splice, &candidates, 1.0);
+                if posterior.len() != 1 { continue; }
+                let id = posterior[0].id;
+                *counts.entry(id).or_default() += 1;
+                for snp in &evidence.snps.snps {
+                    let entry = snp_counts.entry((id, snp.snp_id as usize)).or_default();
+                    match snp.ref_reads.cmp(&snp.alt_reads) {
+                        std::cmp::Ordering::Greater => entry.0 += 1,
+                        std::cmp::Ordering::Less => entry.1 += 1,
+                        std::cmp::Ordering::Equal => {},
+                    }
                 }
             }
-        }
-        let candidates: Vec<_> = masks.iter().map(|(id, mask)| TranscriptPrior {
-            id: *id, exon_mask: mask, support: *counts.get(id).unwrap_or(&0),
-        }).collect();
-        let training: Vec<_> = snp_counts.into_iter().map(|((transcript_id, snp_id), (ref_molecules, alt_molecules))|
-            TranscriptSnpSupport { transcript_id, snp_id, ref_molecules, alt_molecules }).collect();
-        for &idx in &indices {
-            let (cell, key, evidence) = &molecules[idx];
-            let snps: Vec<_> = evidence.snps.snps.iter().map(|s| MoleculeSnpEvidence {
-                snp_id: s.snp_id as usize, ref_reads: s.ref_reads as u32, alt_reads: s.alt_reads as u32,
+            let candidates: Vec<_> = masks.iter().map(|(id, mask)| TranscriptPrior {
+                id: *id, exon_mask: mask, support: *counts.get(id).unwrap_or(&0),
             }).collect();
-            let structural = gtf_splice_index::posterior_for_partial_observation(
-                &catalog, &evidence.splice, &candidates, 1.0);
-            let posterior = posterior_with_snp_evidence(
-                &catalog, &evidence.splice, &candidates, 1.0, &snps, &training, 1.0);
-            if posterior.is_empty() { continue; }
-            let snp_informed = posterior.len() > 1 && posterior.iter().any(|p| structural.iter()
-                .find(|s| s.id == p.id).is_some_and(|s| (s.probability - p.probability).abs() > 1e-10));
-            result.insert((*cell, key.0 as usize, key.1), posterior.into_iter()
-                .map(|p| (p.id, p.probability, snp_informed)).collect());
+            let training: Vec<_> = snp_counts.into_iter().map(|((transcript_id, snp_id), (ref_molecules, alt_molecules))|
+                TranscriptSnpSupport { transcript_id, snp_id, ref_molecules, alt_molecules }).collect();
+            for &idx in &indices {
+                let (cell, key, evidence) = &molecules[idx];
+                let snps: Vec<_> = evidence.snps.snps.iter().map(|s| MoleculeSnpEvidence {
+                    snp_id: s.snp_id as usize, ref_reads: s.ref_reads as u32, alt_reads: s.alt_reads as u32,
+                }).collect();
+                let structural = catalog.posterior_for_partial_observation(&evidence.splice, &candidates, 1.0);
+                let posterior = catalog.posterior_with_snp_evidence(&evidence.splice, &candidates, 1.0, &snps, &training, 1.0);
+                if posterior.is_empty() { continue; }
+                let snp_informed = posterior.len() > 1 && posterior.iter().any(|p| structural.iter()
+                    .find(|s| s.id == p.id).is_some_and(|s| (s.probability - p.probability).abs() > 1e-10));
+                result.insert((*cell, key.0 as usize, key.1), posterior.into_iter()
+                    .map(|p| (p.id, p.probability, snp_informed)).collect());
+            }
         }
+        result
     }
-    result
 }
 
 impl NewTranscriptData {
     pub fn new(bin_width: u32) -> Self {
         Self {
-            scdata: Scdata::new_with_evidence(1, MatrixValueType::Integer),
+            indexed: scdata::IndexedData::new(
+                Scdata::new_with_evidence(1, MatrixValueType::Integer),
+                SpliceIndex::new(bin_width).with_match_mode(SpliceMatchMode::Transcript),
+            ),
             exon_evidence: Scdata::new_with_evidence(1, MatrixValueType::Integer),
-            gtf_splice_index: SpliceIndex::new(bin_width).with_match_mode(SpliceMatchMode::Transcript),
             supported_regions: HashMap::new(),
             ambiguity: BTreeMap::new(),
             posterior_rows: Vec::new(),
@@ -149,7 +287,7 @@ impl NewTranscriptData {
     }
 
     pub fn add_molecule(&mut self, transcript_id: usize, cell: u64, umi: u64, evidence: SnpUmiEvidence) {
-        self.scdata.try_insert_evidence(&cell, GeneUmiHash(transcript_id as u64, umi), evidence);
+        self.indexed.data.try_insert_evidence(&cell, GeneUmiHash(transcript_id as u64, umi), evidence);
     }
 
     pub fn add_exon_evidence(&mut self, gene_id: usize, cell: u64, umi: u64, mask: ExonMask, snps: SnpUmiEvidence) {
@@ -208,7 +346,7 @@ impl NewTranscriptData {
 
         // A deterministic two-pass empirical-Bayes model, trained only on
         // structurally unambiguous, deduplicated UMIs.
-        let bayes = if transcript_mode { reference_posteriors(reference, &molecules) }
+        let bayes = if transcript_mode { NewTranscriptData::reference_posteriors(reference, &molecules) }
                     else { HashMap::new() };
         let mut deferred = Vec::new();
         // Ambiguity groups are registered serially after parallel accumulation.
@@ -264,11 +402,7 @@ impl NewTranscriptData {
                             None => None,
                         }
                     } else {
-                        let intronic = match &evidence.splice {
-                            ExonMask::Small(bits) => bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0,
-                            ExonMask::Large(words) => words.iter().any(|bits|
-                                bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0),
-                        };
+                        let intronic = evidence.splice.has_intronic_evidence();
                         Some(if intronic { UmiTranscriptMatch::Intronic }
                              else { UmiTranscriptMatch::Reference(gene_id) })
                     };
@@ -356,8 +490,8 @@ impl NewTranscriptData {
                     let chr = &reference.chr_names[template.chr_id];
                     // Find the closest reference over the observed interval.
                     // Missing terminal exons are not deletions in poly(A) data.
-                    let observed_first = blocks.first().unwrap().start;
-                    let observed_last = blocks.last().unwrap().end;
+
+
                     let mut closest: Option<(usize, usize)> = None;
                     for &candidate_id in gene.transcript_ids() {
                         let Some(candidate) = reference.transcripts.get(candidate_id) else { continue; };
@@ -387,7 +521,7 @@ impl NewTranscriptData {
                         .filter(|exon| !blocks.iter().any(|b| b.overlaps(*exon)))
                         .collect();
                     for exon in &skipped {
-                        events.push(skip_event_name(chr, *exon));
+                        events.push(NewTranscriptData::skip_event_name(chr, *exon));
                         if let Some(removed) = closest_tx.coding_bases_removed_by_junction(exon.start, exon.end) {
                             missing_coding_bases += removed;
                             has_missing_cds |= removed > 0;
@@ -429,7 +563,7 @@ impl NewTranscriptData {
                     // IDs describe the biological structural change, never a hash.
                     // insert_novel_transcript validates that an existing name has
                     // identical exon coordinates; incompatible collisions are rejected.
-                    let id = match self.gtf_splice_index.insert_novel_transcript(
+                    let id = match self.indexed.index.insert_novel_transcript(
                         gene_name, &name, chr, closest_tx.strand, &model_blocks) {
                         Ok(id) => id,
                         Err(err) if err.to_string().contains("conflicting novel transcript identity") => {
@@ -441,19 +575,11 @@ impl NewTranscriptData {
                                     // Columns are gene-wide exon *units*, not transcript exon numbers.
                                     // Annotations use '-' for a shared observed unit, '1' for an
                                     // annotated but unobserved unit, and '0' otherwise.
-                                    let present = |m: &ExonMask, i: usize| -> bool {
-                                        let bit = 2 * i;
-                                        match m {
-                                            ExonMask::Small(v) => bit < 64 && (v & (1u64 << bit)) != 0,
-                                            ExonMask::Large(v) => v.get(bit / 64)
-                                                .is_some_and(|w| (w & (1u64 << (bit % 64))) != 0),
-                                        }
-                                    };
                                     let columns = catalog.units.len();
                                     let format_row = |m: &ExonMask, annotation: bool| -> String {
                                         (0..columns).map(|i| {
-                                            let observed = present(&mask, i);
-                                            let set = present(m, i);
+                                            let observed = mask.is_set(2 * i);
+                                            let set = m.is_set(2 * i);
                                             if annotation && observed && set { '-' }
                                             else if annotation && observed && !set { '<' }
                                             else if set { '1' } else { '0' }
@@ -530,7 +656,7 @@ impl NewTranscriptData {
                     reference.transcript_name(id).unwrap_or("NA").to_owned());
             }
             let group = self.ambiguity.entry((gene_id, members)).or_default();
-            group.molecules.push((cell, umi, snps));
+            group.push((cell, umi, snps));
             let gene_name = reference.genes[gene_id].primary_name().unwrap_or("NA");
             for &(id, probability, snp_informed) in p {
                 let candidate = reference.transcript_name(id).unwrap_or("NA").to_owned();
@@ -563,16 +689,16 @@ impl NewTranscriptData {
     /// Export novel isoforms and per-molecule SNP support without changing normal SNP output.
     pub fn write_reports(&mut self, output: impl AsRef<Path>) -> Result<()> {
         let output = output.as_ref();
-        if self.gtf_splice_index.transcripts.is_empty() && self.ambiguity.is_empty() { return Ok(()); }
+        if self.indexed.index.transcripts.is_empty() && self.ambiguity.is_empty() { return Ok(()); }
         std::fs::create_dir_all(output)?;
         let gtf_path = output.join("new_transcripts.gtf");
         let mut gtf = BufWriter::new(std::fs::File::create(&gtf_path)
             .with_context(|| format!("creating {}", gtf_path.display()))?);
-        for tx in &self.gtf_splice_index.transcripts {
-            let gene = &self.gtf_splice_index.genes[tx.gene_id];
+        for tx in &self.indexed.index.transcripts {
+            let gene = &self.indexed.index.genes[tx.gene_id];
             let gene_name = gene.primary_name().unwrap_or("NA");
             let name = tx.primary_name().unwrap_or("NA");
-            let chr = &self.gtf_splice_index.chr_names[tx.chr_id];
+            let chr = &self.indexed.index.chr_names[tx.chr_id];
             let strand = match tx.strand {
                 gtf_splice_index::Strand::Plus => "+",
                 gtf_splice_index::Strand::Minus => "-",
@@ -587,9 +713,9 @@ impl NewTranscriptData {
         let mut support = BufWriter::new(std::fs::File::create(&support_path)?);
         writeln!(support, "cell_id\ttranscript_id\tumi\tchromosome\tstart\tend")?;
         for (&(cell, tx_id, umi), &(start, end)) in &self.supported_regions {
-            if let Some(tx) = self.gtf_splice_index.transcripts.get(tx_id) {
+            if let Some(tx) = self.indexed.index.transcripts.get(tx_id) {
                 let name = tx.primary_name().unwrap_or("NA");
-                let chr = &self.gtf_splice_index.chr_names[tx.chr_id];
+                let chr = &self.indexed.index.chr_names[tx.chr_id];
                 writeln!(support, "{cell}\t{name}\t{umi}\t{chr}\t{}\t{end}", start + 1)?;
             }
         }
@@ -597,9 +723,9 @@ impl NewTranscriptData {
         let mut detail = BufWriter::new(std::fs::File::create(&detail_path)?);
         writeln!(detail, "cell_id\ttranscript_id\tumi\tsnp_id\tref_reads\talt_reads")?;
         let mut write_error = None;
-        self.scdata.for_each_umi(|cell, feature_umi, evidence| {
+        self.indexed.data.for_each_umi(|cell, feature_umi, evidence| {
             if write_error.is_some() { return; }
-            let name = self.gtf_splice_index.transcripts
+            let name = self.indexed.index.transcripts
                 .get(feature_umi.0 as usize)
                 .and_then(|tx| tx.primary_name()).unwrap_or("NA");
             if evidence.snps.is_empty() {
@@ -622,7 +748,7 @@ impl NewTranscriptData {
             let gene = self.ambiguity_gene_names.get(gene_id).map_or("NA", String::as_str);
             let label = members.iter().map(|id| self.ambiguity_transcript_names.get(id)
                 .map_or("NA", String::as_str)).collect::<Vec<_>>().join(",");
-            for (cell, umi, evidence) in &group.molecules {
+            for (cell, umi, evidence) in group {
                 if evidence.snps.is_empty() {
                     writeln!(ambiguity_file, "{cell}\t{gene}\t{umi}\t{label}\tNA\t0\t0")?;
                 } else {
@@ -665,7 +791,7 @@ impl NewTranscriptData {
         // Keep the per-UMI SNP report above independent from the ordinary
         // transcript-by-cell UMI matrix. Export every observed novel-transcript
         // cell, without applying the normal GEX cell-calling threshold.
-        let feature_index = self.gtf_splice_index.feature_index();
+        let feature_index = self.indexed.index.feature_index();
         let mut posterior_file = BufWriter::new(std::fs::File::create(output.join("transcript_bayesian_posteriors.tsv"))?);
         writeln!(posterior_file, "cell_id\tgene\tumi\ttranscript\tposterior_probability\tsnp_informed")?;
         for row in &self.posterior_rows {
@@ -673,10 +799,10 @@ impl NewTranscriptData {
                 row.cell, row.gene, row.umi, row.candidate, row.probability, row.snp_informed)?;
         }
 
-        let cells = self.scdata.cell_ids();
-        self.scdata.finalize_for_cells(&cells, &feature_index);
+        let cells = self.indexed.data.cell_ids();
+        self.indexed.data.finalize_for_cells(&cells, &feature_index);
         let matrix_dir = output.join("new_transcripts_mtx");
-        let summary = self.scdata.write_sparse(&matrix_dir, &feature_index)
+        let summary = self.indexed.data.write_sparse(&matrix_dir, &feature_index)
             .map_err(anyhow::Error::msg)
             .with_context(|| format!("writing novel transcript matrix to {}", matrix_dir.display()))?;
         eprintln!("[bam_tide] {summary}");
@@ -684,25 +810,15 @@ impl NewTranscriptData {
     }
 
     /// Index first, then rewrite the source matrix in place, then deduplicate UMIs.
-    pub fn merge(&mut self, mut source: Self) -> Result<()> {
+    pub fn merge(&mut self, source: Self) -> Result<()> {
         self.exon_evidence.merge_single_thread(source.exon_evidence);
         for (key, group) in source.ambiguity {
-            self.ambiguity.entry(key).or_default().molecules.extend(group.molecules);
+            self.ambiguity.entry(key).or_default().extend(group);
         }
         self.posterior_rows.extend(source.posterior_rows);
         self.ambiguity_gene_names.extend(source.ambiguity_gene_names);
         self.ambiguity_transcript_names.extend(source.ambiguity_transcript_names);
-        let mapping = self.gtf_splice_index.merge_novel_transcripts(&source.gtf_splice_index)?;
-        // The index intentionally omits conflicting source IDs. Remove their
-        // molecule evidence before remapping so no UMI is assigned to a wrong model.
-        let observed = source.scdata.observed_feature_ids();
-        let rejected: Vec<_> = observed.iter().filter(|id| !mapping.contains_key(id)).copied().collect();
-        if !rejected.is_empty() {
-            eprintln!("[bam_tide] WARNING: excluding {} conflicting novel-transcript features from shard", rejected.len());
-            source.scdata.retain_features(&mapping.keys().copied().collect());
-        }
-        source.scdata.remap_feature_ids(&mapping).map_err(anyhow::Error::msg)?;
-        self.scdata.merge_single_thread(source.scdata);
+        let (mapping, ()) = self.indexed.merge_with_mapping(source.indexed)?;
         for ((cell, tx_id, umi), (start, end)) in source.supported_regions {
             let Some(&mapped_id) = mapping.get(&(tx_id as u64)) else { continue; };
             let mapped_id = mapped_id as usize;
@@ -844,7 +960,7 @@ mod nasty_novel_event_characterization_tests {
         let (skipped, added) = reference_relative_event_candidates(&parent, &observed, &[(junction.start, junction.end)]);
         assert_eq!(skipped, vec![b(200, 250)]);
         assert!(junction.contains(skipped[0]));
-        assert_eq!(skip_event_name("chr17", skipped[0]), "skip_chr17:201-250");
+        assert_eq!(NewTranscriptData::skip_event_name("chr17", skipped[0]), "skip_chr17:201-250");
         assert!(added.is_empty());
     }
 }

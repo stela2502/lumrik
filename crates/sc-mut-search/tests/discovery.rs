@@ -37,3 +37,26 @@ fn discovers_selected_targets_without_sample_quantification() {
     ]);
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn synthetic_bulk_selected_sample_discovery() {
+    let scratch = Scratch(std::env::temp_dir().join(format!("sc-mut-bulk-{}", std::process::id())));
+    sc_simulate::FixtureArgs::generate_bulk(&scratch.0).unwrap();
+    for threads in ["1", "4"] {
+        let vcf = scratch.0.join(format!("discovered-{threads}.vcf"));
+        let output = Command::new(env!("CARGO_BIN_EXE_sc-mut-search"))
+            .args(["discover", "--bam"]).arg(scratch.0.join("treated.sam"))
+            .arg("--reference").arg(scratch.0.join("genome.fa"))
+            .args(["--threads", threads, "--batch-size", "12", "--substitutions", "C:T,G:A", "--out"])
+            .arg(&vcf).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let mut reader = bcf::Reader::from_path(&vcf).unwrap();
+        let actual: Vec<_> = reader.records().map(|record| {
+            let record = record.unwrap();
+            assert_eq!(record.rid(), Some(0));
+            let alleles = record.alleles();
+            (record.pos()+1, alleles[0][0], alleles[1][0])
+        }).collect();
+        assert_eq!(actual, vec![(500, b'C', b'T')]);
+    }
+}

@@ -1,5 +1,5 @@
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReviewStatus {
     SwissProt,
     Trembl,
@@ -83,7 +83,7 @@ impl std::str::FromStr for ProteinFeatureKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProteinFeature {
     pub kind: ProteinFeatureKind,
     /// Protein coordinates, 0-based half-open. None when UCSC did not provide
@@ -122,10 +122,10 @@ impl Identifiable for Protein {
 impl Plottable for ProteinFeature {
     fn axis(&self) -> Axis { Axis::Proteomic }
 
-    fn blocks(&self) -> Vec<RefBlock> {
+    fn blocks(&self) -> RefBlocks {
         self.protein_range
             .filter(|(start, end)| start < end)
-            .map(|(start, end)| vec![RefBlock::new(start, end)])
+            .map(|(start, end)| RefBlocks::from(vec![(start, end)]))
             .unwrap_or_default()
     }
 }
@@ -225,13 +225,13 @@ pub struct FeatureEvaluation {
 
 impl FeatureEvaluation {
     pub fn precision(&self) -> f64 {
-        ratio(self.true_positive, self.true_positive + self.false_positive)
+        FeatureEvaluation::ratio(self.true_positive, self.true_positive + self.false_positive)
     }
     pub fn recall(&self) -> f64 {
-        ratio(self.true_positive, self.true_positive + self.false_negative)
+        FeatureEvaluation::ratio(self.true_positive, self.true_positive + self.false_negative)
     }
     pub fn specificity(&self) -> f64 {
-        ratio(self.true_negative, self.true_negative + self.false_positive)
+        FeatureEvaluation::ratio(self.true_negative, self.true_negative + self.false_positive)
     }
     pub fn f1(&self) -> f64 {
         let p = self.precision();
@@ -243,7 +243,7 @@ impl FeatureEvaluation {
         }
     }
     pub fn segment_recall(&self) -> f64 {
-        ratio(self.recovered_segments, self.truth_segments)
+        FeatureEvaluation::ratio(self.recovered_segments, self.truth_segments)
     }
 }
 
@@ -597,7 +597,7 @@ pub struct CtcfAnchor {
 
 impl Plottable for CtcfAnchor {
     fn axis(&self) -> Axis { Axis::Genomic }
-    fn blocks(&self) -> Vec<RefBlock> { vec![self.region] }
+    fn blocks(&self) -> RefBlocks { vec![self.region].into() }
 }
 
 /// The interval between two adjacent candidate CTCF anchors. This is a
@@ -613,7 +613,7 @@ pub struct CtcfDomain {
 
 impl Plottable for CtcfDomain {
     fn axis(&self) -> Axis { Axis::Genomic }
-    fn blocks(&self) -> Vec<RefBlock> { vec![self.region] }
+    fn blocks(&self) -> RefBlocks { vec![self.region].into() }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -637,7 +637,7 @@ pub struct ExperimentalLoopAnchor {
 
 impl Plottable for ExperimentalLoopAnchor {
     fn axis(&self) -> Axis { Axis::Genomic }
-    fn blocks(&self) -> Vec<RefBlock> { vec![self.region] }
+    fn blocks(&self) -> RefBlocks { vec![self.region].into() }
 }
 
 /// A loop observed in one or more independent experiments. Endpoints are the
@@ -675,7 +675,7 @@ pub struct ProteinBindingRegion {
 
 impl Plottable for ProteinBindingRegion {
     fn axis(&self) -> Axis { Axis::Genomic }
-    fn blocks(&self) -> Vec<RefBlock> { vec![self.region] }
+    fn blocks(&self) -> RefBlocks { vec![self.region].into() }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -742,8 +742,8 @@ impl Identifiable for ChromatinElement {
 
 impl Plottable for ChromatinElement {
     fn axis(&self) -> Axis { Axis::Genomic }
-    fn blocks(&self) -> Vec<RefBlock> {
-        if self.blocks.is_empty() { vec![self.region] } else { self.blocks.clone() }
+    fn blocks(&self) -> RefBlocks {
+        if self.blocks.is_empty() { vec![self.region].into() } else { self.blocks.clone().into() }
     }
 }
 
@@ -809,7 +809,10 @@ pub struct Ommverse {
     pub assembly: String,
     pub source_root: PathBuf,
     pub genome_twobit: PathBuf,
-    #[serde(with = "gtf_splice_index::index::compact_storage")]
+    #[serde(
+        serialize_with = "SpliceIndex::serialize_compact",
+        deserialize_with = "SpliceIndex::deserialize_compact"
+    )]
     pub splice: SpliceIndex,
     pub proteins: Vec<Protein>,
     /// Protein annotations normalized into spliced genomic coordinates.

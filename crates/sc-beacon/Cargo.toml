@@ -7,6 +7,7 @@ description = "Identifies genuine cellular feature signals relative to experimen
 repository = "https://github.com/stela2502/lumrik"
 
 [dependencies]
+lumrik_math = { path = "../lumrik_math" }
 anyhow = "1"
 clap = { workspace = true }
 lumrik_clap = { path = "../lumrik_clap" }

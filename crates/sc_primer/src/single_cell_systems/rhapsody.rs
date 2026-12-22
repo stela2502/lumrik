@@ -20,6 +20,7 @@ const BD_V2_VDJ_LINKER_2: &[u8; 4] = b"CCAC";
 const BD_V2_VDJ_LINKERS: &[u8; 8] = b"AATGCCAC";
 const BD_V2_MAX_LINKER_MISMATCHES: u32 = 2;
 
+impl RhapsodyWhitelist {
 fn nearest_hamming(query: &[u8], whitelist: &[&'static [u8; 9]]) -> u32 {
     whitelist
         .iter()
@@ -32,6 +33,7 @@ fn nearest_hamming(query: &[u8], whitelist: &[&'static [u8; 9]]) -> u32 {
         })
         .min()
         .unwrap_or(query.len() as u32)
+}
 }
 
 pub struct BdCoords {
@@ -134,9 +136,7 @@ pub struct RhapsodyWhitelist {
     c2_exact: HashMap<Vec<u8>, u64>,
     c3_exact: HashMap<Vec<u8>, u64>,
 
-    c1_fuzzy: WhitelistHash<9>,
-    c2_fuzzy: WhitelistHash<9>,
-    c3_fuzzy: WhitelistHash<9>,
+    fuzzy: [WhitelistHash<9>; 3],
 }
 
 impl BdCellVersion {
@@ -236,12 +236,10 @@ impl RhapsodyWhitelist {
             c2_exact: Self::make_map(c2s),
             c3_exact: Self::make_map(c3s),
 
-            c1_fuzzy: WhitelistHash::<9>::from_sequences(c1s, 1)
-                .expect("builtin C1 whitelist must encode"),
-            c2_fuzzy: WhitelistHash::<9>::from_sequences(c2s, 1)
-                .expect("builtin C2 whitelist must encode"),
-            c3_fuzzy: WhitelistHash::<9>::from_sequences(c3s, 1)
-                .expect("builtin C3 whitelist must encode"),
+            fuzzy: [c1s, c2s, c3s].map(|seqs| {
+                WhitelistHash::<9>::from_sequences(seqs, 1)
+                    .expect("builtin BD whitelist must encode")
+            }),
         }
     }
 
@@ -472,19 +470,19 @@ impl RhapsodyWhitelist {
                 continue;
             }
 
-            if self.index_c1_unique(c1).is_none() {
+            if self.index_block_unique(0, c1).is_none() {
                 whitelist_reason = Some(
                     "BD_CELL: C1 unique-nearest whitelist assignment was ambiguous".to_string(),
                 );
                 continue;
             }
-            if self.index_c2_unique(c2).is_none() {
+            if self.index_block_unique(1, c2).is_none() {
                 whitelist_reason = Some(
                     "BD_CELL: C2 unique-nearest whitelist assignment was ambiguous".to_string(),
                 );
                 continue;
             }
-            if self.index_c3_unique(c3).is_none() {
+            if self.index_block_unique(2, c3).is_none() {
                 whitelist_reason = Some(
                     "BD_CELL: C3 unique-nearest whitelist assignment was ambiguous".to_string(),
                 );
@@ -588,9 +586,9 @@ impl RhapsodyWhitelist {
 
             let profile = BdMismatchProfile {
                 shift,
-                c1_mismatches: nearest_hamming(&seq[coords.c1.0..coords.c1.1], &self.c1),
-                c2_mismatches: nearest_hamming(&seq[coords.c2.0..coords.c2.1], &self.c2),
-                c3_mismatches: nearest_hamming(&seq[coords.c3.0..coords.c3.1], &self.c3),
+                c1_mismatches: RhapsodyWhitelist::nearest_hamming(&seq[coords.c1.0..coords.c1.1], &self.c1),
+                c2_mismatches: RhapsodyWhitelist::nearest_hamming(&seq[coords.c2.0..coords.c2.1], &self.c2),
+                c3_mismatches: RhapsodyWhitelist::nearest_hamming(&seq[coords.c3.0..coords.c3.1], &self.c3),
             };
 
             if best.is_none_or(|current: BdMismatchProfile| {
@@ -686,11 +684,11 @@ impl RhapsodyWhitelist {
         }
 
         let (c1_idx, c1_mismatches) =
-            Self::index_block_unique_onehot(packed.window::<9>(coords.c1.0).ok()?, &self.c1_fuzzy)?;
+            Self::index_block_unique_onehot(packed.window::<9>(coords.c1.0).ok()?, &self.fuzzy[0])?;
         let (c2_idx, c2_mismatches) =
-            Self::index_block_unique_onehot(packed.window::<9>(coords.c2.0).ok()?, &self.c2_fuzzy)?;
+            Self::index_block_unique_onehot(packed.window::<9>(coords.c2.0).ok()?, &self.fuzzy[1])?;
         let (c3_idx, c3_mismatches) =
-            Self::index_block_unique_onehot(packed.window::<9>(coords.c3.0).ok()?, &self.c3_fuzzy)?;
+            Self::index_block_unique_onehot(packed.window::<9>(coords.c3.0).ok()?, &self.fuzzy[2])?;
 
         let mut linker_signature = [0u8; 8];
         linker_signature[..4].copy_from_slice(seq.get(coords.c1.1..coords.c2.0)?);
@@ -780,15 +778,15 @@ impl RhapsodyWhitelist {
                     return None;
                 }
                 (
-                    self.index_c1_unique(&seq[coords.c1.0..coords.c1.1])?,
-                    self.index_c2_unique(&seq[coords.c2.0..coords.c2.1])?,
-                    self.index_c3_unique(&seq[coords.c3.0..coords.c3.1])?,
+                    self.index_block_unique(0, &seq[coords.c1.0..coords.c1.1])?,
+                    self.index_block_unique(1, &seq[coords.c2.0..coords.c2.1])?,
+                    self.index_block_unique(2, &seq[coords.c3.0..coords.c3.1])?,
                 )
             }
             BdCellVersion::V1 => (
-                self.index_c1(&seq[coords.c1.0..coords.c1.1])?,
-                self.index_c2(&seq[coords.c2.0..coords.c2.1])?,
-                self.index_c3(&seq[coords.c3.0..coords.c3.1])?,
+                self.index_block(0, &seq[coords.c1.0..coords.c1.1])?,
+                self.index_block(1, &seq[coords.c2.0..coords.c2.1])?,
+                self.index_block(2, &seq[coords.c3.0..coords.c3.1])?,
             ),
         };
 
@@ -853,47 +851,16 @@ impl RhapsodyWhitelist {
         c1 * self.block_size * self.block_size + c2 * self.block_size + c3 + 1
     }
 
-    #[inline]
-    fn index_block_slow(seq: &[u8], fuzzy: &WhitelistHash<9>, max_mismatches: u32) -> Option<u64> {
-        // The terminal 4-base keys only select a small whitelist candidate set.
-        // The complete 9-base OneHot comparison still decides the unique best
-        // hit, so this preserves correction semantics without scanning all 384
-        // entries after every non-exact barcode block.
-        let (idx, _dist) = fuzzy.best_match(seq, max_mismatches)?;
-        Some(idx as u64)
-    }
-
-    pub fn index_c1(&self, seq: &[u8]) -> Option<u64> {
-        Self::index_block_slow(seq, &self.c1_fuzzy, 1)
-    }
-
-    pub fn index_c2(&self, seq: &[u8]) -> Option<u64> {
-        Self::index_block_slow(seq, &self.c2_fuzzy, 1)
-    }
-
-    pub fn index_c3(&self, seq: &[u8]) -> Option<u64> {
-        Self::index_block_slow(seq, &self.c3_fuzzy, 1)
-    }
-
-    #[inline]
-    fn index_block_unique(seq: &[u8], whitelist: &WhitelistHash<9>) -> Option<u64> {
-        let (idx, _dist) = whitelist.unique_nearest(seq)?;
+    /// Match a zero-based barcode block with at most one mismatch.
+    pub fn index_block(&self, block: usize, seq: &[u8]) -> Option<u64> {
+        let (idx, _) = self.fuzzy.get(block)?.best_match(seq, 1)?;
         Some(idx as u64)
     }
 
     #[inline]
-    fn index_c1_unique(&self, seq: &[u8]) -> Option<u64> {
-        Self::index_block_unique(seq, &self.c1_fuzzy)
-    }
-
-    #[inline]
-    fn index_c2_unique(&self, seq: &[u8]) -> Option<u64> {
-        Self::index_block_unique(seq, &self.c2_fuzzy)
-    }
-
-    #[inline]
-    fn index_c3_unique(&self, seq: &[u8]) -> Option<u64> {
-        Self::index_block_unique(seq, &self.c3_fuzzy)
+    fn index_block_unique(&self, block: usize, seq: &[u8]) -> Option<u64> {
+        let (idx, _) = self.fuzzy.get(block)?.unique_nearest(seq)?;
+        Some(idx as u64)
     }
 
     #[inline]

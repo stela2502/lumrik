@@ -15,6 +15,7 @@ struct Node {
     features: Vec<String>,
 }
 
+impl Ommverse {
 fn open_text(path: &Path) -> Result<Box<dyn BufRead>> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     if path.extension().is_some_and(|x| x == "gz") {
@@ -23,14 +24,18 @@ fn open_text(path: &Path) -> Result<Box<dyn BufRead>> {
         Ok(Box::new(BufReader::new(file)))
     }
 }
+}
 
+impl Ommverse {
 fn embedded_ensp(string_id: &str) -> &str {
     string_id
         .split_once('.')
         .map(|(_, id)| id)
         .unwrap_or(string_id)
 }
+}
 
+impl Ommverse {
 fn feature_vector(omm: &Ommverse, protein_id: usize) -> Vec<String> {
     let mut features = omm.proteins[protein_id]
         .features
@@ -42,7 +47,9 @@ fn feature_vector(omm: &Ommverse, protein_id: usize) -> Vec<String> {
     features.dedup();
     features
 }
+}
 
+impl Ommverse {
 fn protein_gene(omm: &Ommverse, protein_id: usize) -> Option<GeneId> {
     let protein = omm.proteins.get(protein_id)?;
     let mut genes = protein
@@ -54,7 +61,9 @@ fn protein_gene(omm: &Ommverse, protein_id: usize) -> Option<GeneId> {
     genes.dedup();
     (genes.len() == 1).then_some(genes[0])
 }
+}
 
+impl Ommverse {
 pub fn probe_string(index: &Path, info: &Path, links: &Path, out: &Path) -> Result<()> {
     eprintln!("[ommverse] loading Ommverse reference for STRING probe...");
     let omm = Ommverse::load(index)?;
@@ -66,7 +75,7 @@ pub fn probe_string(index: &Path, info: &Path, links: &Path, out: &Path) -> Resu
     let mut unresolved = 0usize;
     let mut multi_gene = 0usize;
 
-    for line in open_text(info)?.lines() {
+    for line in Ommverse::open_text(info)?.lines() {
         let line = line?;
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
@@ -75,12 +84,12 @@ pub fn probe_string(index: &Path, info: &Path, links: &Path, out: &Path) -> Resu
         let Some(string_id) = line.split_whitespace().next() else {
             continue;
         };
-        let ensp = embedded_ensp(string_id);
+        let ensp = Ommverse::embedded_ensp(string_id);
         let Some(protein_id) = omm.protein_id(ensp) else {
             unresolved += 1;
             continue;
         };
-        let Some(gene_id) = protein_gene(&omm, protein_id) else {
+        let Some(gene_id) = Ommverse::protein_gene(&omm, protein_id) else {
             multi_gene += 1;
             continue;
         };
@@ -89,7 +98,7 @@ pub fn probe_string(index: &Path, info: &Path, links: &Path, out: &Path) -> Resu
             Node {
                 protein_id,
                 gene_id,
-                features: feature_vector(&omm, protein_id),
+                features: Ommverse::feature_vector(&omm, protein_id),
             },
         );
         resolved += 1;
@@ -130,7 +139,7 @@ pub fn probe_string(index: &Path, info: &Path, links: &Path, out: &Path) -> Resu
     let mut partners: HashMap<String, BTreeSet<GeneId>> = HashMap::new();
     let mut link_records = 0usize;
     let mut resolved_links = 0usize;
-    for line in open_text(links)?.lines() {
+    for line in Ommverse::open_text(links)?.lines() {
         let line = line?;
         if line.starts_with("protein1 ") || line.trim().is_empty() {
             continue;
@@ -216,4 +225,5 @@ pub fn probe_string(index: &Path, info: &Path, links: &Path, out: &Path) -> Resu
     );
     eprintln!("[ommverse] report: {}", out.display());
     Ok(())
+}
 }

@@ -1,5 +1,5 @@
 //! Shared, organism-independent IMGT/GENE-DB acquisition.
-use super::{ProviderSpec, ResourceSpec, download, resolved};
+use super::{ProviderSpec, ResourceSpec, ResolvedSource, SourceManifest};
 use std::path::Path;
 
 const BASE: &str = "https://www.imgt.org/download/GENE-DB";
@@ -10,7 +10,8 @@ const FILES: &[(&str, &str, &str)] = &[
     ("imgt_germline_nt", "IMGTGENEDB-ReferenceSequences.fasta-nt-WithoutGaps-F+ORF+allP", "fasta"),
 ];
 
-pub(super) fn fetch(cache_root: &Path) -> (Vec<ResourceSpec>, Vec<String>) {
+impl SourceManifest {
+    pub(super) fn fetch_imgt(cache_root: &Path) -> (Vec<ResourceSpec>, Vec<String>) {
     // Shared across assemblies, even if the caller uses a relative cache path.
     let root = cache_root.join("IMGT").join("GENE-DB");
     let mut resources = Vec::new();
@@ -25,8 +26,8 @@ pub(super) fn fetch(cache_root: &Path) -> (Vec<ResourceSpec>, Vec<String>) {
             providers: vec![ProviderSpec { name: "IMGT".into(), url: url.clone(), priority: 10, adapter: None }],
             resolved: None,
         };
-        match download(&url, &path) {
-            Ok(()) => resource.resolved = Some(resolved("IMGT".into(), url, Some(&path))),
+        match ResourceSpec::download(&url, &path) {
+            Ok(()) => resource.resolved = Some(ResolvedSource::resolved("IMGT".into(), url, Some(&path))),
             Err(err) => {
                 let message = format!("{kind}: {err:#}");
                 eprintln!("[ommverse] warning: {message}");
@@ -41,4 +42,5 @@ pub(super) fn fetch(cache_root: &Path) -> (Vec<ResourceSpec>, Vec<String>) {
         }
     }
     (resources, failures)
+}
 }

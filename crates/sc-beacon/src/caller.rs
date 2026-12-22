@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use crate::model::FittedModel;
 use crate::stats::PosteriorEvidence;
-use crate::stats::{benjamini_hochberg, poisson_upper_tail};
 
 #[derive(Debug, Clone)]
 pub struct CallConfig {
@@ -49,22 +48,22 @@ impl GuideCalls {
             .observations
             .iter()
             .map(|state| {
-                let obs = state.observation;
+                let obs = state;
 
                 let lambda = model.lambda_by_cell[&obs.cell_id];
 
                 let expected = lambda * model.ambient.p(obs.guide_id);
 
-                poisson_upper_tail(obs.count, expected)
+                PosteriorEvidence::poisson_upper_tail(obs.count, expected)
             })
             .collect();
 
-        let qvalues = benjamini_hochberg(&pvalues);
+        let qvalues = PosteriorEvidence::benjamini_hochberg(&pvalues);
 
         let mut flat = Vec::with_capacity(model.observations.len());
 
         for ((state, p_value), q_value) in model.observations.iter().zip(pvalues).zip(qvalues) {
-            let obs = state.observation;
+            let obs = state;
 
             let lambda = model.lambda_by_cell[&obs.cell_id];
 

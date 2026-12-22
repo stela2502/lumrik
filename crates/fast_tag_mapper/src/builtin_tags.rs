@@ -1,6 +1,6 @@
 use clap::ValueEnum;
 
-use crate::{FastTagMapper, FeatureEntry};
+use crate::{FastMapper, FeatureEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum BuiltinTagSet {
@@ -38,7 +38,7 @@ pub const MOUSE_SAMPLE_TAGS: [&[u8]; 12] = [
     b"CTGGGTGCCTGGTCGGGTTACGTCGGCCCTCGGGTCGCGAAGGTC",
 ];
 
-impl FastTagMapper {
+impl FastMapper {
     pub fn add_builtin(&mut self, set: BuiltinTagSet) -> usize {
         let start_id = self.feature_count() as u64;
         match set {

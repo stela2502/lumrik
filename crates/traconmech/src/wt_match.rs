@@ -35,23 +35,7 @@ pub(crate) fn correlation(a: &[f64], b: &[f64]) -> Option<f64> {
     let a: Vec<_> = a.iter().map(|x| x.max(0.).ln_1p()).collect();
     let b: Vec<_> = b.iter().map(|x| x.max(0.).ln_1p()).collect();
     // Pearson on transformed expression, with means recomputed after transform.
-    pearson_raw(&a, &b)
-}
-fn pearson_raw(a: &[f64], b: &[f64]) -> Option<f64> {
-    if a.len() != b.len() || a.len() < 2 {
-        return None;
-    }
-    let n = a.len() as f64;
-    let ma = a.iter().sum::<f64>() / n;
-    let mb = b.iter().sum::<f64>() / n;
-    let (mut ab, mut aa, mut bb) = (0., 0., 0.);
-    for (&x, &y) in a.iter().zip(b) {
-        let (x, y) = (x - ma, y - mb);
-        ab += x * y;
-        aa += x * x;
-        bb += y * y;
-    }
-    (aa > 0. && bb > 0.).then(|| ab / (aa * bb).sqrt())
+    lumrik_math::Correlation::pearson(&a, &b)
 }
 pub fn run(
     data: &SingleCellData,

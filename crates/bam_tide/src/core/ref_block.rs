@@ -1,5 +1,6 @@
 //ref_block.rs
 
+use gtf_splice_index::RefBlocks;
 use rust_htslib::bam::Record;
 use rust_htslib::bam::record::Cigar;
 
@@ -14,67 +15,33 @@ use gtf_splice_index::RefBlock;
 /// - Output blocks are 0-based, half-open and adjacent blocks are merged.
 ///
 /// This function assumes the record is mapped; callers should filter unmapped reads beforehand.
-pub fn record_to_blocks(rec: &Record) -> Vec<RefBlock> {
-    let pos0 = rec.pos();
+pub trait BamReferenceBlocks { fn record_to_blocks(&self) -> Vec<RefBlock>; }
+impl BamReferenceBlocks for Record {
+fn record_to_blocks(&self) -> Vec<RefBlock> {
+    let pos0 = self.pos();
     if pos0 < 0 {
         return Vec::new();
     }
 
     let mut ref_pos: u64 = pos0 as u64;
-    let mut blocks: Vec<RefBlock> = Vec::new();
-
-    for op in rec.cigar().iter() {
+    let cigar = self.cigar();
+    RefBlocks::merge_ordered(cigar.iter().filter_map(|op| {
         match *op {
-            // Coverage on reference
-            Cigar::Match(len) | Cigar::Equal(len) | Cigar::Diff(len) => {
-                let len_u64 = len as u64;
-                if len_u64 == 0 {
-                    continue;
-                }
-
+            Cigar::Match(len) | Cigar::Equal(len) | Cigar::Diff(len) if len > 0 => {
                 let start = ref_pos;
-                let end = ref_pos + len_u64;
-
-                if let Some(last) = blocks.last_mut() {
-                    // Merge if overlapping or directly adjacent
-                    if last.end as u64 >= start {
-                        last.end = end.min(u32::MAX as u64) as u32;
-                    } else {
-                        blocks.push(RefBlock::new(
-                            start.min(u32::MAX as u64) as u32,
-                            end.min(u32::MAX as u64) as u32,
-                        ));
-                    }
-                } else {
-                    blocks.push(RefBlock::new(
-                        start.min(u32::MAX as u64) as u32,
-                        end.min(u32::MAX as u64) as u32,
-                    ));
-                }
-
-                ref_pos = end;
+                ref_pos += u64::from(len);
+                // Preserve the existing coordinate clipping and checked construction.
+                Some(RefBlock::from((start.min(u64::from(u32::MAX)) as u32,
+                    ref_pos.min(u64::from(u32::MAX)) as u32)))
             }
-
-            // Deletion: advance reference but DO NOT break the block
-            Cigar::Del(len) => {
-                ref_pos += len as u64;
-                // Deletion is an uncovered reference interval, not a splice.
-                // Preserve the coverage gap; downstream junction extraction
-                // must distinguish CIGAR N from CIGAR D.
+            Cigar::Del(len) | Cigar::RefSkip(len) => {
+                ref_pos += u64::from(len);
+                None
             }
-
-            // Splice: break block
-            Cigar::RefSkip(len) => {
-                ref_pos += len as u64;
-                // forces new block next time
-            }
-
-            // Does not consume reference
-            Cigar::Ins(_) | Cigar::SoftClip(_) | Cigar::HardClip(_) | Cigar::Pad(_) => {}
+            _ => None,
         }
-    }
-
-    blocks
+    }), true)
+}
 }
 
 #[cfg(test)]
@@ -93,7 +60,7 @@ mod tests {
     #[test]
     fn test_simple_match() {
         let rec = fake_record(100, CigarString(vec![Cigar::Match(10)]));
-        let blocks = record_to_blocks(&rec);
+        let blocks = rec.record_to_blocks();
         assert_eq!(
             blocks,
             vec![RefBlock {
@@ -109,7 +76,7 @@ mod tests {
             100,
             CigarString(vec![Cigar::Match(5), Cigar::RefSkip(10), Cigar::Match(5)]),
         );
-        let blocks = record_to_blocks(&rec);
+        let blocks = rec.record_to_blocks();
         assert_eq!(
             blocks,
             vec![
@@ -141,7 +108,7 @@ mod tests {
             vec![Cigar::Match(56), Cigar::Del(1), Cigar::Match(35)],
         );
 
-        let blocks = record_to_blocks(&rec);
+        let blocks = rec.record_to_blocks();
 
         // Deletion creates a gap in coverage
         assert_eq!(blocks.len(), 2);
@@ -161,7 +128,7 @@ mod tests {
             vec![Cigar::Match(50), Cigar::RefSkip(1000), Cigar::Match(50)],
         );
 
-        let blocks = record_to_blocks(&rec);
+        let blocks = rec.record_to_blocks();
 
         assert_eq!(blocks.len(), 2, "Splice should split blocks");
 

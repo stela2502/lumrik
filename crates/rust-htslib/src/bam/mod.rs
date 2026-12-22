@@ -1674,7 +1674,7 @@ CCCCCCCCCCCCCCCCCCC"[..],
 
     #[test]
     fn test_read_against_sam() {
-        let mut bam = Reader::from_path("./test/bam2sam_out.sam").unwrap();
+        let mut bam = Reader::from_path("./test/bam2sam_expected.sam").unwrap();
         for read in bam.records() {
             let _read = read.unwrap();
         }

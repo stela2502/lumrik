@@ -1,16 +1,17 @@
 use super::{
-    local_alignment, refresh_recombination_from_observed, ConstantRegionEvidence, Recombination,
+    LocalAlignment, ConstantRegionEvidence, Recombination,
     RecombinationId,
 };
-use crate::index::{reverse_complement, Chain, SegmentId, SegmentKind, VdjIndex};
+use crate::index::{Chain, SegmentId, SegmentKind, VdjIndex};
 use crate::runner::BamIdentityResolver;
-use anyhow::{Context, Result};
-use fast_tag_mapper::{FastLocusMapper, FeatureEntry, MapStatus};
+use anyhow::Result;
+use bam_tide::fragment_processing::{BamFetchRegion, BamInput};
+use fast_tag_mapper::{FastMapper, FeatureEntry, MapStatus};
 use int_to_dna::IntToDna;
 use onehot_dna::OneHotSequence;
 use rayon::prelude::*;
 use rust_htslib::bam::record::Cigar;
-use rust_htslib::bam::{self, Read};
+use rust_htslib::bam;
 use scdata::CellHash;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -23,147 +24,42 @@ const RESCAN_PROGRESS_EVERY_BAM_RECORDS: usize = 100_000;
 const MIN_JUNCTION_OVERLAP: usize = 8;
 const MIN_REFINE_DEPTH: u32 = 3;
 
-#[derive(Debug, Clone)]
-struct RescanFetchRegion {
-    chromosome: String,
-    start: u32,
-    end: u32,
-}
-
-fn merged_rescan_fetch_regions(
-    index: &VdjIndex,
-    wanted_chains: &BTreeSet<Chain>,
-) -> Vec<RescanFetchRegion> {
-    let mut by_chr = HashMap::<String, Vec<(u32, u32)>>::new();
-    for segment in &index.segments {
-        if wanted_chains.contains(&segment.chain) {
-            by_chr
-                .entry(segment.chromosome.clone())
-                .or_default()
-                .push((segment.start, segment.end));
-        }
-    }
-
-    let mut out = Vec::new();
-    for (chromosome, mut spans) in by_chr {
-        spans.sort_unstable_by_key(|&(start, end)| (start, end));
-        let mut merged = Vec::<(u32, u32)>::new();
-        for (start, end) in spans {
-            if let Some(last) = merged.last_mut() {
-                if start <= last.1 {
-                    last.1 = last.1.max(end);
-                    continue;
-                }
+impl RescanEvidenceVdj {
+    fn merged_rescan_fetch_regions(
+        index: &VdjIndex,
+        wanted_chains: &BTreeSet<Chain>,
+    ) -> Vec<BamFetchRegion> {
+        let mut by_chr = HashMap::<String, Vec<(u32, u32)>>::new();
+        for segment in &index.segments {
+            if wanted_chains.contains(&segment.chain) {
+                by_chr
+                    .entry(segment.chromosome.clone())
+                    .or_default()
+                    .push((segment.start, segment.end));
             }
-            merged.push((start, end));
         }
-        out.extend(merged.into_iter().map(|(start, end)| RescanFetchRegion {
-            chromosome: chromosome.clone(),
-            start,
-            end,
-        }));
-    }
-    out.sort_by(|a, b| (&a.chromosome, a.start, a.end).cmp(&(&b.chromosome, b.start, b.end)));
-    out
-}
 
-enum RescanBamInput {
-    Sequential(bam::Reader),
-    Indexed {
-        reader: bam::IndexedReader,
-        regions: Vec<RescanFetchRegion>,
-        next_region: usize,
-        active_region: bool,
-        unmapped_started: bool,
-        done: bool,
-    },
-}
-
-impl RescanBamInput {
-    fn open(path: &Path, index: &VdjIndex, wanted_chains: &BTreeSet<Chain>) -> Result<Self> {
-        match bam::IndexedReader::from_path(path) {
-            Ok(reader) => Ok(Self::Indexed {
-                reader,
-                regions: merged_rescan_fetch_regions(index, wanted_chains),
-                next_region: 0,
-                active_region: false,
-                unmapped_started: false,
-                done: false,
-            }),
-            Err(_) => Ok(Self::Sequential(
-                bam::Reader::from_path(path).with_context(|| {
-                    format!("opening {} for VDJ evidence rescan", path.display())
-                })?,
-            )),
-        }
-    }
-
-    fn set_threads(&mut self, threads: usize) -> Result<()> {
-        match self {
-            Self::Sequential(reader) => reader.set_threads(threads),
-            Self::Indexed { reader, .. } => reader.set_threads(threads),
-        }
-        .context("configuring multithreaded BAM decoding for VDJ evidence rescan")
-    }
-
-    fn header(&self) -> bam::HeaderView {
-        match self {
-            Self::Sequential(reader) => reader.header().to_owned(),
-            Self::Indexed { reader, .. } => reader.header().to_owned(),
-        }
-    }
-
-    fn next_record(&mut self, record: &mut bam::Record) -> Option<Result<()>> {
-        match self {
-            Self::Sequential(reader) => {
-                reader.read(record).map(|result| result.map_err(Into::into))
-            }
-            Self::Indexed {
-                reader,
-                regions,
-                next_region,
-                active_region,
-                unmapped_started,
-                done,
-            } => loop {
-                if *done {
-                    return None;
-                }
-                if *active_region {
-                    if let Some(result) = reader.read(record) {
-                        return Some(result.context("reading indexed V(D)J confirmation region"));
-                    }
-                    *active_region = false;
-                }
-                if *next_region < regions.len() {
-                    let region = &regions[*next_region];
-                    *next_region += 1;
-                    if reader
-                        .fetch((
-                            region.chromosome.as_bytes(),
-                            region.start as i64,
-                            region.end as i64,
-                        ))
-                        .is_err()
-                    {
+        let mut out = Vec::new();
+        for (chromosome, mut spans) in by_chr {
+            spans.sort_unstable_by_key(|&(start, end)| (start, end));
+            let mut merged = Vec::<(u32, u32)>::new();
+            for (start, end) in spans {
+                if let Some(last) = merged.last_mut() {
+                    if start <= last.1 {
+                        last.1 = last.1.max(end);
                         continue;
                     }
-                    *active_region = true;
-                    continue;
                 }
-                if !*unmapped_started {
-                    *unmapped_started = true;
-                    if reader.fetch(bam::FetchDefinition::Unmapped).is_err() {
-                        *done = true;
-                        return None;
-                    }
-                    *active_region = true;
-                    continue;
-                }
-                *done = true;
-                return None;
-            },
+                merged.push((start, end));
+            }
+            out.extend(merged.into_iter().map(|(start, end)| BamFetchRegion {
+                chromosome: chromosome.clone(),
+                start,
+                end,
+            }));
         }
+        out.sort_by(|a, b| (&a.chromosome, a.start, a.end).cmp(&(&b.chromosome, b.start, b.end)));
+        out
     }
 }
 
@@ -265,7 +161,7 @@ struct CellRescanEvidence {
 }
 
 #[derive(Debug, Default)]
-struct RescanEvidenceVdj {
+pub(crate) struct RescanEvidenceVdj {
     cells: CellHash<CellRescanEvidence>,
     receptor_hit_records: usize,
     constant_hit_records: usize,
@@ -275,26 +171,14 @@ struct RescanEvidenceVdj {
     junction_conflicting_reads: usize,
 }
 
-#[derive(Debug, Default)]
-struct RescanTotals {
-    support: HashMap<(usize, usize, SegmentId), CandidateSupport>,
-    rediscovery_reads: HashMap<(usize, usize), u32>,
-    junction_pileups: HashMap<(usize, usize), JunctionPileup>,
-    receptor_hit_records: usize,
-    constant_hit_records: usize,
-    linked_fragments: usize,
-    junction_support_reads: usize,
-    junction_spanning_reads: usize,
-    junction_conflicting_reads: usize,
-}
 
 impl RescanEvidenceVdj {
     fn consume_batch(
         &mut self,
         batch: Vec<(u64, RescanRecord)>,
-        receptor_mapper: &FastLocusMapper,
+        receptor_mapper: &FastMapper,
         receptor_target_by_cell: &HashMap<(usize, u64), ReceptorTarget>,
-        constant_mapper: &FastLocusMapper,
+        constant_mapper: &FastMapper,
         constant_targets: &[SegmentId],
         index: &VdjIndex,
         calls: &[(u64, Vec<Recombination>)],
@@ -312,7 +196,7 @@ impl RescanEvidenceVdj {
 
                 for record in records {
                     let receptor_hit =
-                        map_receptor_oriented(receptor_mapper, cell_id, &record.sequence);
+                        RescanEvidenceVdj::map_receptor_oriented(receptor_mapper, cell_id, &record.sequence);
                     let receptor = receptor_hit
                         .as_ref()
                         .and_then(|(feature_index, _, _)| {
@@ -324,7 +208,7 @@ impl RescanEvidenceVdj {
                             let chain = calls[target.call_group].1[target.call_index].chain;
                             (target.call_group, target.call_index, chain)
                         });
-                    let constant = map_constant(constant_mapper, &record.sequence)
+                    let constant = RescanEvidenceVdj::map_constant(constant_mapper, &record.sequence)
                         .and_then(|feature_index| constant_targets.get(feature_index).copied())
                         .and_then(|segment| {
                             index.segment(segment).map(|entry| (segment, entry.chain))
@@ -345,7 +229,7 @@ impl RescanEvidenceVdj {
                                 record.qualities.clone()
                             };
                             let call = &calls[call_group].1[call_index];
-                            if let Some(read_evidence) = junction_read_evidence(
+                            if let Some(read_evidence) = JunctionPileup::junction_read_evidence(
                                 oriented_sequence,
                                 &oriented_qualities,
                                 call,
@@ -361,13 +245,7 @@ impl RescanEvidenceVdj {
                                     delta.junction_conflicting_reads =
                                         delta.junction_conflicting_reads.saturating_add(1);
                                 }
-                                merge_junction_read(
-                                    delta
-                                        .junction_pileups
-                                        .entry((call_group, call_index))
-                                        .or_default(),
-                                    read_evidence,
-                                );
+                                delta.junction_pileups.entry((call_group, call_index)).or_default().merge_junction_read(read_evidence);
                             }
                         }
                     }
@@ -466,7 +344,7 @@ impl RescanEvidenceVdj {
                 .saturating_add(delta.junction_conflicting_reads);
 
             for (key, pileup) in delta.junction_pileups.drain() {
-                merge_junction_pileup(cell.junction_pileups.entry(key).or_default(), pileup);
+                cell.junction_pileups.entry(key).or_default().merge_junction_pileup(pileup);
             }
             for (key, count) in delta.rediscovery_reads.drain() {
                 let total = cell.rediscovery_reads.entry(key).or_default();
@@ -491,8 +369,8 @@ impl RescanEvidenceVdj {
         )
     }
 
-    fn into_totals(self) -> RescanTotals {
-        let mut totals = RescanTotals::default();
+    fn into_totals(self) -> CellRescanEvidence {
+        let mut totals = CellRescanEvidence::default();
         for bucket in self.cells.into_iter() {
             for (_, cell) in bucket {
                 totals.receptor_hit_records = totals
@@ -515,7 +393,7 @@ impl RescanEvidenceVdj {
                     .saturating_add(cell.junction_conflicting_reads);
 
                 for (key, pileup) in cell.junction_pileups {
-                    merge_junction_pileup(totals.junction_pileups.entry(key).or_default(), pileup);
+                    totals.junction_pileups.entry(key).or_default().merge_junction_pileup(pileup);
                 }
                 for (key, count) in cell.rediscovery_reads {
                     let total = totals.rediscovery_reads.entry(key).or_default();
@@ -533,11 +411,7 @@ impl RescanEvidenceVdj {
     }
 }
 
-#[inline]
-fn second_pass_finished(recombination: &Recombination) -> bool {
-    recombination.constant.is_some()
-}
-
+impl RescanEvidenceVdj {
 pub(crate) fn rescue_missing_constants_from_bam<P: AsRef<Path>, R: BamIdentityResolver>(
     path: P,
     resolver: &R,
@@ -546,7 +420,7 @@ pub(crate) fn rescue_missing_constants_from_bam<P: AsRef<Path>, R: BamIdentityRe
     threads: usize,
 ) -> Result<usize> {
     Ok(
-        rescue_missing_constants_from_bam_with_report(path, resolver, index, calls, threads)?
+        Self::rescue_missing_constants_from_bam_with_report(path, resolver, index, calls, threads)?
             .rescued,
     )
 }
@@ -561,7 +435,7 @@ pub(crate) fn rescue_missing_constants_from_bam_with_report<
     calls: &mut [(u64, Vec<Recombination>)],
     threads: usize,
 ) -> Result<RecombinationEvidenceRescanReport> {
-    rescue_missing_constants_from_bam_with_report_and_progress(
+    Self::rescue_missing_constants_from_bam_with_report_and_progress(
         path,
         resolver,
         index,
@@ -572,43 +446,48 @@ pub(crate) fn rescue_missing_constants_from_bam_with_report<
     )
 }
 
-fn aligned_blocks(record: &bam::Record) -> Vec<(u32, u32)> {
-    let mut ref_pos = record.pos().max(0) as u32;
-    let mut out = Vec::new();
-    let mut block_start = None;
-    for cigar in record.cigar().iter() {
-        match *cigar {
-            Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) => {
-                if block_start.is_none() {
-                    block_start = Some(ref_pos);
-                }
-                ref_pos = ref_pos.saturating_add(n);
-            }
-            Cigar::Del(n) => {
-                if block_start.is_none() {
-                    block_start = Some(ref_pos);
-                }
-                ref_pos = ref_pos.saturating_add(n);
-            }
-            Cigar::RefSkip(n) => {
-                if let Some(start) = block_start.take() {
-                    if start < ref_pos {
-                        out.push((start, ref_pos));
-                    }
-                }
-                ref_pos = ref_pos.saturating_add(n);
-            }
-            Cigar::Ins(_) | Cigar::SoftClip(_) | Cigar::HardClip(_) | Cigar::Pad(_) => {}
-        }
-    }
-    if let Some(start) = block_start {
-        if start < ref_pos {
-            out.push((start, ref_pos));
-        }
-    }
-    out
 }
 
+impl RescanEvidenceVdj {
+    fn aligned_blocks(record: &bam::Record) -> Vec<(u32, u32)> {
+        let mut ref_pos = record.pos().max(0) as u32;
+        let mut out = Vec::new();
+        let mut block_start = None;
+        for cigar in record.cigar().iter() {
+            match *cigar {
+                Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) => {
+                    if block_start.is_none() {
+                        block_start = Some(ref_pos);
+                    }
+                    ref_pos = ref_pos.saturating_add(n);
+                }
+                Cigar::Del(n) => {
+                    if block_start.is_none() {
+                        block_start = Some(ref_pos);
+                    }
+                    ref_pos = ref_pos.saturating_add(n);
+                }
+                Cigar::RefSkip(n) => {
+                    if let Some(start) = block_start.take() {
+                        if start < ref_pos {
+                            out.push((start, ref_pos));
+                        }
+                    }
+                    ref_pos = ref_pos.saturating_add(n);
+                }
+                Cigar::Ins(_) | Cigar::SoftClip(_) | Cigar::HardClip(_) | Cigar::Pad(_) => {}
+            }
+        }
+        if let Some(start) = block_start {
+            if start < ref_pos {
+                out.push((start, ref_pos));
+            }
+        }
+        out
+    }
+}
+
+impl RescanEvidenceVdj {
 pub(crate) fn rescue_missing_constants_from_bam_with_report_and_progress<P, R, F>(
     path: P,
     resolver: &R,
@@ -625,7 +504,7 @@ where
 {
     let mut report = RecombinationEvidenceRescanReport::default();
     let mut batches_completed = 0usize;
-    let mut receptor_mapper = FastLocusMapper::new().with_min_hits(3);
+    let mut receptor_mapper = FastMapper::new().with_seed_config(8, false).with_min_hits(3);
     let mut receptor_targets = Vec::<ReceptorTarget>::new();
     let mut receptor_target_by_cell = HashMap::<(usize, u64), ReceptorTarget>::new();
     let mut receptor_feature_by_bait = HashMap::<Vec<u8>, usize>::new();
@@ -636,17 +515,17 @@ where
         for (call_index, recombination) in recombinations.iter().enumerate() {
             // The rescan exists only to recover a missing constant region.
             // Complete cell × locus calls must not seed a second BAM pass.
-            if second_pass_finished(recombination) {
+            if recombination.constant.is_some() {
                 continue;
             }
-            let Some(bait) = receptor_bait(index, recombination) else {
+            let Some(bait) = RescanEvidenceVdj::receptor_bait(index, recombination) else {
                 continue;
             };
             let feature_index = if let Some(&feature_index) = receptor_feature_by_bait.get(&bait) {
                 receptor_mapper.add_locus_alias(feature_index, *cell_id);
                 feature_index
             } else {
-                let feature_index = receptor_mapper.add_feature(
+                let feature_index = receptor_mapper.add_locus_feature(
                     *cell_id,
                     &bait,
                     FeatureEntry::new(
@@ -683,7 +562,7 @@ where
         return Ok(report);
     }
 
-    let mut constant_mapper = FastLocusMapper::new().with_min_hits(4);
+    let mut constant_mapper = FastMapper::new().with_seed_config(8, false).with_min_hits(4);
     let mut constant_targets = Vec::<SegmentId>::new();
     let mut seen_constants = BTreeSet::<SegmentId>::new();
     for &chain in &wanted_chains {
@@ -691,7 +570,7 @@ where
             if !seen_constants.insert(segment.id) {
                 continue;
             }
-            let feature_index = constant_mapper.add_feature(
+            let feature_index = constant_mapper.add_locus_feature(
                 0,
                 &segment.sequence,
                 FeatureEntry::new(
@@ -708,7 +587,7 @@ where
         return Ok(report);
     }
 
-    let mut reader = RescanBamInput::open(path.as_ref(), index, &wanted_chains)?;
+    let mut reader = BamInput::open(path.as_ref(), RescanEvidenceVdj::merged_rescan_fetch_regions(index, &wanted_chains))?;
     if threads > 1 {
         reader.set_threads(threads)?;
     }
@@ -773,7 +652,7 @@ where
         let tid = record.tid();
         if tid >= 0 {
             let chr = String::from_utf8_lossy(header.tid2name(tid as u32));
-            let blocks = aligned_blocks(&record);
+            let blocks = RescanEvidenceVdj::aligned_blocks(&record);
             let segment_ids = index.overlapping(&chr, &blocks);
             let needed = segment_ids.iter().any(|id| {
                 index
@@ -891,17 +770,17 @@ where
     let junction_pileups = totals.junction_pileups;
     for (&(call_group, call_index), pileup) in &junction_pileups {
         let call = &mut calls[call_group].1[call_index];
-        call.receptor_linkage.junction_support_reads = pileup.support_reads;
-        call.receptor_linkage.junction_spanning_reads = pileup.spanning_reads;
-        call.receptor_linkage.junction_conflicting_reads = pileup.conflicting_reads;
+        call.junction_support_reads = pileup.support_reads;
+        call.junction_spanning_reads = pileup.spanning_reads;
+        call.junction_conflicting_reads = pileup.conflicting_reads;
 
         let mut candidate = call.clone();
-        let refined = refine_junction_from_pileup(&mut candidate, pileup);
-        if refined > 0 && refresh_recombination_from_observed(&mut candidate, index) {
-            candidate.receptor_linkage.junction_support_reads = pileup.support_reads;
-            candidate.receptor_linkage.junction_spanning_reads = pileup.spanning_reads;
-            candidate.receptor_linkage.junction_conflicting_reads = pileup.conflicting_reads;
-            candidate.receptor_linkage.junction_refined_bases = refined as u16;
+        let refined = JunctionPileup::refine_junction_from_pileup(&mut candidate, pileup);
+        if refined > 0 && candidate.refresh_recombination_from_observed(index) {
+            candidate.junction_support_reads = pileup.support_reads;
+            candidate.junction_spanning_reads = pileup.spanning_reads;
+            candidate.junction_conflicting_reads = pileup.conflicting_reads;
+            candidate.junction_refined_bases = refined as u16;
             *call = candidate;
             report.junction_refined_calls = report.junction_refined_calls.saturating_add(1);
             report.junction_refined_bases = report.junction_refined_bases.saturating_add(refined);
@@ -910,9 +789,7 @@ where
 
     for ((call_group, call_index), count) in totals.rediscovery_reads {
         calls[call_group].1[call_index]
-            .receptor_linkage
             .rediscovery_reads = calls[call_group].1[call_index]
-            .receptor_linkage
             .rediscovery_reads
             .saturating_add(count);
     }
@@ -984,13 +861,10 @@ where
                 continue;
             };
             calls[call_group].1[call_index]
-                .receptor_linkage
                 .constant_link_fragments = supported_counts.fragments;
             calls[call_group].1[call_index]
-                .receptor_linkage
                 .constant_spanning_reads = supported_counts.spanning_reads;
             calls[call_group].1[call_index]
-                .receptor_linkage
                 .constant_segment = Some(supported_id);
 
             if existing_constant.is_none() {
@@ -1021,36 +895,40 @@ where
     Ok(report)
 }
 
-fn receptor_bait(index: &VdjIndex, recombination: &Recombination) -> Option<Vec<u8>> {
-    let observed = &recombination.observed_rearrangement;
-    let j = index.segment(recombination.j)?;
-    if observed.len() < 8 || j.sequence.len() < 8 {
-        return None;
-    }
-
-    let j_alignment = local_alignment(observed, &j.sequence);
-    let j_start = if j_alignment.score > 0 {
-        j_alignment.query_start.min(observed.len())
-    } else {
-        observed.len().saturating_sub(J_BAIT_BASES)
-    };
-    let start = j_start.saturating_sub(CDR3_UPSTREAM_BASES);
-    let end = (j_start + J_BAIT_BASES).min(observed.len());
-    (end.saturating_sub(start) >= 8).then(|| observed[start..end].to_vec())
 }
 
-fn map_receptor_oriented(
-    mapper: &FastLocusMapper,
-    cell_id: u64,
-    sequence: &[u8],
-) -> Option<(usize, Vec<u8>, bool)> {
-    if let MapStatus::Hit { feature_index, .. } = mapper.map_status(cell_id, sequence) {
-        return Some((feature_index, sequence.to_vec(), false));
+impl RescanEvidenceVdj {
+    fn receptor_bait(index: &VdjIndex, recombination: &Recombination) -> Option<Vec<u8>> {
+        let observed = &recombination.observed_rearrangement;
+        let j = index.segment(recombination.j)?;
+        if observed.len() < 8 || j.sequence.len() < 8 {
+            return None;
+        }
+
+        let j_alignment = LocalAlignment::local_alignment(observed, &j.sequence);
+        let j_start = if j_alignment.score > 0 {
+            j_alignment.query_start.min(observed.len())
+        } else {
+            observed.len().saturating_sub(J_BAIT_BASES)
+        };
+        let start = j_start.saturating_sub(CDR3_UPSTREAM_BASES);
+        let end = (j_start + J_BAIT_BASES).min(observed.len());
+        (end.saturating_sub(start) >= 8).then(|| observed[start..end].to_vec())
     }
-    let reverse = reverse_complement(sequence);
-    match mapper.map_status(cell_id, &reverse) {
-        MapStatus::Hit { feature_index, .. } => Some((feature_index, reverse, true)),
-        MapStatus::NoHit | MapStatus::Tie { .. } => None,
+
+    fn map_receptor_oriented(
+        mapper: &FastMapper,
+        cell_id: u64,
+        sequence: &[u8],
+    ) -> Option<(usize, Vec<u8>, bool)> {
+        if let MapStatus::Hit { feature_index, .. } = mapper.map_locus_status(cell_id, sequence) {
+            return Some((feature_index, sequence.to_vec(), false));
+        }
+        let reverse = int_to_dna::IntToDna::reverse_complement_iupac(sequence);
+        match mapper.map_locus_status(cell_id, &reverse) {
+            MapStatus::Hit { feature_index, .. } => Some((feature_index, reverse, true)),
+            MapStatus::NoHit | MapStatus::Tie { .. } => None,
+        }
     }
 }
 
@@ -1063,244 +941,223 @@ struct JunctionReadEvidence {
     conflicts: bool,
 }
 
-fn junction_read_evidence(
-    sequence: &[u8],
-    qualities: &[u8],
-    call: &Recombination,
-    index: &VdjIndex,
-) -> Option<JunctionReadEvidence> {
-    const ANCHOR_K: usize = 9;
-    const ANCHOR_FLANK: usize = 18;
+impl JunctionPileup {
+    fn junction_read_evidence(
+        sequence: &[u8],
+        qualities: &[u8],
+        call: &Recombination,
+        index: &VdjIndex,
+    ) -> Option<JunctionReadEvidence> {
+        const ANCHOR_K: usize = 9;
+        const ANCHOR_FLANK: usize = 18;
 
-    let (junction_start, junction_end) = refinement_region(call, index)?;
-    if junction_end.saturating_sub(junction_start) < MIN_JUNCTION_OVERLAP {
-        return None;
-    }
-    let anchor_start = junction_start.saturating_sub(ANCHOR_FLANK);
-    let anchor_end = (junction_end + ANCHOR_FLANK).min(call.observed_rearrangement.len());
-    let offset = infer_ungapped_offset(
-        sequence,
-        &call.observed_rearrangement,
-        anchor_start,
-        anchor_end,
-        ANCHOR_K,
-    )?;
-
-    let region_len = junction_end - junction_start;
-    let mut counts = vec![[0u32; 4]; region_len];
-    let mut quality_sums = vec![[0u32; 4]; region_len];
-    let mut covered = 0usize;
-    let mut conflicts = false;
-    for reference_pos in junction_start..junction_end {
-        let query_pos = reference_pos as isize + offset;
-        if query_pos < 0 {
-            continue;
+        let (junction_start, junction_end) = RescanEvidenceVdj::refinement_region(call, index)?;
+        if junction_end.saturating_sub(junction_start) < MIN_JUNCTION_OVERLAP {
+            return None;
         }
-        let query_pos = query_pos as usize;
-        let Some(&base) = sequence.get(query_pos) else {
-            continue;
-        };
-        let Some(base_index) = base_index(base) else {
-            continue;
-        };
-        let junction_pos = reference_pos - junction_start;
-        counts[junction_pos][base_index] = counts[junction_pos][base_index].saturating_add(1);
-        let quality = qualities.get(query_pos).copied().unwrap_or(0).min(60) as u32 + 1;
-        quality_sums[junction_pos][base_index] =
-            quality_sums[junction_pos][base_index].saturating_add(quality);
-        covered += 1;
-        if call.observed_rearrangement[reference_pos].to_ascii_uppercase()
-            != base.to_ascii_uppercase()
-        {
-            conflicts = true;
+        let anchor_start = junction_start.saturating_sub(ANCHOR_FLANK);
+        let anchor_end = (junction_end + ANCHOR_FLANK).min(call.observed_rearrangement.len());
+        let offset = RescanEvidenceVdj::infer_ungapped_offset(
+            sequence,
+            &call.observed_rearrangement,
+            anchor_start,
+            anchor_end,
+            ANCHOR_K,
+        )?;
+
+        let region_len = junction_end - junction_start;
+        let mut counts = vec![[0u32; 4]; region_len];
+        let mut quality_sums = vec![[0u32; 4]; region_len];
+        let mut covered = 0usize;
+        let mut conflicts = false;
+        for reference_pos in junction_start..junction_end {
+            let query_pos = reference_pos as isize + offset;
+            if query_pos < 0 {
+                continue;
+            }
+            let query_pos = query_pos as usize;
+            let Some(&base) = sequence.get(query_pos) else {
+                continue;
+            };
+            let Some(base_index) = JunctionPileup::base_index(base) else {
+                continue;
+            };
+            let junction_pos = reference_pos - junction_start;
+            counts[junction_pos][base_index] = counts[junction_pos][base_index].saturating_add(1);
+            let quality = qualities.get(query_pos).copied().unwrap_or(0).min(60) as u32 + 1;
+            quality_sums[junction_pos][base_index] =
+                quality_sums[junction_pos][base_index].saturating_add(quality);
+            covered += 1;
+            if call.observed_rearrangement[reference_pos].to_ascii_uppercase()
+                != base.to_ascii_uppercase()
+            {
+                conflicts = true;
+            }
         }
-    }
-    if covered < MIN_JUNCTION_OVERLAP {
-        return None;
-    }
-
-    Some(JunctionReadEvidence {
-        reference_start: junction_start,
-        counts,
-        quality_sums,
-        spans_junction: covered == region_len,
-        conflicts,
-    })
-}
-
-fn refinement_region(call: &Recombination, index: &VdjIndex) -> Option<(usize, usize)> {
-    if !call.airr_junction.is_empty() {
-        if let Some(start) = find_subslice(&call.observed_rearrangement, &call.airr_junction) {
-            return Some((start, start + call.airr_junction.len()));
+        if covered < MIN_JUNCTION_OVERLAP {
+            return None;
         }
-    }
 
-    // A Stage-2 call can lack an AIRR CDR3 when its initial junction is too
-    // incomplete to establish the CDS-fixed conserved anchors. Still let the
-    // rescan sharpen the observed V/J boundary; successful refinement is then
-    // re-annotated and may acquire a valid CDR3/productivity call.
-    let v = index.segment(call.v)?;
-    let j = index.segment(call.j)?;
-    let va = local_alignment(&call.observed_rearrangement, &v.sequence);
-    let ja = local_alignment(&call.observed_rearrangement, &j.sequence);
-    if va.score <= 0 || ja.score <= 0 || va.query_start >= ja.query_start || va.query_end >= ja.query_end {
-        return None;
-    }
-    let start = va.query_end.min(ja.query_start).saturating_sub(12);
-    let end = (ja.query_start.max(va.query_end) + 12).min(call.observed_rearrangement.len());
-    (end > start).then_some((start, end))
-}
-
-/// Infer a read-to-receptor ungapped coordinate offset from exact short anchors.
-/// This is intentionally much cheaper than dynamic-programming alignment for
-/// every Stage-3 receptor hit. A unique offset supported by at least two exact
-/// anchors is required before a read is allowed to vote on junction bases.
-fn infer_ungapped_offset(
-    query: &[u8],
-    reference: &[u8],
-    start: usize,
-    end: usize,
-    k: usize,
-) -> Option<isize> {
-    if k < 2 || query.len() < k || end.saturating_sub(start) < k || end > reference.len() {
-        return None;
-    }
-    let query = OneHotSequence::from_iupac_bytes(query);
-    let reference = OneHotSequence::from_iupac_bytes(reference);
-    let mut votes = HashMap::<isize, u16>::new();
-    let last = end - k;
-    let mut reference_pos = start;
-    while reference_pos <= last {
-        let lookup = reference.mask_at(reference_pos)?;
-        let external: Vec<_> = (1..k)
-            .map(|i| reference.mask_at(reference_pos + i).unwrap())
-            .collect();
-        let mut from = 0usize;
-        while let Some(query_pos) = query.find_next_with_external_after(lookup, &external, from) {
-            let offset = query_pos as isize - reference_pos as isize;
-            let vote = votes.entry(offset).or_default();
-            *vote = vote.saturating_add(1);
-            from = query_pos.saturating_add(1);
-        }
-        reference_pos = reference_pos.saturating_add(4);
-    }
-    let mut ranked: Vec<_> = votes.into_iter().collect();
-    ranked.sort_by_key(|(offset, count)| (std::cmp::Reverse(*count), *offset));
-    let (best_offset, best_votes) = ranked.first().copied()?;
-    if best_votes < 2 {
-        return None;
-    }
-    if ranked
-        .get(1)
-        .is_some_and(|(_, second_votes)| *second_votes == best_votes)
-    {
-        return None;
-    }
-    Some(best_offset)
-}
-
-fn merge_junction_read(dst: &mut JunctionPileup, src: JunctionReadEvidence) {
-    if dst
-        .reference_start
-        .is_some_and(|start| start != src.reference_start)
-    {
-        return;
-    }
-    dst.reference_start = Some(src.reference_start);
-    ensure_pileup_len(dst, src.counts.len());
-    dst.support_reads = dst.support_reads.saturating_add(1);
-    if src.spans_junction {
-        dst.spanning_reads = dst.spanning_reads.saturating_add(1);
-    }
-    if src.conflicts {
-        dst.conflicting_reads = dst.conflicting_reads.saturating_add(1);
-    }
-    for pos in 0..src.counts.len() {
-        for base in 0..4 {
-            dst.counts[pos][base] = dst.counts[pos][base].saturating_add(src.counts[pos][base]);
-            dst.quality_sums[pos][base] =
-                dst.quality_sums[pos][base].saturating_add(src.quality_sums[pos][base]);
-        }
+        Some(JunctionReadEvidence {
+            reference_start: junction_start,
+            counts,
+            quality_sums,
+            spans_junction: covered == region_len,
+            conflicts,
+        })
     }
 }
 
-fn merge_junction_pileup(dst: &mut JunctionPileup, src: JunctionPileup) {
-    if let Some(start) = src.reference_start {
-        if dst
+impl RescanEvidenceVdj {
+    fn refinement_region(call: &Recombination, index: &VdjIndex) -> Option<(usize, usize)> {
+        if !call.airr_junction.is_empty() {
+            if let Some(start) = JunctionPileup::find_subslice(&call.observed_rearrangement, &call.airr_junction) {
+                return Some((start, start + call.airr_junction.len()));
+            }
+        }
+
+        // A Stage-2 call can lack an AIRR CDR3 when its initial junction is too
+        // incomplete to establish the CDS-fixed conserved anchors. Still let the
+        // rescan sharpen the observed V/J boundary; successful refinement is then
+        // re-annotated and may acquire a valid CDR3/productivity call.
+        let v = index.segment(call.v)?;
+        let j = index.segment(call.j)?;
+        let va = LocalAlignment::local_alignment(&call.observed_rearrangement, &v.sequence);
+        let ja = LocalAlignment::local_alignment(&call.observed_rearrangement, &j.sequence);
+        if va.score <= 0 || ja.score <= 0 || va.query_start >= ja.query_start || va.query_end >= ja.query_end {
+            return None;
+        }
+        let start = va.query_end.min(ja.query_start).saturating_sub(12);
+        let end = (ja.query_start.max(va.query_end) + 12).min(call.observed_rearrangement.len());
+        (end > start).then_some((start, end))
+    }
+
+    /// Infer a read-to-receptor ungapped coordinate offset from exact short anchors.
+    /// This is intentionally much cheaper than dynamic-programming alignment for
+    /// every Stage-3 receptor hit. A unique offset supported by at least two exact
+    /// anchors is required before a read is allowed to vote on junction bases.
+    fn infer_ungapped_offset(
+        query: &[u8],
+        reference: &[u8],
+        start: usize,
+        end: usize,
+        k: usize,
+    ) -> Option<isize> {
+        if k < 2 || query.len() < k || end.saturating_sub(start) < k || end > reference.len() {
+            return None;
+        }
+        OneHotSequence::from_iupac_bytes(query).unique_anchor_offset(
+            &OneHotSequence::from_iupac_bytes(reference), start, end, k, 4, 2)
+    }
+}
+
+impl JunctionPileup {
+    fn merge_junction_read(&mut self, src: JunctionReadEvidence) {
+        if self
             .reference_start
-            .is_some_and(|existing| existing != start)
+            .is_some_and(|start| start != src.reference_start)
         {
             return;
         }
-        dst.reference_start = Some(start);
-    }
-    ensure_pileup_len(dst, src.counts.len());
-    dst.support_reads = dst.support_reads.saturating_add(src.support_reads);
-    dst.spanning_reads = dst.spanning_reads.saturating_add(src.spanning_reads);
-    dst.conflicting_reads = dst.conflicting_reads.saturating_add(src.conflicting_reads);
-    for pos in 0..src.counts.len() {
-        for base in 0..4 {
-            dst.counts[pos][base] = dst.counts[pos][base].saturating_add(src.counts[pos][base]);
-            dst.quality_sums[pos][base] =
-                dst.quality_sums[pos][base].saturating_add(src.quality_sums[pos][base]);
+        self.reference_start = Some(src.reference_start);
+        self.ensure_pileup_len(src.counts.len());
+        self.support_reads = self.support_reads.saturating_add(1);
+        if src.spans_junction {
+            self.spanning_reads = self.spanning_reads.saturating_add(1);
+        }
+        if src.conflicts {
+            self.conflicting_reads = self.conflicting_reads.saturating_add(1);
+        }
+        for pos in 0..src.counts.len() {
+            for base in 0..4 {
+                self.counts[pos][base] = self.counts[pos][base].saturating_add(src.counts[pos][base]);
+                self.quality_sums[pos][base] =
+                    self.quality_sums[pos][base].saturating_add(src.quality_sums[pos][base]);
+            }
         }
     }
 }
 
-fn ensure_pileup_len(pileup: &mut JunctionPileup, len: usize) {
-    if pileup.counts.len() < len {
-        pileup.counts.resize(len, [0; 4]);
-        pileup.quality_sums.resize(len, [0; 4]);
+impl JunctionPileup {
+    fn merge_junction_pileup(&mut self, src: JunctionPileup) {
+        if let Some(start) = src.reference_start {
+            if self
+                .reference_start
+                .is_some_and(|existing| existing != start)
+            {
+                return;
+            }
+            self.reference_start = Some(start);
+        }
+        self.ensure_pileup_len(src.counts.len());
+        self.support_reads = self.support_reads.saturating_add(src.support_reads);
+        self.spanning_reads = self.spanning_reads.saturating_add(src.spanning_reads);
+        self.conflicting_reads = self.conflicting_reads.saturating_add(src.conflicting_reads);
+        for pos in 0..src.counts.len() {
+            for base in 0..4 {
+                self.counts[pos][base] = self.counts[pos][base].saturating_add(src.counts[pos][base]);
+                self.quality_sums[pos][base] =
+                    self.quality_sums[pos][base].saturating_add(src.quality_sums[pos][base]);
+            }
+        }
     }
 }
 
-fn refine_junction_from_pileup(call: &mut Recombination, pileup: &JunctionPileup) -> usize {
-    let Some(junction_start) = pileup.reference_start else {
-        return 0;
-    };
-    let mut refined = 0usize;
-    for (pos, counts) in pileup.counts.iter().enumerate() {
-        let depth: u32 = counts.iter().sum();
-        if depth < MIN_REFINE_DEPTH {
-            continue;
+impl JunctionPileup {
+    fn ensure_pileup_len(&mut self, len: usize) {
+        if self.counts.len() < len {
+            self.counts.resize(len, [0; 4]);
+            self.quality_sums.resize(len, [0; 4]);
         }
-        let Some((best_index, &best_count)) = counts
-            .iter()
-            .enumerate()
-            .max_by_key(|(base, count)| (**count, pileup.quality_sums[pos][*base]))
-        else {
-            continue;
+    }
+}
+
+impl JunctionPileup {
+    fn refine_junction_from_pileup(call: &mut Recombination, pileup: &JunctionPileup) -> usize {
+        let Some(junction_start) = pileup.reference_start else {
+            return 0;
         };
-        if best_count < MIN_REFINE_DEPTH || best_count.saturating_mul(3) < depth.saturating_mul(2) {
-            continue;
+        let mut refined = 0usize;
+        for (pos, counts) in pileup.counts.iter().enumerate() {
+            let depth: u32 = counts.iter().sum();
+            if depth < MIN_REFINE_DEPTH {
+                continue;
+            }
+            let Some((best_index, &best_count)) = counts
+                .iter()
+                .enumerate()
+                .max_by_key(|(base, count)| (**count, pileup.quality_sums[pos][*base]))
+            else {
+                continue;
+            };
+            if best_count < MIN_REFINE_DEPTH || best_count.saturating_mul(3) < depth.saturating_mul(2) {
+                continue;
+            }
+            let best = JunctionPileup::index_base(best_index);
+            let absolute = junction_start + pos;
+            if call.observed_rearrangement.get(absolute).copied() == Some(best) {
+                continue;
+            }
+            call.observed_rearrangement[absolute] = best;
+            if absolute < call.observed_receptor_sequence.len() {
+                call.observed_receptor_sequence[absolute] = best;
+            }
+            refined += 1;
         }
-        let best = index_base(best_index);
-        let absolute = junction_start + pos;
-        if call.observed_rearrangement.get(absolute).copied() == Some(best) {
-            continue;
-        }
-        call.observed_rearrangement[absolute] = best;
-        if absolute < call.observed_receptor_sequence.len() {
-            call.observed_receptor_sequence[absolute] = best;
-        }
-        refined += 1;
+        refined
     }
-    refined
+
+    fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        if needle.len() < 2 || needle.len() > haystack.len() {
+            return None;
+        }
+        let haystack = OneHotSequence::from_iupac_bytes(haystack);
+        let needle = OneHotSequence::from_iupac_bytes(needle);
+        haystack.find_compatible_range(&needle, 0, needle.len(), 0)
+    }
 }
 
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.len() < 2 || needle.len() > haystack.len() {
-        return None;
-    }
-    let haystack = OneHotSequence::from_iupac_bytes(haystack);
-    let needle = OneHotSequence::from_iupac_bytes(needle);
-    let lookup = needle.mask_at(0)?;
-    let external: Vec<_> = (1..needle.len())
-        .map(|i| needle.mask_at(i).unwrap())
-        .collect();
-    haystack.find_with_external_after(lookup, &external)
-}
-
+impl JunctionPileup {
 fn base_index(base: u8) -> Option<usize> {
     match base.to_ascii_uppercase() {
         b'A' => Some(0),
@@ -1310,18 +1167,23 @@ fn base_index(base: u8) -> Option<usize> {
         _ => None,
     }
 }
-
-fn index_base(index: usize) -> u8 {
-    [b'A', b'C', b'G', b'T'][index]
 }
 
-fn map_constant(mapper: &FastLocusMapper, sequence: &[u8]) -> Option<usize> {
-    if let MapStatus::Hit { feature_index, .. } = mapper.map_status(0, sequence) {
-        return Some(feature_index);
+impl JunctionPileup {
+    fn index_base(index: usize) -> u8 {
+        [b'A', b'C', b'G', b'T'][index]
     }
-    let reverse = reverse_complement(sequence);
-    match mapper.map_status(0, &reverse) {
-        MapStatus::Hit { feature_index, .. } => Some(feature_index),
-        MapStatus::NoHit | MapStatus::Tie { .. } => None,
+}
+
+impl RescanEvidenceVdj {
+    fn map_constant(mapper: &FastMapper, sequence: &[u8]) -> Option<usize> {
+        if let MapStatus::Hit { feature_index, .. } = mapper.map_locus_status(0, sequence) {
+            return Some(feature_index);
+        }
+        let reverse = int_to_dna::IntToDna::reverse_complement_iupac(sequence);
+        match mapper.map_locus_status(0, &reverse) {
+            MapStatus::Hit { feature_index, .. } => Some(feature_index),
+            MapStatus::NoHit | MapStatus::Tie { .. } => None,
+        }
     }
 }

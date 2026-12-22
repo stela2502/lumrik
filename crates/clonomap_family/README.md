@@ -78,7 +78,7 @@ The main outputs are:
 - `cells.tsv` — source-aware per-cell family, LC clone, mutation and plot metadata.
 - `families.tsv` — final HC-family summaries and statistics.
 - `reference_candidates.tsv` — reference-incompatible models seen by ClonoMap.
-- `hc_unassigned.tsv` — receptors rejected from final HC membership.
+- HC-qualified receptors that cannot join another family found a new family, provided they pass the alignment validity gate. An intrinsically invalid alignment stops the run with a diagnostic rather than silently dropping the cell.
 - `plots/` — optional family SVGs with `--plots`.
 - `overlap_events.tsv` / `overlap_events.md` — only when cross-source overlaps exist.
 

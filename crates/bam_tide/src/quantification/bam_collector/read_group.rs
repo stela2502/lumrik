@@ -72,7 +72,7 @@ impl ReadGroup {
                 );
             }
 
-            *target = Some(original_sequence(record));
+            *target = Some(ReadGroup::original_sequence(record));
         }
 
         let r1 = r1.ok_or_else(|| {
@@ -92,27 +92,19 @@ impl ReadGroup {
     }
 }
 
+impl ReadGroup {
 pub fn original_sequence(record: &Record) -> Vec<u8> {
     let mut seq = record.seq().as_bytes();
     if record.is_reverse() {
-        reverse_complement_in_place(&mut seq);
+        seq.reverse();
+        for base in &mut seq {
+            *base = int_to_dna::IntToDna::complement_ascii(base.to_ascii_uppercase());
+        }
     }
     seq
 }
-
-fn reverse_complement_in_place(seq: &mut [u8]) {
-    seq.reverse();
-    for base in seq {
-        *base = match base.to_ascii_uppercase() {
-            b'A' => b'T',
-            b'C' => b'G',
-            b'G' => b'C',
-            b'T' => b'A',
-            b'N' => b'N',
-            other => other,
-        };
-    }
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -153,7 +145,7 @@ mod tests {
         // sequenced string. TGCA -> original TGCA here is palindromic-ish, so
         // use an asymmetric example.
         let record = record(b"frag", b"CGTT", 0x10);
-        assert_eq!(original_sequence(&record), b"AACG");
+        assert_eq!(ReadGroup::original_sequence(&record), b"AACG");
     }
 
     #[test]

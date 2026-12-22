@@ -2,7 +2,7 @@ impl Ommverse {
     pub fn protein_id(&self, name_or_accession: &str) -> Option<usize> {
         self.protein_by_accession
             .get(name_or_accession)
-            .or_else(|| self.protein_by_accession.get(strip_version(name_or_accession)))
+            .or_else(|| self.protein_by_accession.get(Ommverse::strip_version(name_or_accession)))
             .copied()
     }
 

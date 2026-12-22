@@ -45,16 +45,7 @@ impl RawSnpRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnpLocus {
-    pub id: usize,
-    pub chr_id: usize,
-    pub pos0: u32,
-    pub reference: u8,
-    pub alternates: Vec<u8>,
-    pub name: String,
-    pub vcf_id: String,
-}
+pub use crate::locus::SnpLocus;
 
 /// Options controlling which VCF/BCF records are accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,9 +72,7 @@ impl Default for VcfReadOptions {
 }
 
 /// Reader/converter for VCF/BCF SNP files.
-pub struct SnpVcfReader;
-
-impl SnpVcfReader {
+impl VcfReadOptions {
     /// Read a VCF/BCF file and return accepted SNP records.
     ///
     /// `chr_map` translates VCF chromosome names into your internal chromosome
@@ -303,14 +292,14 @@ mod tests {
 
     #[test]
     fn is_acgt_accepts_only_canonical_uppercase_bases() {
-        assert!(SnpVcfReader::is_acgt(b'A'));
-        assert!(SnpVcfReader::is_acgt(b'C'));
-        assert!(SnpVcfReader::is_acgt(b'G'));
-        assert!(SnpVcfReader::is_acgt(b'T'));
+        assert!(VcfReadOptions::is_acgt(b'A'));
+        assert!(VcfReadOptions::is_acgt(b'C'));
+        assert!(VcfReadOptions::is_acgt(b'G'));
+        assert!(VcfReadOptions::is_acgt(b'T'));
 
-        assert!(!SnpVcfReader::is_acgt(b'N'));
-        assert!(!SnpVcfReader::is_acgt(b'a'));
-        assert!(!SnpVcfReader::is_acgt(b'-'));
+        assert!(!VcfReadOptions::is_acgt(b'N'));
+        assert!(!VcfReadOptions::is_acgt(b'a'));
+        assert!(!VcfReadOptions::is_acgt(b'-'));
     }
 
     #[test]
@@ -318,7 +307,7 @@ mod tests {
         let options = VcfReadOptions::default();
         let alleles: Vec<&[u8]> = vec![b"C", b"T"];
 
-        let parsed = SnpVcfReader::parse_alleles(&alleles, &options).unwrap();
+        let parsed = VcfReadOptions::parse_alleles(&alleles, &options).unwrap();
 
         assert_eq!(parsed.0, b'C');
         assert_eq!(parsed.1, vec![b'T']);
@@ -329,7 +318,7 @@ mod tests {
         let options = VcfReadOptions::default();
         let alleles: Vec<&[u8]> = vec![b"c", b"t"];
 
-        let parsed = SnpVcfReader::parse_alleles(&alleles, &options).unwrap();
+        let parsed = VcfReadOptions::parse_alleles(&alleles, &options).unwrap();
 
         assert_eq!(parsed.0, b'C');
         assert_eq!(parsed.1, vec![b'T']);
@@ -340,7 +329,7 @@ mod tests {
         let options = VcfReadOptions::default();
         let alleles: Vec<&[u8]> = vec![b"G", b"A", b"T"];
 
-        let parsed = SnpVcfReader::parse_alleles(&alleles, &options).unwrap();
+        let parsed = VcfReadOptions::parse_alleles(&alleles, &options).unwrap();
 
         assert_eq!(parsed.0, b'G');
         assert_eq!(parsed.1, vec![b'A', b'T']);
@@ -351,7 +340,7 @@ mod tests {
         let options = VcfReadOptions::default();
         let alleles: Vec<&[u8]> = vec![b"A", b"AT"];
 
-        assert!(SnpVcfReader::parse_alleles(&alleles, &options).is_none());
+        assert!(VcfReadOptions::parse_alleles(&alleles, &options).is_none());
     }
 
     #[test]
@@ -359,7 +348,7 @@ mod tests {
         let options = VcfReadOptions::default();
         let alleles: Vec<&[u8]> = vec![b"N", b"T"];
 
-        assert!(SnpVcfReader::parse_alleles(&alleles, &options).is_none());
+        assert!(VcfReadOptions::parse_alleles(&alleles, &options).is_none());
     }
 
     #[test]
@@ -372,7 +361,7 @@ mod tests {
 
         let alleles: Vec<&[u8]> = vec![b"A", b"AT"];
 
-        let parsed = SnpVcfReader::parse_alleles(&alleles, &options).unwrap();
+        let parsed = VcfReadOptions::parse_alleles(&alleles, &options).unwrap();
 
         assert_eq!(parsed.0, b'A');
         assert_eq!(parsed.1, vec![b'A']);
@@ -380,14 +369,14 @@ mod tests {
 
     #[test]
     fn fallback_name_uses_one_based_position() {
-        let name = SnpVcfReader::fallback_name("chr17", 7673802, b'C', b"T");
+        let name = VcfReadOptions::fallback_name("chr17", 7673802, b'C', b"T");
 
         assert_eq!(name, "chr17:7673803:C>T");
     }
 
     #[test]
     fn fallback_name_handles_multiallelic_alt_string() {
-        let name = SnpVcfReader::fallback_name("chr1", 99, b'G', b"AT");
+        let name = VcfReadOptions::fallback_name("chr1", 99, b'G', b"AT");
 
         assert_eq!(name, "chr1:100:G>AT");
     }
@@ -425,10 +414,10 @@ impl SnpVcfWriter {
     }
     pub fn write(&mut self, site: &RawSnpRecord, evidence: &[crate::discovery::SiteEvidence],
                  context: &str, known: bool, transcripts: &[String]) -> Result<()> {
-        use crate::discovery::base_index;
+        use crate::discovery::FragmentObservation;
         anyhow::ensure!(evidence.len() == self.samples && site.alternates.len() == 1, "invalid sample count or non-biallelic site");
-        let r = base_index(site.reference).context("invalid REF")?;
-        let a = base_index(site.alternates[0]).context("invalid ALT")?;
+        let r = FragmentObservation::base_index(site.reference).context("invalid REF")?;
+        let a = FragmentObservation::base_index(site.alternates[0]).context("invalid ALT")?;
         let mut record = self.writer.empty_record();
         record.set_rid(Some(u32::try_from(site.chr_id)?));
         record.set_pos(i64::from(site.pos0));

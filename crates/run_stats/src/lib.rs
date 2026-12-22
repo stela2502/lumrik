@@ -120,17 +120,8 @@ pub struct RunStats {
 impl fmt::Display for RunStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // --- helpers ---
-        fn pct(n: usize, d: usize) -> f32 {
-            if d == 0 {
-                0.0
-            } else {
-                (n as f32 / d as f32) * 100.0
-            }
-        }
-        fn dur_str(d: Duration) -> String {
-            let (h, m, s, ms) = RunStats::split_duration(d);
-            format!("{h} h {m} min {s} sec {ms} ms")
-        }
+
+
 
         let analyzed = if self.analyzed == 0 {
             self.total
@@ -169,31 +160,31 @@ impl fmt::Display for RunStats {
                 f,
                 "  cellular reads     : {} ({:.2}% of total)",
                 self.cellular_reads.to_formatted_string(&Locale::en),
-                pct(self.cellular_reads, self.total)
+                RunStats::pct(self.cellular_reads, self.total)
             )?;
             writeln!(
                 f,
                 "  ok reads           : {} ({:.2}% of analyzed)",
                 self.ok_reads.to_formatted_string(&Locale::en),
-                pct(self.ok_reads, analyzed)
+                RunStats::pct(self.ok_reads, analyzed)
             )?;
             writeln!(
                 f,
                 "  no cell id         : {} ({:.2}% of total)",
                 self.no_sample.to_formatted_string(&Locale::en),
-                pct(self.no_sample, self.total)
+                RunStats::pct(self.no_sample, self.total)
             )?;
             writeln!(
                 f,
                 "  no gene id         : {} ({:.2}% of total)",
                 self.no_data.to_formatted_string(&Locale::en),
-                pct(self.no_data, self.total)
+                RunStats::pct(self.no_data, self.total)
             )?;
             writeln!(
                 f,
                 "  multimapper        : {} ({:.2}% of analyzed)",
                 self.multimapper.to_formatted_string(&Locale::en),
-                pct(self.multimapper, analyzed)
+                RunStats::pct(self.multimapper, analyzed)
             )?;
             writeln!(
                 f,
@@ -204,31 +195,31 @@ impl fmt::Display for RunStats {
                 f,
                 "  filtered (unknown) : {} ({:.2}% of total)",
                 unknown.to_formatted_string(&Locale::en),
-                pct(unknown, self.total)
+                RunStats::pct(unknown, self.total)
             )?;
             writeln!(
                 f,
                 "    -> bad quality   : {} ({:.2}% of total)",
                 self.quality.to_formatted_string(&Locale::en),
-                pct(self.quality, self.total)
+                RunStats::pct(self.quality, self.total)
             )?;
             writeln!(
                 f,
                 "    -> too short     : {} ({:.2}% of total)",
                 self.length.to_formatted_string(&Locale::en),
-                pct(self.length, self.total)
+                RunStats::pct(self.length, self.total)
             )?;
             writeln!(
                 f,
                 "    -> N's           : {} ({:.2}% of total)",
                 self.n_s.to_formatted_string(&Locale::en),
-                pct(self.n_s, self.total)
+                RunStats::pct(self.n_s, self.total)
             )?;
             writeln!(
                 f,
                 "    -> polyA         : {} ({:.2}% of total)",
                 self.poly_a.to_formatted_string(&Locale::en),
-                pct(self.poly_a, self.total)
+                RunStats::pct(self.poly_a, self.total)
             )?;
             writeln!(f)?;
         }
@@ -264,7 +255,7 @@ impl fmt::Display for RunStats {
                     "  {:<32} {:<15} {:.2}",
                     format!("{name}:"),
                     value.to_formatted_string(&Locale::en),
-                    pct(*value, total)
+                    RunStats::pct(*value, total)
                 )?;
             }
             writeln!(f)?;
@@ -284,7 +275,7 @@ impl fmt::Display for RunStats {
                         "  {:<24} {:<15} {:.2}",
                         format!("{label}:"),
                         value.to_formatted_string(&Locale::en),
-                        pct(*value, total)
+                        RunStats::pct(*value, total)
                     )?;
                 }
                 writeln!(f)?;
@@ -343,7 +334,7 @@ impl fmt::Display for RunStats {
                     "  {:<32} {:<15} {:.2}",
                     k,
                     c.to_formatted_string(&Locale::en),
-                    pct(c, total),
+                    RunStats::pct(c, total),
                 )?;
             }
             writeln!(f)?;
@@ -401,13 +392,13 @@ impl fmt::Display for RunStats {
         writeln!(
             f,
             "  overall     : {}",
-            dur_str(self.absolute_start.elapsed().unwrap_or(Duration::new(0, 0)))
+            RunStats::dur_str(self.absolute_start.elapsed().unwrap_or(Duration::new(0, 0)))
         )?;
-        writeln!(f, "  file I/O    : {}", dur_str(self.file_io_time))?;
-        writeln!(f, "  single-cpu  : {}", dur_str(self.single_processor_time))?;
-        writeln!(f, "  multi-cpu   : {}", dur_str(self.multi_processor_time))?;
+        writeln!(f, "  file I/O    : {}", RunStats::dur_str(self.file_io_time))?;
+        writeln!(f, "  single-cpu  : {}", RunStats::dur_str(self.single_processor_time))?;
+        writeln!(f, "  multi-cpu   : {}", RunStats::dur_str(self.multi_processor_time))?;
         if self.subprocess_time != Duration::new(0, 0) {
-            writeln!(f, "  subprocess  : {}", dur_str(self.subprocess_time))?;
+            writeln!(f, "  subprocess  : {}", RunStats::dur_str(self.subprocess_time))?;
         }
 
         if !self.named_timings.is_empty() {
@@ -419,7 +410,7 @@ impl fmt::Display for RunStats {
 
             for name in names {
                 if let Some(duration) = self.named_timings.get(name) {
-                    writeln!(f, "  {:<32} {}", format!("{name}:"), dur_str(*duration))?;
+                    writeln!(f, "  {:<32} {}", format!("{name}:"), RunStats::dur_str(*duration))?;
                 }
             }
         }
@@ -1064,4 +1055,21 @@ mod tests {
         assert_eq!(hist.underflow, 1);
         assert_eq!(hist.overflow, 1);
     }
+}
+
+impl RunStats {
+fn dur_str(d: Duration) -> String {
+    let (h, m, s, ms) = RunStats::split_duration(d);
+    format!("{h} h {m} min {s} sec {ms} ms")
+}
+}
+
+impl RunStats {
+fn pct(n: usize, d: usize) -> f32 {
+    if d == 0 {
+        0.0
+    } else {
+        (n as f32 / d as f32) * 100.0
+    }
+}
 }

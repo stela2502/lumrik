@@ -62,7 +62,7 @@ fn illumina_normalize_pair_splits_cell_umi_and_insert() -> Result<()> {
 
     let mut partial = IlluminaPartial::new();
 
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     partial.normalize_pair(&r1, &r2, &config, &feature_mapper)?;
 
     assert_eq!(
@@ -147,7 +147,7 @@ fn illumina_normalize_pair_keeps_r2_when_r1_insert_is_too_short() -> Result<()> 
 
     let mut partial = IlluminaPartial::new();
 
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     partial.normalize_pair(&r1, &r2, &config, &feature_mapper)?;
 
     assert_eq!(
@@ -208,7 +208,7 @@ fn illumina_normalize_pair_rejects_read_without_complete_primer() {
 
     let mut partial = IlluminaPartial::new();
 
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     let result = partial.normalize_pair(&r1, &r2, &config, &feature_mapper);
 
     assert!(result.is_err(), "incomplete primer must be rejected");
@@ -250,7 +250,7 @@ fn illumina_normalize_pair_preserves_cell_and_umi_qualities() -> Result<()> {
 
     let mut partial = IlluminaPartial::new();
 
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     partial.normalize_pair(&r1, &r2, &config, &feature_mapper)?;
 
     assert_eq!(partial.candidates.len(), 1);
@@ -300,7 +300,7 @@ fn bd_rhapsody_normalizer_uses_corrected_cell_barcode() -> Result<()> {
     let r2 = fastq("read", b"TGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA");
 
     let mut partial = IlluminaPartial::new();
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
 
     partial.normalize_pair(&r1_a, &r2, &config, &feature_mapper)?;
     partial.normalize_pair(&r1_b, &r2, &config, &feature_mapper)?;
@@ -349,7 +349,7 @@ fn illumina_normalize_pair_trims_r2_readthrough_at_r1_primer_boundary() -> Resul
     assert_ne!(r2.seq, expected_biological_r2);
 
     let mut partial = IlluminaPartial::new();
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     partial.normalize_pair(&r1, &r2, &config, &feature_mapper)?;
 
     assert_eq!(partial.candidates.len(), 1);
@@ -401,7 +401,7 @@ fn illumina_normalize_pair_does_not_trim_biological_umi_lookalike() -> Result<()
     let r2 = fastq("read1", &r2_seq);
 
     let mut partial = IlluminaPartial::new();
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     partial.normalize_pair(&r1, &r2, &config, &feature_mapper)?;
 
     assert_eq!(partial.candidates.len(), 1);
@@ -435,7 +435,7 @@ fn illumina_normalize_pair_trims_four_base_terminal_readthrough() -> Result<()> 
     let r2_len = biological.len() + 4;
     let r2_seq = reverse_complement(&molecule[molecule.len() - r2_len..]);
     let mut partial = IlluminaPartial::new();
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     partial.normalize_pair(&r1, &fastq("read1", &r2_seq), &config, &feature_mapper)?;
 
     assert_eq!(
@@ -461,7 +461,7 @@ fn illumina_normalize_pair_trims_eight_base_terminal_readthrough() -> Result<()>
     let r2_len = biological.len() + 8;
     let r2_seq = reverse_complement(&molecule[molecule.len() - r2_len..]);
     let mut partial = IlluminaPartial::new();
-    let feature_mapper = fast_tag_mapper::FastTagMapper::new();
+    let feature_mapper = fast_tag_mapper::FastMapper::new();
     partial.normalize_pair(&r1, &fastq("read1", &r2_seq), &config, &feature_mapper)?;
 
     assert_eq!(

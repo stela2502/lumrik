@@ -12,7 +12,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use gtf_splice_index::SpliceIndex;
-use lumrik_status::{public_hostname, spawn_status_server};
+use lumrik_status::{StatusServer};
 use nelrune::progress::RunProgress;
 use sc_primer::{BdCellVersion, Chemistry, PrimerCli, RhapsodyWhitelist};
 use scdata::QuantData;
@@ -46,6 +46,7 @@ pub struct QuantCli {
     outpath: lumrik_clap::OutputDir,
 }
 
+impl QuantCli {
 pub fn run() -> Result<()> {
     let args = QuantCli::parse_from(std::env::args().skip(1));
     if args.threads > 0 {
@@ -62,8 +63,8 @@ pub fn run() -> Result<()> {
         None
     } else {
         let health_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), args.health_port);
-        let server = spawn_status_server(progress.state_handle(), health_addr)?;
-        let hostname = public_hostname(args.health_hostname.as_deref());
+        let server = StatusServer::spawn(progress.state_handle(), health_addr)?;
+        let hostname = StatusServer::public_hostname(args.health_hostname.as_deref());
         let url = format!("http://{}:{}", hostname, server.addr().port());
         progress.set_public_url(url.clone());
         eprintln!("[nelrune quant] health server: {url}");
@@ -118,7 +119,7 @@ pub fn run() -> Result<()> {
         );
         (data.cells_with_min_exonic_umis(min), None)
     } else {
-        let calling = bam_tide::results::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
+        let calling = bam_tide::results::BeaconCellCalling::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
         calling
             .write_tsv(args.outpath.join("cell_calling.tsv"))
             .map_err(anyhow::Error::msg)?;
@@ -170,7 +171,7 @@ pub fn run() -> Result<()> {
 
     progress.stage("writing numeric cell identifiers");
     progress.update_memory();
-    if let Some(whitelist) = rhapsody_whitelist(&args.primer.chemistry) {
+    if let Some(whitelist) = MatrixFeatureCounts::rhapsody_whitelist(&args.primer.chemistry) {
         for dir in [
             args.outpath.join("filtered/exprs"),
             args.outpath.join("filtered/exonic_exprs"),
@@ -179,7 +180,7 @@ pub fn run() -> Result<()> {
             args.outpath.join("raw/exonic_exprs"),
             args.outpath.join("raw/intronic_exprs"),
         ] {
-            write_numeric_barcodes(&dir, &whitelist)?;
+            MatrixFeatureCounts::write_numeric_barcodes(&dir, &whitelist)?;
         }
     }
 
@@ -290,6 +291,7 @@ pub fn run() -> Result<()> {
     progress.write_final_status(&args.outpath, "quant")?;
     Ok(())
 }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct MatrixFeatureCounts {
@@ -302,12 +304,12 @@ struct MatrixFeatureCounts {
 impl MatrixFeatureCounts {
     fn from_output(outpath: &Path) -> Result<Self> {
         Ok(Self {
-            raw_exonic: count_gzip_lines(&outpath.join("raw/exonic_exprs/features.tsv.gz"))?,
-            filtered_exonic: count_gzip_lines(
+            raw_exonic: MatrixFeatureCounts::count_gzip_lines(&outpath.join("raw/exonic_exprs/features.tsv.gz"))?,
+            filtered_exonic: MatrixFeatureCounts::count_gzip_lines(
                 &outpath.join("filtered/exonic_exprs/features.tsv.gz"),
             )?,
-            raw_intronic: count_gzip_lines(&outpath.join("raw/intronic_exprs/features.tsv.gz"))?,
-            filtered_intronic: count_gzip_lines(
+            raw_intronic: MatrixFeatureCounts::count_gzip_lines(&outpath.join("raw/intronic_exprs/features.tsv.gz"))?,
+            filtered_intronic: MatrixFeatureCounts::count_gzip_lines(
                 &outpath.join("filtered/intronic_exprs/features.tsv.gz"),
             )?,
         })
@@ -334,58 +336,60 @@ impl std::fmt::Display for MatrixFeatureCounts {
     }
 }
 
-fn count_gzip_lines(path: &Path) -> Result<usize> {
-    let file = fs::File::open(path)
-        .with_context(|| format!("opening matrix feature file {}", path.display()))?;
-    let reader = BufReader::new(GzDecoder::new(file));
-    let mut count = 0usize;
-    for line in reader.lines() {
-        line.with_context(|| format!("reading matrix feature file {}", path.display()))?;
-        count += 1;
-    }
-    Ok(count)
-}
-
-fn rhapsody_whitelist(chemistries: &[Chemistry]) -> Option<RhapsodyWhitelist> {
-    let version = if chemistries.contains(&Chemistry::BdV2_384) {
-        BdCellVersion::V2_384
-    } else if chemistries.contains(&Chemistry::BdV2_96) {
-        BdCellVersion::V2_96
-    } else if chemistries.contains(&Chemistry::BdV1) {
-        BdCellVersion::V1
-    } else if chemistries.contains(&Chemistry::BdV2_384Vdj) {
-        BdCellVersion::V2_384Vdj
-    } else {
-        return None;
-    };
-    Some(RhapsodyWhitelist::builtin(version))
-}
-
-fn write_numeric_barcodes(dir: &Path, whitelist: &RhapsodyWhitelist) -> Result<()> {
-    let input = dir.join("barcodes.tsv.gz");
-    if !input.is_file() {
-        return Ok(());
+impl MatrixFeatureCounts {
+    fn count_gzip_lines(path: &Path) -> Result<usize> {
+        let file = fs::File::open(path)
+            .with_context(|| format!("opening matrix feature file {}", path.display()))?;
+        let reader = BufReader::new(GzDecoder::new(file));
+        let mut count = 0usize;
+        for line in reader.lines() {
+            line.with_context(|| format!("reading matrix feature file {}", path.display()))?;
+            count += 1;
+        }
+        Ok(count)
     }
 
-    let output = dir.join("barcodes.numeric.tsv.gz");
-    let reader = BufReader::new(GzDecoder::new(fs::File::open(&input)?));
-    let mut writer = BufWriter::new(GzEncoder::new(
-        fs::File::create(&output)?,
-        Compression::default(),
-    ));
-
-    for line in reader.lines() {
-        let barcode = line?;
-        let numeric = whitelist
-            .cell_id_for_seq(barcode.as_bytes())
-            .with_context(|| {
-                format!(
-                    "BD barcode '{}' from {} has no numeric Rhapsody id",
-                    barcode,
-                    input.display()
-                )
-            })?;
-        writeln!(writer, "{numeric}")?;
+    fn rhapsody_whitelist(chemistries: &[Chemistry]) -> Option<RhapsodyWhitelist> {
+        let version = if chemistries.contains(&Chemistry::BdV2_384) {
+            BdCellVersion::V2_384
+        } else if chemistries.contains(&Chemistry::BdV2_96) {
+            BdCellVersion::V2_96
+        } else if chemistries.contains(&Chemistry::BdV1) {
+            BdCellVersion::V1
+        } else if chemistries.contains(&Chemistry::BdV2_384Vdj) {
+            BdCellVersion::V2_384Vdj
+        } else {
+            return None;
+        };
+        Some(RhapsodyWhitelist::builtin(version))
     }
-    Ok(())
+
+    fn write_numeric_barcodes(dir: &Path, whitelist: &RhapsodyWhitelist) -> Result<()> {
+        let input = dir.join("barcodes.tsv.gz");
+        if !input.is_file() {
+            return Ok(());
+        }
+
+        let output = dir.join("barcodes.numeric.tsv.gz");
+        let reader = BufReader::new(GzDecoder::new(fs::File::open(&input)?));
+        let mut writer = BufWriter::new(GzEncoder::new(
+            fs::File::create(&output)?,
+            Compression::default(),
+        ));
+
+        for line in reader.lines() {
+            let barcode = line?;
+            let numeric = whitelist
+                .cell_id_for_seq(barcode.as_bytes())
+                .with_context(|| {
+                    format!(
+                        "BD barcode '{}' from {} has no numeric Rhapsody id",
+                        barcode,
+                        input.display()
+                    )
+                })?;
+            writeln!(writer, "{numeric}")?;
+        }
+        Ok(())
+    }
 }

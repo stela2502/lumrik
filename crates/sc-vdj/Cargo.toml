@@ -6,6 +6,7 @@ license = "AGPL-3.0-or-later"
 description = "Clean single-cell V(D)J reconstruction for Lumrik/Nelrune"
 
 [dependencies]
+bam_tide = { path = "../bam_tide" }
 reference_curator = { path = "../reference_curator" }
 imgt = { path = "../imgt" }
 degenerate-index = { path = "../degenerate-index" }
@@ -20,7 +21,6 @@ flate2 = "1"
 fast_tag_mapper = { path = "../fast_tag_mapper" }
 gtf_splice_index = { path = "../gtf_splice_index" }
 run_stats = { path = "../run_stats" }
-lumrik-status = { path = "../lumrik-status" }
 rayon = "1"
 rust-htslib = { path = "../rust-htslib" }
 scdata = { path = "../scdata" }
@@ -30,3 +30,4 @@ onehot_dna = { path = "../onehot_dna" }
 
 [dev-dependencies]
 tempfile = "3"
+sc-simulate = { path = "../sc-simulate" }

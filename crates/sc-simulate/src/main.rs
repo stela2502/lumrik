@@ -1,3 +1,3 @@
 fn main() -> anyhow::Result<()> {
-    sc_simulate::run()
+    sc_simulate::FixtureArgs::run(std::env::args())
 }

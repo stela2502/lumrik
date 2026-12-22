@@ -62,87 +62,90 @@ impl From<&Args> for ConvertOptions {
     }
 }
 
-fn convert<R: BufRead, W: Write>(mut reader: R, mut writer: W, options: &ConvertOptions) -> Result<()> {
-    let whitelist = RhapsodyWhitelist::builtin(options.chemistry.version());
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
-        bail!("empty input TSV");
-    }
+impl ConvertOptions {
+    fn convert<R: BufRead, W: Write>(&self, mut reader: R, mut writer: W) -> Result<()> {
+        let whitelist = RhapsodyWhitelist::builtin(self.chemistry.version());
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            bail!("empty input TSV");
+        }
 
-    let header: Vec<String> = line
-        .trim_end_matches(['\r', '\n'])
-        .split('\t')
-        .map(str::to_owned)
-        .collect();
+        let header: Vec<String> = line
+            .trim_end_matches(['\r', '\n'])
+            .split('\t')
+            .map(str::to_owned)
+            .collect();
 
-    let columns = &header;
-    let source = columns
-        .iter()
-        .position(|c| *c == options.column)
-        .with_context(|| format!("missing barcode column {:?}", options.column))?;
-    let target = columns.iter().position(|c| *c == options.output_column);
-    writeln!(
-        writer,
-        "{}{}",
-        header.join("\t"),
-        if target.is_none() {
-            format!("\t{}", options.output_column)
-        } else {
-            String::new()
-        }
-    )?;
-    let (mut rows, mut converted, mut failed, mut preserved, mut conflicts) =
-        (0u64, 0u64, 0u64, 0u64, 0u64);
-    line.clear();
-    while reader.read_line(&mut line)? != 0 {
-        let raw = line.trim_end_matches(['\r', '\n']);
-        let mut fields: Vec<&str> = raw.split('\t').collect();
-        if fields.len() != columns.len() {
-            bail!(
-                "row {} has {} columns; expected {}",
-                rows + 2,
-                fields.len(),
-                columns.len()
-            );
-        }
-        rows += 1;
-        let barcode = fields[source].trim().to_ascii_uppercase();
-        let numeric = whitelist.cell_id_for_seq(barcode.as_bytes());
-        let existing = target.map(|i| fields[i].trim()).unwrap_or("");
-        let has_existing = !existing.is_empty() && !existing.eq_ignore_ascii_case("NA");
-        let calculated = numeric.map(|n| n.to_string());
-        if numeric.is_some() {
-            converted += 1;
-        } else {
-            failed += 1;
-        }
-        if has_existing && calculated.as_deref() != Some(existing) {
-            conflicts += 1;
-        }
-        let value = if has_existing && !options.overwrite {
-            preserved += 1;
-            existing.to_owned()
-        } else {
-            calculated.unwrap_or_default()
-        };
-        if let Some(i) = target {
-            fields[i] = &value;
-        }
+        let columns = &header;
+        let source = columns
+            .iter()
+            .position(|c| *c == self.column)
+            .with_context(|| format!("missing barcode column {:?}", self.column))?;
+        let target = columns.iter().position(|c| *c == self.output_column);
         writeln!(
             writer,
             "{}{}",
-            fields.join("\t"),
+            header.join("\t"),
             if target.is_none() {
-                format!("\t{value}")
+                format!("\t{}", self.output_column)
             } else {
                 String::new()
             }
         )?;
+        let (mut rows, mut converted, mut failed, mut preserved, mut conflicts) =
+            (0u64, 0u64, 0u64, 0u64, 0u64);
         line.clear();
+        while reader.read_line(&mut line)? != 0 {
+            let raw = line.trim_end_matches(['\r', '\n']);
+            let mut fields: Vec<&str> = raw.split('\t').collect();
+            if fields.len() != columns.len() {
+                bail!(
+                    "row {} has {} columns; expected {}",
+                    rows + 2,
+                    fields.len(),
+                    columns.len()
+                );
+            }
+            rows += 1;
+            let barcode = fields[source].trim().to_ascii_uppercase();
+            let numeric = whitelist.cell_id_for_seq(barcode.as_bytes());
+            let existing = target.map(|i| fields[i].trim()).unwrap_or("");
+            let has_existing = !existing.is_empty() && !existing.eq_ignore_ascii_case("NA");
+            let calculated = numeric.map(|n| n.to_string());
+            if numeric.is_some() {
+                converted += 1;
+            } else {
+                failed += 1;
+            }
+            if has_existing && calculated.as_deref() != Some(existing) {
+                conflicts += 1;
+            }
+            let value = if has_existing && !self.overwrite {
+                preserved += 1;
+                existing.to_owned()
+            } else {
+                calculated.unwrap_or_default()
+            };
+            if let Some(i) = target {
+                fields[i] = &value;
+            }
+            writeln!(
+                writer,
+                "{}{}",
+                fields.join("\t"),
+                if target.is_none() {
+                    format!("\t{value}")
+                } else {
+                    String::new()
+                }
+            )?;
+            line.clear();
+        }
+        writer.flush()?;
+        eprintln!("Input rows: {rows}\nConverted barcodes: {converted}\nUnconvertible barcodes: {failed}\nPreserved existing IDs: {preserved}\nExisting ID conflicts: {conflicts}\nOutput rows: {rows}");
+        Ok(())
     }
-    writer.flush()?;
-    eprintln!("Input rows: {rows}\nConverted barcodes: {converted}\nUnconvertible barcodes: {failed}\nPreserved existing IDs: {preserved}\nExisting ID conflicts: {conflicts}\nOutput rows: {rows}");
-    Ok(())
+
 }
 
 fn main() -> Result<()> {
@@ -161,7 +164,7 @@ fn main() -> Result<()> {
     let output = File::create(&args.output)
         .with_context(|| format!("creating {}", args.output.display()))?;
     let options = ConvertOptions::from(&args);
-    convert(BufReader::new(reader), BufWriter::new(output), &options)
+    options.convert(BufReader::new(reader), BufWriter::new(output))
 }
 
 #[cfg(test)]
@@ -179,7 +182,7 @@ mod tests {
             overwrite: false,
         };
         let mut out = Vec::new();
-        convert(input.as_bytes(), &mut out, &options).unwrap();
+        options.convert(input.as_bytes(), &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains(&format!("{barcode}\t1234\tIGH")));
         assert!(text.contains("BAD\t\tIGK"));

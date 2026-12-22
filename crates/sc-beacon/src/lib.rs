@@ -14,17 +14,17 @@ mod reporting;
 mod runner;
 mod utils;
 
-pub use background::{AmbientModel, BackgroundConfig};
+pub use background::AmbientModel;
 pub use beacon_result::BeaconResult;
 pub use binary_counts::{
-    BinaryCountFit, BinaryCountFitConfig, fit_binary_counts, fit_binary_counts_with_config,
+    BinaryCountFit, BinaryCountFitConfig,
 };
 pub use caller::{CallConfig, GuideCall, GuideCalls};
 pub use cell_guide_assignments::{CellGuideAssignment, CellGuideAssignments, GuideEvidence};
 pub use dataset::{GuideDataset, GuideObservation};
 pub use guide_stats::{MultiGuideGapStats, MultiGuideGapStatsTable};
 pub use model::{FitConfig, FittedModel, GuideExpressionModel};
-pub use runner::run_from_scdata;
 
-pub use count_qc::write_count_qc;
-pub use knee_counts::{KneeCountFit, fit_knee_counts};
+
+
+pub use knee_counts::KneeCountFit;

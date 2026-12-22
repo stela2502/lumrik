@@ -24,16 +24,16 @@ use gtf_splice_index::SpliceIndex;
 use sc_mapper::{MapperKind, MappingCall, StreamingMapper};
 use scdata::QuantData;
 
-use lumrik_status::{public_hostname, spawn_status_server};
+use lumrik_status::{StatusServer};
 use nelrune::cli::Cli;
 use nelrune::progress::RunProgress;
 
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
-        Some("prepare-fastqs") => return prepare_fastqs::run(),
-        Some("quant") => return quant::run(),
-        Some("bam-quant") => return bam_quant::run(),
-        Some("vdj") => return vdj::run(),
+        Some("prepare-fastqs") => return prepare_fastqs::PrepareFastqsCli::run(),
+        Some("quant") => return quant::QuantCli::run(),
+        Some("bam-quant") => return quant::QuantCli::run(),
+        Some("vdj") => return vdj::Cli::run(),
         _ => {}
     }
 
@@ -69,8 +69,8 @@ fn run(args: Cli) -> Result<()> {
     } else {
         let health_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), args.health_port);
 
-        let server = spawn_status_server(progress.state_handle(), health_addr)?;
-        let hostname = public_hostname(args.health_hostname.as_deref());
+        let server = StatusServer::spawn(progress.state_handle(), health_addr)?;
+        let hostname = StatusServer::public_hostname(args.health_hostname.as_deref());
         let url = format!("http://{}:{}", hostname, server.addr().port());
         progress.set_public_url(url.clone());
         eprintln!("[nelrune] health server: {url}");
@@ -101,7 +101,7 @@ fn run(args: Cli) -> Result<()> {
             .with_context(|| format!("creating mapper BAM directory {}", parent.display()))?;
     }
 
-    let (mut feature_counts, submitted) = if args.mapper.mapper == MapperKind::Minimap2 {
+    let (feature_counts, submitted) = if args.mapper.mapper == MapperKind::Minimap2 {
         let bam_input = args.bam.as_deref().ok_or_else(|| {
             anyhow::anyhow!("two-phase minimap2 currently requires ONT --bam input")
         })?;
@@ -285,7 +285,7 @@ pub(crate) fn quantify_mapped_bam(
     } else {
         println!("Running sc-beacon barcode-rank knee cell identification and QC...");
 
-        let calling = bam_tide::results::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
+        let calling = bam_tide::results::BeaconCellCalling::beacon_cell_calling(&data).map_err(anyhow::Error::msg)?;
 
         std::fs::create_dir_all(&outpath)
             .with_context(|| format!("creating {}", outpath.display()))?;
@@ -805,7 +805,7 @@ impl MapperBamSink {
             .as_mut()
             .context("mapper BAM writer not initialized")?;
 
-        for record in call.records.records {
+        for record in call.records {
             let record = record.into_inner();
             writer.write(&record).context("writing mapper BAM record")?;
         }

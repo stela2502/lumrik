@@ -89,6 +89,7 @@ impl SourceManifest {
     }
 }
 
+impl SourceManifest {
 fn builtin(assembly: &str) -> Result<SourceManifest> {
     match assembly {
         "hg38" => SourceManifest::from_yaml(HG38),
@@ -118,7 +119,9 @@ fn builtin(assembly: &str) -> Result<SourceManifest> {
         }),
     }
 }
+}
 
+impl ResourceSpec {
 pub(super) fn download(url: &str, path: &Path) -> Result<()> {
     if path.is_file() {
         return Ok(());
@@ -142,7 +145,9 @@ pub(super) fn download(url: &str, path: &Path) -> Result<()> {
     std::fs::rename(&partial, path)?;
     Ok(())
 }
+}
 
+impl ResolvedSource {
 fn resolved(provider: String, url: String, path: Option<&Path>) -> ResolvedSource {
     let bytes = path.and_then(|p| std::fs::metadata(p).ok().map(|m| m.len()));
     let sha256 = path.and_then(|p| {
@@ -167,6 +172,7 @@ fn resolved(provider: String, url: String, path: Option<&Path>) -> ResolvedSourc
         retrieved_unix_seconds,
     }
 }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct AnnotationOptions {
@@ -176,12 +182,13 @@ pub struct AnnotationOptions {
     pub explicit_gtf: Option<PathBuf>,
 }
 
+impl SourceManifest {
 pub fn fetch_assembly_with_annotation(
     assembly: &str,
     cache_root: &Path,
     annotation: &AnnotationOptions,
 ) -> Result<PathBuf> {
-    let mut manifest = builtin(assembly)?;
+    let mut manifest = SourceManifest::builtin(assembly)?;
     if manifest.reference.name != assembly {
         bail!(
             "source manifest names {} but {assembly} was requested",
@@ -193,7 +200,7 @@ pub fn fetch_assembly_with_annotation(
 
     let mut ran_ucsc = false;
     let mut failures = Vec::new();
-    let (imgt_resources, imgt_failures) = imgt::fetch(cache_root);
+    let (imgt_resources, imgt_failures) = Self::fetch_imgt(cache_root);
     failures.extend(imgt_failures);
     for resource in &mut manifest.resources {
         let mut providers = resource.providers.clone();
@@ -206,7 +213,7 @@ pub fn fetch_assembly_with_annotation(
         let provider_adapter = provider.adapter.clone();
         if provider_adapter.as_deref() == Some("ucsc") {
             if !ran_ucsc {
-                let result = ucsc::fetch_from_base_with_gencode(
+                let result = SourceManifest::fetch_from_base_with_gencode(
                     assembly,
                     cache_root,
                     provider_url.trim_end_matches('/'),
@@ -220,19 +227,19 @@ pub fn fetch_assembly_with_annotation(
                     continue;
                 }
             }
-            resource.resolved = Some(resolved(provider_name, provider_url, None));
+            resource.resolved = Some(ResolvedSource::resolved(provider_name, provider_url, None));
             continue;
         }
         let Some(rel) = &resource.file else {
             continue;
         };
         let path = root.join(rel);
-        if let Err(err) = download(&provider_url, &path) {
+        if let Err(err) = ResourceSpec::download(&provider_url, &path) {
             eprintln!("[ommverse] warning: {err:#}");
             failures.push(format!("{}: {err:#}", resource.kind));
             continue;
         }
-        resource.resolved = Some(resolved(provider_name, provider_url, Some(&path)));
+        resource.resolved = Some(ResolvedSource::resolved(provider_name, provider_url, Some(&path)));
     }
     if let Some(gtf) = &annotation.explicit_gtf {
         let canonical = gtf
@@ -245,7 +252,7 @@ pub fn fetch_assembly_with_annotation(
             format: Some("gtf".to_owned()),
             file: Some(canonical.clone()),
             providers: Vec::new(),
-            resolved: Some(resolved(
+            resolved: Some(ResolvedSource::resolved(
                 "user".to_owned(),
                 canonical.display().to_string(),
                 Some(&canonical),
@@ -281,7 +288,10 @@ pub fn fetch_assembly_with_annotation(
     if repair_path.is_file() { std::fs::remove_file(repair_path)?; }
     Ok(root)
 }
+}
 
+impl SourceManifest {
 pub fn fetch_assembly(assembly: &str, cache_root: &Path) -> Result<PathBuf> {
-    fetch_assembly_with_annotation(assembly, cache_root, &AnnotationOptions::default())
+    SourceManifest::fetch_assembly_with_annotation(assembly, cache_root, &AnnotationOptions::default())
+}
 }

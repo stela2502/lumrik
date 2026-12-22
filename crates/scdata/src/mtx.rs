@@ -28,7 +28,7 @@ pub struct MexFeatureIndex {
 impl MexFeatureIndex {
     pub fn from_dir(dir: impl AsRef<Path>, feature_type: &str) -> Result<Self> {
         let dir = dir.as_ref();
-        let path = find_text_file(
+        let path = MexFeatureIndex::find_text_file(
             dir,
             &[
                 "features.tsv.gz",
@@ -37,7 +37,7 @@ impl MexFeatureIndex {
                 "genes.tsv",
             ],
         )?;
-        let reader = text_lines(&path)?;
+        let reader = MexFeatureIndex::text_lines(&path)?;
 
         let mut features = Vec::new();
         let mut name_to_id = HashMap::new();
@@ -134,6 +134,7 @@ impl FeatureIndex for MexFeatureIndex {
     }
 }
 
+impl MexFeatureIndex {
 /// Load one selected 10x feature type into `Scdata`.
 ///
 /// Returns the sparse counts, the selected feature index, and the barcode
@@ -145,7 +146,7 @@ pub fn load_mtx_feature_matrix(
 ) -> Result<(Scdata, MexFeatureIndex, usize)> {
     let dir = dir.as_ref();
     let index = MexFeatureIndex::from_dir(dir, feature_type)?;
-    let barcodes = read_mtx_barcodes(dir)?;
+    let barcodes = MexFeatureIndex::read_mtx_barcodes(dir)?;
 
     let cell_barcode_len = barcodes
         .first()
@@ -161,8 +162,8 @@ pub fn load_mtx_feature_matrix(
     let mut cells = Scdata::new(threads.max(1), MatrixValueType::Integer);
     let mut report = RunStats::new(None, 0.0, 0);
 
-    let matrix_path = find_text_file(dir, &["matrix.mtx.gz", "matrix.mtx"])?;
-    let mut lines = text_lines(&matrix_path)?;
+    let matrix_path = MexFeatureIndex::find_text_file(dir, &["matrix.mtx.gz", "matrix.mtx"])?;
+    let mut lines = MexFeatureIndex::text_lines(&matrix_path)?;
     let mut header_seen = false;
     let mut dims_seen = false;
 
@@ -242,7 +243,9 @@ pub fn load_mtx_feature_matrix(
 
     Ok((cells, index, cell_barcode_len))
 }
+}
 
+impl MexFeatureIndex {
 /// Return the packed cell ids from a 10x-style MEX export.
 ///
 /// `path` may point either at the MEX directory itself or at a Nelrune
@@ -250,44 +253,48 @@ pub fn load_mtx_feature_matrix(
 /// barcode files are accepted. Consumers should use this API instead of
 /// interpreting `barcodes.tsv[.gz]` themselves.
 pub fn read_mtx_cell_ids(path: impl AsRef<Path>) -> Result<HashSet<u64>> {
-    let dir = resolve_mtx_dir(path.as_ref())?;
-    Ok(read_mtx_barcodes(&dir)?
+    let dir = MexFeatureIndex::resolve_mtx_dir(path.as_ref())?;
+    Ok(MexFeatureIndex::read_mtx_barcodes(&dir)?
         .into_iter()
         .map(|(_, id)| id)
         .collect())
 }
+}
 
-fn resolve_mtx_dir(path: &Path) -> Result<std::path::PathBuf> {
-    if barcode_path(path).is_some() {
-        return Ok(path.to_path_buf());
+impl MexFeatureIndex {
+    fn resolve_mtx_dir(path: &Path) -> Result<std::path::PathBuf> {
+        if MexFeatureIndex::barcode_path(path).is_some() {
+            return Ok(path.to_path_buf());
+        }
+
+        let exonic = path.join("exonic");
+        if MexFeatureIndex::barcode_path(&exonic).is_some() {
+            return Ok(exonic);
+        }
+
+        bail!(
+            "{} is neither a MEX directory nor an analysis directory containing exonic/barcodes.tsv[.gz]",
+            path.display()
+        )
     }
 
-    let exonic = path.join("exonic");
-    if barcode_path(&exonic).is_some() {
-        return Ok(exonic);
+    fn find_text_file(dir: &Path, names: &[&str]) -> Result<std::path::PathBuf> {
+        names
+            .iter()
+            .map(|name| dir.join(name))
+            .find(|path| path.is_file())
+            .with_context(|| format!("none of {} found in {}", names.join(", "), dir.display()))
     }
 
-    bail!(
-        "{} is neither a MEX directory nor an analysis directory containing exonic/barcodes.tsv[.gz]",
-        path.display()
-    )
+    fn barcode_path(dir: &Path) -> Option<std::path::PathBuf> {
+        ["barcodes.tsv.gz", "barcodes.tsv"]
+            .into_iter()
+            .map(|name| dir.join(name))
+            .find(|path| path.is_file())
+    }
 }
 
-fn find_text_file(dir: &Path, names: &[&str]) -> Result<std::path::PathBuf> {
-    names
-        .iter()
-        .map(|name| dir.join(name))
-        .find(|path| path.is_file())
-        .with_context(|| format!("none of {} found in {}", names.join(", "), dir.display()))
-}
-
-fn barcode_path(dir: &Path) -> Option<std::path::PathBuf> {
-    ["barcodes.tsv.gz", "barcodes.tsv"]
-        .into_iter()
-        .map(|name| dir.join(name))
-        .find(|path| path.is_file())
-}
-
+impl MexFeatureIndex {
 /// Return barcode labels together with stable internal cell ids in MEX column order.
 ///
 /// DNA barcodes retain Lumrik's packed `IntToDna` identity so imported Lumrik/10x
@@ -296,13 +303,13 @@ fn barcode_path(dir: &Path) -> Option<std::path::PathBuf> {
 /// label is preserved for analysis/reporting. Consumers must never decode these ids
 /// back into barcode strings; the label in this return value is authoritative.
 pub fn read_mtx_barcodes(dir: &Path) -> Result<Vec<(String, u64)>> {
-    let path = barcode_path(dir).with_context(|| {
+    let path = MexFeatureIndex::barcode_path(dir).with_context(|| {
         format!(
             "no barcodes.tsv.gz or barcodes.tsv found in {}",
             dir.display()
         )
     })?;
-    let reader = text_lines(&path)?;
+    let reader = MexFeatureIndex::text_lines(&path)?;
     let mut out = Vec::new();
     let mut ids = HashMap::<u64, String>::new();
 
@@ -313,7 +320,7 @@ pub fn read_mtx_barcodes(dir: &Path) -> Result<Vec<(String, u64)>> {
             continue;
         }
 
-        let id = external_cell_id(&barcode);
+        let id = MexFeatureIndex::external_cell_id(&barcode);
         if let Some(previous) = ids.insert(id, barcode.clone()) {
             if previous != barcode {
                 bail!(
@@ -328,37 +335,40 @@ pub fn read_mtx_barcodes(dir: &Path) -> Result<Vec<(String, u64)>> {
 
     Ok(out)
 }
-
-fn external_cell_id(label: &str) -> u64 {
-    let sequence = label.split_once('-').map(|(seq, _)| seq).unwrap_or(label);
-
-    if !sequence.is_empty()
-        && sequence
-            .bytes()
-            .all(|base| matches!(base.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T'))
-    {
-        return IntToDna::new(sequence.as_bytes()).into_u64();
-    }
-
-    if let Ok(id) = label.parse::<u64>() {
-        return id;
-    }
-
-    // FNV-1a gives arbitrary external labels a stable process-independent id.
-    // Collisions are checked explicitly by `read_mtx_barcodes`.
-    let mut hash = 0xcbf29ce484222325_u64;
-    for byte in label.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
 }
 
-fn text_lines(path: &Path) -> Result<Box<dyn Iterator<Item = std::io::Result<String>>>> {
-    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    if path.extension().and_then(|x| x.to_str()) == Some("gz") {
-        Ok(Box::new(BufReader::new(MultiGzDecoder::new(file)).lines()))
-    } else {
-        Ok(Box::new(BufReader::new(file).lines()))
+impl MexFeatureIndex {
+    fn external_cell_id(label: &str) -> u64 {
+        let sequence = label.split_once('-').map(|(seq, _)| seq).unwrap_or(label);
+
+        if !sequence.is_empty()
+            && sequence
+                .bytes()
+                .all(|base| matches!(base.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T'))
+        {
+            return IntToDna::new(sequence.as_bytes()).into_u64();
+        }
+
+        if let Ok(id) = label.parse::<u64>() {
+            return id;
+        }
+
+        // FNV-1a gives arbitrary external labels a stable process-independent id.
+        // Collisions are checked explicitly by `read_mtx_barcodes`.
+        let mut hash = 0xcbf29ce484222325_u64;
+        for byte in label.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash
+    }
+
+    fn text_lines(path: &Path) -> Result<Box<dyn Iterator<Item = std::io::Result<String>>>> {
+        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        if path.extension().and_then(|x| x.to_str()) == Some("gz") {
+            Ok(Box::new(BufReader::new(MultiGzDecoder::new(file)).lines()))
+        } else {
+            Ok(Box::new(BufReader::new(file).lines()))
+        }
     }
 }

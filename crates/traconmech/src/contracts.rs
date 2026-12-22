@@ -199,12 +199,20 @@ pub const TEMPLATES: &[Template] = &[
     },
 ];
 
-pub fn validate() -> Result<()> {
+pub struct ContractRegistry {
+    results: &'static [Entry], callbacks: &'static [Entry],
+    providers: &'static [Entry], templates: &'static [Template],
+}
+impl Default for ContractRegistry {
+    fn default() -> Self { Self { results: RESULTS, callbacks: CALLBACKS, providers: PROVIDERS, templates: TEMPLATES } }
+}
+impl ContractRegistry {
+pub fn validate(&self) -> Result<()> {
     let mut ids = HashSet::new();
     for (kind, entries) in [
-        ("result", RESULTS),
-        ("callback", CALLBACKS),
-        ("provider", PROVIDERS),
+        ("result", self.results),
+        ("callback", self.callbacks),
+        ("provider", self.providers),
     ] {
         ids.clear();
         for e in entries {
@@ -216,7 +224,7 @@ pub fn validate() -> Result<()> {
         }
     }
     ids.clear();
-    for t in TEMPLATES {
+    for t in self.templates {
         ensure!(ids.insert(t.entry.id), "duplicate template: {}", t.entry.id);
         ensure!(
             !t.outputs.is_empty() && !t.prompt.is_empty(),
@@ -225,16 +233,16 @@ pub fn validate() -> Result<()> {
         );
         for id in t.inputs {
             ensure!(
-                PROVIDERS.iter().any(|p| p.id == *id),
+                self.providers.iter().any(|p| p.id == *id),
                 "unknown provider {id}"
             );
         }
         for id in t.outputs {
-            ensure!(RESULTS.iter().any(|p| p.id == *id), "unknown result {id}");
+            ensure!(self.results.iter().any(|p| p.id == *id), "unknown result {id}");
         }
         for id in t.callbacks {
             ensure!(
-                CALLBACKS.iter().any(|p| p.id == *id),
+                self.callbacks.iter().any(|p| p.id == *id),
                 "unknown callback {id}"
             );
         }
@@ -242,16 +250,18 @@ pub fn validate() -> Result<()> {
     Ok(())
 }
 
-pub fn registry_json() -> Result<Value> {
-    validate()?;
+pub fn registry_json(&self) -> Result<Value> {
+    self.validate()?;
     Ok(
-        json!({"schema_version":1,"result_types":RESULTS.iter().map(|x|x.json()).collect::<Vec<_>>(),
-        "callbacks":CALLBACKS.iter().map(|x|x.json()).collect::<Vec<_>>(),
-        "evidence_providers":PROVIDERS.iter().map(|x|x.json()).collect::<Vec<_>>(),
-        "templates":TEMPLATES.iter().map(|t|json!({"id":t.entry.id,"title":t.entry.title,
+        json!({"schema_version":1,"result_types":self.results.iter().map(|x|x.json()).collect::<Vec<_>>(),
+        "callbacks":self.callbacks.iter().map(|x|x.json()).collect::<Vec<_>>(),
+        "evidence_providers":self.providers.iter().map(|x|x.json()).collect::<Vec<_>>(),
+        "templates":self.templates.iter().map(|t|json!({"id":t.entry.id,"title":t.entry.title,
             "description":t.entry.description,"status":t.entry.status.as_str(),
             "inputs":t.inputs,"returns":t.outputs,"callbacks":t.callbacks,"prompt":t.prompt})).collect::<Vec<_>>() }),
     )
+}
+
 }
 
 #[cfg(test)]
@@ -259,11 +269,11 @@ mod tests {
     use super::*;
     #[test]
     fn contracts_are_valid() {
-        validate().unwrap();
+        ContractRegistry::default().validate().unwrap();
     }
     #[test]
     fn registry_has_templates_and_providers() {
-        let v = registry_json().unwrap();
+        let v = ContractRegistry::default().registry_json().unwrap();
         assert!(v["templates"].as_array().unwrap().len() >= 3);
         assert_eq!(v["schema_version"], 1);
     }

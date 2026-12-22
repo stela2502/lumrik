@@ -6,11 +6,12 @@
 mod genes_transcripts;
 
 pub use genes_transcripts::{
-    GeneTranscriptPlotOptions, plot_gene_transcripts, plot_gene_transcripts_with_options,
+    GeneTranscriptPlotOptions,
 };
 
 use std::path::{Path, PathBuf};
 
+impl GeneTranscriptPlotOptions {
 /// Resolve a multi-gene plot output prefix deterministically.
 ///
 /// Unlike the former implementation, the meaning never depends on whether
@@ -21,20 +22,21 @@ pub fn gene_plot_output_path(out: &Path, gene: &str) -> PathBuf {
     path.push(".svg");
     PathBuf::from(path)
 }
+}
 
 #[cfg(test)]
 mod tests {
-    use super::gene_plot_output_path;
+    use super::GeneTranscriptPlotOptions;
     use std::path::Path;
 
     #[test]
     fn genome_plot_output_is_always_a_prefix() {
         assert_eq!(
-            gene_plot_output_path(Path::new("results/TP53_"), "TP53"),
+            GeneTranscriptPlotOptions::gene_plot_output_path(Path::new("results/TP53_"), "TP53"),
             Path::new("results/TP53_TP53.svg")
         );
         assert_eq!(
-            gene_plot_output_path(Path::new("results/GENE_"), "TP53"),
+            GeneTranscriptPlotOptions::gene_plot_output_path(Path::new("results/GENE_"), "TP53"),
             Path::new("results/GENE_TP53.svg")
         );
     }

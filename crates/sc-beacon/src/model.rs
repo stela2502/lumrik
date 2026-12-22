@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use crate::background::AmbientModel;
 use crate::dataset::{GuideDataset, GuideObservation};
-use crate::stats::{PosteriorEvidence, expected_ambient_given_true};
+use crate::stats::PosteriorEvidence;
 
 #[derive(Debug, Clone)]
 pub struct FitConfig {
@@ -68,7 +68,9 @@ pub struct GuideExpressionModel {
 
 #[derive(Debug, Clone)]
 pub struct ObservationFit {
-    pub observation: GuideObservation,
+    pub cell_id: u64,
+    pub guide_id: u32,
+    pub count: u32,
     pub evidence: PosteriorEvidence,
     pub expected_ambient: f64,
     pub expected_true: f64,
@@ -86,192 +88,196 @@ pub struct FittedModel {
     pub diagnostics: Vec<FitIteration>,
 }
 
-pub fn fit_mixture(
-    data: &GuideDataset,
-    ambient: &AmbientModel,
-    cfg: &FitConfig,
-) -> Result<FittedModel> {
-    if data.n_guides() != ambient.guide_probability.len() {
-        bail!("Guide count differs between ambient model and filtered data");
-    }
-
-    if data.n_cells() == 0 {
-        bail!("Cannot fit guide model without filtered cells");
-    }
-
-    let mut lambda_by_cell: HashMap<u64, f64> = data
-        .cell_ids
-        .iter()
-        .copied()
-        .map(|cell_id| {
-            (
-                cell_id,
-                (data.cell_total(cell_id) as f64).max(cfg.minimum_lambda),
-            )
-        })
-        .collect();
-
-    let mut guides = initialize_guides(data, &ambient, &lambda_by_cell, cfg);
-
-    // Keep guide boundaries once. Because observations are flattened in
-    // guide-major order, the M-step can work on slices without allocating a
-    // Vec<&ObservationFit> for every guide on every iteration.
-    let mut guide_ranges = Vec::with_capacity(data.by_guide.len());
-    let mut offset = 0usize;
-    for guide in &data.by_guide {
-        let end = offset + guide.len();
-        guide_ranges.push(offset..end);
-        offset = end;
-    }
-
-    // Flattening preserves guide-major order and gives Rayon one contiguous
-    // mutable slice for the E-step.
-    let mut observations: Vec<ObservationFit> = data
-        .by_guide
-        .iter()
-        .flat_map(|guide| guide.iter().copied())
-        .map(|observation| ObservationFit {
-            observation,
-            evidence: PosteriorEvidence::default(),
-            expected_ambient: observation.count as f64,
-            expected_true: 0.0,
-        })
-        .collect();
-
-    let mut previous_posteriors: Vec<f64> = Vec::with_capacity(observations.len());
-    let mut stable_iterations = 0usize;
-    let mut mathematical_converged = false;
-    let mut biological_converged = false;
-    let mut iterations = 0usize;
-    let mut diagnostics = Vec::with_capacity(cfg.max_iterations);
-
-    for iter in 0..cfg.max_iterations {
-        iterations = iter + 1;
-
-        // E-step: each observation is independent for fixed model parameters.
-        update_observations(&mut observations, &guides, &lambda_by_cell, &ambient);
-
-        let (changed_calls, max_posterior_delta, mean_posterior_delta) =
-            posterior_change_stats(&previous_posteriors, &observations, cfg.minimum_posterior);
-
-        if !previous_posteriors.is_empty() {
-            if changed_calls == 0 {
-                stable_iterations += 1;
-            } else {
-                stable_iterations = 0;
-            }
-
-            if stable_iterations >= cfg.stable_iterations_required {
-                biological_converged = true;
-            }
+impl<'a> GuideDataset<'a> {
+    pub fn fit_mixture(&self,
+        ambient: &AmbientModel,
+        cfg: &FitConfig,
+    ) -> Result<FittedModel> {
+        if self.n_guides() != ambient.guide_probability.len() {
+            bail!("Guide count differs between ambient model and filtered data");
         }
 
-        // Reuse the allocated buffer rather than clear + extend through a
-        // second temporary collection.
-        previous_posteriors.clear();
-        previous_posteriors.extend(observations.iter().map(|state| state.evidence.probability));
-
-        let old_lambda = lambda_by_cell.clone();
-        let old_guides = guides.clone();
-
-        // M-step: cell-specific expected ambient burden.
-        for value in lambda_by_cell.values_mut() {
-            *value = cfg.minimum_lambda;
+        if self.n_cells() == 0 {
+            bail!("Cannot fit guide model without filtered cells");
         }
 
-        for state in &observations {
-            *lambda_by_cell
-                .entry(state.observation.cell_id)
-                .or_insert(cfg.minimum_lambda) += state.expected_ambient;
+        let mut lambda_by_cell: HashMap<u64, f64> = self
+            .cell_ids
+            .iter()
+            .copied()
+            .map(|cell_id| {
+                (
+                    cell_id,
+                    (self.cell_total(cell_id) as f64).max(cfg.minimum_lambda),
+                )
+            })
+            .collect();
+
+        let mut guides = FittedModel::initialize_guides(self, &ambient, &lambda_by_cell, cfg);
+
+        // Keep guide boundaries once. Because observations are flattened in
+        // guide-major order, the M-step can work on slices without allocating a
+        // Vec<&ObservationFit> for every guide on every iteration.
+        let mut guide_ranges = Vec::with_capacity(self.by_guide.len());
+        let mut offset = 0usize;
+        for guide in &self.by_guide {
+            let end = offset + guide.len();
+            guide_ranges.push(offset..end);
+            offset = end;
         }
 
-        // M-step: guide-specific true-expression component.
-        let n_cells = data.n_cells() as f64;
+        // Flattening preserves guide-major order and gives Rayon one contiguous
+        // mutable slice for the E-step.
+        let mut observations: Vec<ObservationFit> = self
+            .by_guide
+            .iter()
+            .flat_map(|guide| guide.iter().copied())
+            .map(|observation| ObservationFit {
+                cell_id: observation.cell_id,
+                guide_id: observation.guide_id,
+                count: observation.count,
+                evidence: PosteriorEvidence::default(),
+                expected_ambient: observation.count as f64,
+                expected_true: 0.0,
+            })
+            .collect();
 
-        for guide_id in 0..guides.len() {
-            let states = &observations[guide_ranges[guide_id].clone()];
+        let mut previous_posteriors: Vec<f64> = Vec::with_capacity(observations.len());
+        let mut stable_iterations = 0usize;
+        let mut mathematical_converged = false;
+        let mut biological_converged = false;
+        let mut iterations = 0usize;
+        let mut diagnostics = Vec::with_capacity(cfg.max_iterations);
 
-            let sum_z: f64 = states.iter().map(|state| state.evidence.probability).sum();
+        for iter in 0..cfg.max_iterations {
+            iterations = iter + 1;
 
-            let sum_true: f64 = states.iter().map(|state| state.expected_true).sum();
+            // E-step: each observation is independent for fixed model parameters.
+            FittedModel::update_observations(&mut observations, &guides, &lambda_by_cell, &ambient);
 
-            let prior_real =
-                (sum_z + cfg.prior_alpha) / (n_cells + cfg.prior_alpha + cfg.prior_beta);
+            let (changed_calls, max_posterior_delta, mean_posterior_delta) =
+                FittedModel::posterior_change_stats(&previous_posteriors, &observations, cfg.minimum_posterior);
 
-            let true_mean = if sum_z > 1e-8 {
-                (sum_true / sum_z).max(cfg.minimum_true_mean)
-            } else {
-                cfg.minimum_true_mean
-            };
-
-            let mut weighted_variance = 0.0;
-
-            if sum_z > 1e-8 {
-                for state in states {
-                    let posterior = state.evidence.probability;
-                    let inferred_true = if posterior > 1e-12 {
-                        state.expected_true / posterior
-                    } else {
-                        0.0
-                    };
-
-                    weighted_variance += posterior * (inferred_true - true_mean).powi(2);
+            if !previous_posteriors.is_empty() {
+                if changed_calls == 0 {
+                    stable_iterations += 1;
+                } else {
+                    stable_iterations = 0;
                 }
 
-                weighted_variance /= sum_z;
+                if stable_iterations >= cfg.stable_iterations_required {
+                    biological_converged = true;
+                }
             }
 
-            let theta = if weighted_variance > true_mean + 1e-8 {
-                (true_mean * true_mean / (weighted_variance - true_mean)).clamp(0.05, 1e6)
-            } else {
-                // Very high theta means the NB approaches a Poisson.
-                1e6
-            };
+            // Reuse the allocated buffer rather than clear + extend through a
+            // second temporary collection.
+            previous_posteriors.clear();
+            previous_posteriors.extend(observations.iter().map(|state| state.evidence.probability));
 
-            guides[guide_id] = GuideExpressionModel {
-                prior_real: prior_real.clamp(1e-9, 1.0 - 1e-9),
-                mean: true_mean,
-                theta,
-            };
+            let old_lambda = lambda_by_cell.clone();
+            let old_guides = guides.clone();
+
+            // M-step: cell-specific expected ambient burden.
+            for value in lambda_by_cell.values_mut() {
+                *value = cfg.minimum_lambda;
+            }
+
+            for state in &observations {
+                *lambda_by_cell
+                    .entry(state.cell_id)
+                    .or_insert(cfg.minimum_lambda) += state.expected_ambient;
+            }
+
+            // M-step: guide-specific true-expression component.
+            let n_cells = self.n_cells() as f64;
+
+            for guide_id in 0..guides.len() {
+                let states = &observations[guide_ranges[guide_id].clone()];
+
+                let sum_z: f64 = states.iter().map(|state| state.evidence.probability).sum();
+
+                let sum_true: f64 = states.iter().map(|state| state.expected_true).sum();
+
+                let prior_real =
+                    (sum_z + cfg.prior_alpha) / (n_cells + cfg.prior_alpha + cfg.prior_beta);
+
+                let true_mean = if sum_z > 1e-8 {
+                    (sum_true / sum_z).max(cfg.minimum_true_mean)
+                } else {
+                    cfg.minimum_true_mean
+                };
+
+                let mut weighted_variance = 0.0;
+
+                if sum_z > 1e-8 {
+                    for state in states {
+                        let posterior = state.evidence.probability;
+                        let inferred_true = if posterior > 1e-12 {
+                            state.expected_true / posterior
+                        } else {
+                            0.0
+                        };
+
+                        weighted_variance += posterior * (inferred_true - true_mean).powi(2);
+                    }
+
+                    weighted_variance /= sum_z;
+                }
+
+                let theta = if weighted_variance > true_mean + 1e-8 {
+                    (true_mean * true_mean / (weighted_variance - true_mean)).clamp(0.05, 1e6)
+                } else {
+                    // Very high theta means the NB approaches a Poisson.
+                    1e6
+                };
+
+                guides[guide_id] = GuideExpressionModel {
+                    prior_real: prior_real.clamp(1e-9, 1.0 - 1e-9),
+                    mean: true_mean,
+                    theta,
+                };
+            }
+
+            let max_parameter_delta =
+                FittedModel::parameter_delta(&old_lambda, &lambda_by_cell, &old_guides, &guides);
+
+            if max_parameter_delta < cfg.tolerance {
+                mathematical_converged = true;
+            }
+
+            diagnostics.push(FitIteration {
+                iteration: iter + 1,
+                max_parameter_delta,
+                max_posterior_delta,
+                mean_posterior_delta,
+                changed_calls,
+                total_observations: observations.len(),
+            });
+
+            if mathematical_converged || biological_converged {
+                break;
+            }
         }
 
-        let max_parameter_delta =
-            parameter_delta(&old_lambda, &lambda_by_cell, &old_guides, &guides);
+        // The loop ends after an M-step, therefore refresh evidence once using
+        // the final parameters. This deliberately reuses the same E-step helper.
+        FittedModel::update_observations(&mut observations, &guides, &lambda_by_cell, &ambient);
 
-        if max_parameter_delta < cfg.tolerance {
-            mathematical_converged = true;
-        }
-
-        diagnostics.push(FitIteration {
-            iteration: iter + 1,
-            max_parameter_delta,
-            max_posterior_delta,
-            mean_posterior_delta,
-            changed_calls,
-            total_observations: observations.len(),
-        });
-
-        if mathematical_converged || biological_converged {
-            break;
-        }
+        Ok(FittedModel {
+            ambient: ambient.clone(),
+            guides,
+            lambda_by_cell,
+            observations,
+            iterations,
+            mathematical_converged,
+            biological_converged,
+            diagnostics,
+        })
     }
-
-    // The loop ends after an M-step, therefore refresh evidence once using
-    // the final parameters. This deliberately reuses the same E-step helper.
-    update_observations(&mut observations, &guides, &lambda_by_cell, &ambient);
-
-    Ok(FittedModel {
-        ambient: ambient.clone(),
-        guides,
-        lambda_by_cell,
-        observations,
-        iterations,
-        mathematical_converged,
-        biological_converged,
-        diagnostics,
-    })
 }
 
+impl FittedModel {
 /// Update posterior evidence and expected latent counts for all observations.
 ///
 /// Keeping this in one place prevents the iterative E-step and final refresh
@@ -283,7 +289,7 @@ fn update_observations(
     ambient: &AmbientModel,
 ) {
     observations.par_iter_mut().for_each(|state| {
-        let obs = state.observation;
+        let obs = GuideObservation { cell_id: state.cell_id, guide_id: state.guide_id, count: state.count };
         let guide = &guides[obs.guide_id as usize];
         let lambda = lambda_by_cell[&obs.cell_id];
         let ambient_mean = lambda * ambient.p(obs.guide_id);
@@ -297,7 +303,7 @@ fn update_observations(
         );
 
         let ambient_if_real =
-            expected_ambient_given_true(obs.count, ambient_mean, guide.mean, guide.theta);
+            PosteriorEvidence::expected_ambient_given_true(obs.count, ambient_mean, guide.mean, guide.theta);
 
         state.evidence = evidence;
         state.expected_ambient = (1.0 - evidence.probability) * obs.count as f64
@@ -352,7 +358,7 @@ fn parameter_delta(
         .iter()
         .map(|(&cell_id, &new_value)| {
             let old_value = old_lambda.get(&cell_id).copied().unwrap_or(new_value);
-            relative_delta(old_value, new_value)
+            FittedModel::relative_delta(old_value, new_value)
         })
         .fold(0.0_f64, f64::max);
 
@@ -360,9 +366,9 @@ fn parameter_delta(
         .iter()
         .zip(guides)
         .map(|(old, new)| {
-            relative_delta(old.prior_real, new.prior_real)
-                .max(relative_delta(old.mean, new.mean))
-                .max(relative_delta(old.theta, new.theta))
+            FittedModel::relative_delta(old.prior_real, new.prior_real)
+                .max(FittedModel::relative_delta(old.mean, new.mean))
+                .max(FittedModel::relative_delta(old.theta, new.theta))
         })
         .fold(0.0_f64, f64::max);
 
@@ -411,4 +417,5 @@ fn initialize_guides(
 
 fn relative_delta(old: f64, new: f64) -> f64 {
     (old - new).abs() / old.abs().max(new.abs()).max(1e-9)
+}
 }

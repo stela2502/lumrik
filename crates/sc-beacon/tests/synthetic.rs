@@ -1,4 +1,4 @@
-use sc_beacon::stats::{PosteriorEvidence, poisson_upper_tail};
+use sc_beacon::stats::PosteriorEvidence;
 
 #[test]
 fn genuine_guide_can_be_called_without_winner_take_all() {
@@ -13,8 +13,8 @@ fn genuine_guide_can_be_called_without_winner_take_all() {
 #[test]
 fn guide_specific_ambient_frequency_matters() {
     // Same observed UMI count, very different ambient expectations.
-    let rare_guide = poisson_upper_tail(4, 0.05);
-    let common_guide = poisson_upper_tail(4, 3.0);
+    let rare_guide = PosteriorEvidence::poisson_upper_tail(4, 0.05);
+    let common_guide = PosteriorEvidence::poisson_upper_tail(4, 3.0);
 
     assert!(rare_guide < common_guide);
 }

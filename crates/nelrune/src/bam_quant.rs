@@ -6,12 +6,12 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use bam_tide::FeatureTagCounts;
 use bam_tide::quantification::bam_collector::BamCollectorConfig;
-use lumrik_status::{public_hostname, spawn_status_server};
+use lumrik_status::{StatusServer};
 use nelrune::progress::RunProgress;
 
 #[derive(Debug, Parser)]
 #[command(version = env!("CARGO_PKG_VERSION"), about = "Re-quantify an existing Nelrune mapper BAM without remapping")]
-struct BamQuantCli {
+pub(super) struct BamQuantCli {
     /// Existing Nelrune mapper BAM (encoded cell/UMI QNAMEs or CB/UB tags).
     #[arg(long)]
     mapped_bam: lumrik_clap::ReadableFile,
@@ -34,6 +34,7 @@ struct BamQuantCli {
     no_health_server: bool,
 }
 
+impl BamQuantCli {
 pub fn run() -> Result<()> {
     let args = BamQuantCli::parse_from(std::env::args().skip(1));
     if args.cell_barcode_len == 0 { bail!("--cell-barcode-len must be positive"); }
@@ -47,10 +48,10 @@ pub fn run() -> Result<()> {
     progress.open_log(args.outpath.join("nelrune.log"))?;
     let _server = if args.no_health_server { None } else {
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), args.health_port);
-        let server = spawn_status_server(progress.state_handle(), addr)
+        let server = StatusServer::spawn(progress.state_handle(), addr)
             .context("starting health server")?;
         eprintln!("[nelrune bam-quant] health server: http://{}:{}",
-            public_hostname(args.health_hostname.as_deref()), server.addr().port());
+            StatusServer::public_hostname(args.health_hostname.as_deref()), server.addr().port());
         Some(server)
     };
     progress.stage("reusing existing mapped BAM; no normalization or mapping");
@@ -59,6 +60,7 @@ pub fn run() -> Result<()> {
         args.min_umi_count, None, args.cell_barcode_len,
         FeatureTagCounts::default(), &mut progress,
     )
+}
 }
 
 #[cfg(test)]

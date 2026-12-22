@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/bam_tide",
+    "crates/lumrik_math",
     "crates/sc-beacon",
     "crates/sc-regnet",
     "crates/sc_primer",
@@ -14,6 +15,7 @@ members = [
     "crates/sc_anndata",
     "crates/run_stats",
     "crates/lumrik-status",
+    "crates/lumrik-audit",
     "crates/lumrik_clap",
     "crates/read-tag-table",
     "crates/int_to_dna",
@@ -35,7 +37,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.5.3"
+version = "1.6.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 authors = ["Stefan Lang"]

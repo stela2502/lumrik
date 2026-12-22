@@ -62,28 +62,28 @@ impl RecombinationId {
         } else {
             None
         };
-        let width = global_id_width(r.v, d, r.j);
+        let width = RecombinationId::global_id_width(r.v, d, r.j);
         let version = if r.chain.has_d() && d.is_none() { Self::D_UNRESOLVED } else { Self::VERSION };
         let mut p = format!("{:X}{:X}{:X}", version, r.chain.code(), width);
-        push_global(&mut p, r.v, width);
+        RecombinationId::push_global(&mut p, r.v, width);
         if let Some(d) = d {
-            push_global(&mut p, d, width);
+            RecombinationId::push_global(&mut p, d, width);
         }
-        push_global(&mut p, r.j, width);
+        RecombinationId::push_global(&mut p, r.j, width);
         let j = &r.junction;
-        push_measurement(&mut p, j.v_del_3);
-        push_measurement(&mut p, j.p_v3_len());
-        push_measurement(&mut p, j.n1_len());
+        RecombinationId::push_measurement(&mut p, j.v_del_3);
+        RecombinationId::push_measurement(&mut p, j.p_v3_len());
+        RecombinationId::push_measurement(&mut p, j.n1_len());
         if d.is_some() {
-            push_measurement(&mut p, j.p_d5_len());
-            push_measurement(&mut p, j.d_del_5.ok_or("missing d_del_5")?);
-            push_measurement(&mut p, j.d_retained_len());
-            push_measurement(&mut p, j.d_del_3.ok_or("missing d_del_3")?);
-            push_measurement(&mut p, j.p_d3_len());
-            push_measurement(&mut p, j.n2_len());
+            RecombinationId::push_measurement(&mut p, j.p_d5_len());
+            RecombinationId::push_measurement(&mut p, j.d_del_5.ok_or("missing d_del_5")?);
+            RecombinationId::push_measurement(&mut p, j.d_retained_len());
+            RecombinationId::push_measurement(&mut p, j.d_del_3.ok_or("missing d_del_3")?);
+            RecombinationId::push_measurement(&mut p, j.p_d3_len());
+            RecombinationId::push_measurement(&mut p, j.n2_len());
         }
-        push_measurement(&mut p, j.p_j5_len());
-        push_measurement(&mut p, j.j_del_5);
+        RecombinationId::push_measurement(&mut p, j.p_j5_len());
+        RecombinationId::push_measurement(&mut p, j.j_del_5);
         p.push(if j.pn_alternative { '1' } else { '0' });
         Ok(Self { role, payload: p })
     }
@@ -119,7 +119,7 @@ impl RecombinationId {
             None
         };
         let j_id = c.hex(3)?;
-        finish_numeric_decode(&mut c, None, v_id, d_id, j_id)
+        RecombinationId::finish_numeric_decode(&mut c, None, v_id, d_id, j_id)
     }
 
     fn decode_v3_numeric(
@@ -148,7 +148,7 @@ impl RecombinationId {
             None
         };
         let j_id = c.hex(width)?;
-        finish_numeric_decode(&mut c, Some(chain), v_id, d_id, j_id)
+        RecombinationId::finish_numeric_decode(&mut c, Some(chain), v_id, d_id, j_id)
     }
 
     fn decode_v2_numeric_candidates(
@@ -167,6 +167,7 @@ impl RecombinationId {
         let start = header.p;
         let d_widths: &[usize] = if chain.has_d() { &[1, 2, 3, 4] } else { &[0] };
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for v_width in 1..=4 {
             for &d_width in d_widths {
                 for j_width in 1..=4 {
@@ -182,10 +183,10 @@ impl RecombinationId {
                             None
                         };
                         let j_id = candidate.hex(j_width)?;
-                        finish_numeric_decode(&mut candidate, Some(chain), v_id, d_id, j_id)
+                        RecombinationId::finish_numeric_decode(&mut candidate, Some(chain), v_id, d_id, j_id)
                     })();
                     if let Ok(decoded) = parsed {
-                        if !out.contains(&decoded) {
+                        if seen.insert(decoded.clone()) {
                             out.push(decoded);
                         }
                     }
@@ -238,12 +239,12 @@ impl RecombinationId {
             None
         };
         let j_id = c.hex(width)?;
-        let v = checked_global(index, v_id, chain, SegmentKind::V)?;
+        let v = RecombinationId::checked_global(index, v_id, chain, SegmentKind::V)?;
         let d = d_id
-            .map(|id| checked_global(index, id, chain, SegmentKind::D))
+            .map(|id| RecombinationId::checked_global(index, id, chain, SegmentKind::D))
             .transpose()?;
-        let j = checked_global(index, j_id, chain, SegmentKind::J)?;
-        finish_decode(self.role, index, &mut c, chain, v, d, j)
+        let j = RecombinationId::checked_global(index, j_id, chain, SegmentKind::J)?;
+        RecombinationId::finish_decode(self.role, index, &mut c, chain, v, d, j)
     }
 
     fn decode_v2(
@@ -258,14 +259,14 @@ impl RecombinationId {
                 self.role.prefix()
             ));
         }
-        let v = read_local(&mut c, index, chain, SegmentKind::V)?;
+        let v = RecombinationId::read_local(&mut c, index, chain, SegmentKind::V)?;
         let d = if chain.has_d() {
-            Some(read_local(&mut c, index, chain, SegmentKind::D)?)
+            Some(RecombinationId::read_local(&mut c, index, chain, SegmentKind::D)?)
         } else {
             None
         };
-        let j = read_local(&mut c, index, chain, SegmentKind::J)?;
-        finish_decode(self.role, index, &mut c, chain, v, d, j)
+        let j = RecombinationId::read_local(&mut c, index, chain, SegmentKind::J)?;
+        RecombinationId::finish_decode(self.role, index, &mut c, chain, v, d, j)
     }
     fn decode_v1(
         &self,
@@ -309,7 +310,7 @@ impl RecombinationId {
         } else {
             None
         };
-        finish_decode(self.role, index, &mut c, chain, v, d, j)
+        RecombinationId::finish_decode(self.role, index, &mut c, chain, v, d, j)
     }
     /// Re-encode a legacy v1/v2 identifier as the self-describing v3 format.
     /// The index is only required to translate legacy segment ordinals/IDs.
@@ -346,7 +347,7 @@ impl RecombinationId {
             None
         };
         let j_id = c.hex(3)?;
-        let v = checked_global(
+        let v = RecombinationId::checked_global(
             index,
             v_id,
             index
@@ -356,11 +357,11 @@ impl RecombinationId {
             SegmentKind::V,
         )?;
         let chain = v.chain;
-        checked_global(index, j_id, chain, SegmentKind::J)?;
+        RecombinationId::checked_global(index, j_id, chain, SegmentKind::J)?;
         if let Some(id) = d_id {
-            checked_global(index, id, chain, SegmentKind::D)?;
+            RecombinationId::checked_global(index, id, chain, SegmentKind::D)?;
         }
-        finish_numeric_decode(&mut c, Some(chain), v_id, d_id, j_id)
+        RecombinationId::finish_numeric_decode(&mut c, Some(chain), v_id, d_id, j_id)
     }
 
     fn decode_v2_global_numeric(
@@ -375,14 +376,14 @@ impl RecombinationId {
                 self.role.prefix()
             ));
         }
-        let v = read_local(&mut c, index, chain, SegmentKind::V)?.id as usize;
+        let v = RecombinationId::read_local(&mut c, index, chain, SegmentKind::V)?.id as usize;
         let d = if chain.has_d() {
-            Some(read_local(&mut c, index, chain, SegmentKind::D)?.id as usize)
+            Some(RecombinationId::read_local(&mut c, index, chain, SegmentKind::D)?.id as usize)
         } else {
             None
         };
-        let j = read_local(&mut c, index, chain, SegmentKind::J)?.id as usize;
-        finish_numeric_decode(&mut c, Some(chain), v, d, j)
+        let j = RecombinationId::read_local(&mut c, index, chain, SegmentKind::J)?.id as usize;
+        RecombinationId::finish_numeric_decode(&mut c, Some(chain), v, d, j)
     }
 
     fn from_global_numeric(
@@ -399,26 +400,26 @@ impl RecombinationId {
             .transpose()
             .map_err(|_| "D segment ID exceeds u16")?;
         let j = u16::try_from(d.j_id).map_err(|_| "J segment ID exceeds u16")?;
-        let width = global_id_width(v, dd, j);
+        let width = RecombinationId::global_id_width(v, dd, j);
         let mut p = format!("{:X}{:X}{:X}", Self::VERSION, chain.code(), width);
-        push_global(&mut p, v, width);
+        RecombinationId::push_global(&mut p, v, width);
         if let Some(dd) = dd {
-            push_global(&mut p, dd, width);
+            RecombinationId::push_global(&mut p, dd, width);
         }
-        push_global(&mut p, j, width);
-        push_measurement(&mut p, d.v_del_3);
-        push_measurement(&mut p, d.p_v3_len);
-        push_measurement(&mut p, d.n1_len);
+        RecombinationId::push_global(&mut p, j, width);
+        RecombinationId::push_measurement(&mut p, d.v_del_3);
+        RecombinationId::push_measurement(&mut p, d.p_v3_len);
+        RecombinationId::push_measurement(&mut p, d.n1_len);
         if chain.has_d() {
-            push_measurement(&mut p, d.p_d5_len.ok_or("missing p_d5_len")?);
-            push_measurement(&mut p, d.d_del_5.ok_or("missing d_del_5")?);
-            push_measurement(&mut p, d.d_retained_len.ok_or("missing d_retained_len")?);
-            push_measurement(&mut p, d.d_del_3.ok_or("missing d_del_3")?);
-            push_measurement(&mut p, d.p_d3_len.ok_or("missing p_d3_len")?);
-            push_measurement(&mut p, d.n2_len.ok_or("missing n2_len")?);
+            RecombinationId::push_measurement(&mut p, d.p_d5_len.ok_or("missing p_d5_len")?);
+            RecombinationId::push_measurement(&mut p, d.d_del_5.ok_or("missing d_del_5")?);
+            RecombinationId::push_measurement(&mut p, d.d_retained_len.ok_or("missing d_retained_len")?);
+            RecombinationId::push_measurement(&mut p, d.d_del_3.ok_or("missing d_del_3")?);
+            RecombinationId::push_measurement(&mut p, d.p_d3_len.ok_or("missing p_d3_len")?);
+            RecombinationId::push_measurement(&mut p, d.n2_len.ok_or("missing n2_len")?);
         }
-        push_measurement(&mut p, d.p_j5_len);
-        push_measurement(&mut p, d.j_del_5);
+        RecombinationId::push_measurement(&mut p, d.p_j5_len);
+        RecombinationId::push_measurement(&mut p, d.j_del_5);
         p.push(if d.pn_alternative { '1' } else { '0' });
         Ok(Self { role, payload: p })
     }
@@ -449,7 +450,7 @@ impl FromStr for RecombinationId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DecodedNumericRecombinationId {
     /// Chain is encoded directly in version 2 IDs. Version 1 needs an index to
     /// recover the chain, so this is `None` for index-free v1 decoding.
@@ -494,176 +495,178 @@ pub struct DecodedRecombinationId {
     pub pn_alternative: bool,
 }
 
-fn finish_numeric_decode(
-    c: &mut Cursor<'_>,
-    chain: Option<Chain>,
-    v_id: usize,
-    d_id: Option<usize>,
-    j_id: usize,
-) -> Result<DecodedNumericRecombinationId, String> {
-    let has_d = d_id.is_some();
-    let v_del_3 = c.measurement()?;
-    let p_v3_len = c.measurement()?;
-    let n1_len = c.measurement()?;
-    let (p_d5_len, d_del_5, d_retained_len, d_del_3, p_d3_len, n2_len) = if has_d {
-        (
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-        )
-    } else {
-        (None, None, None, None, None, None)
-    };
-    let p_j5_len = c.measurement()?;
-    let j_del_5 = c.measurement()?;
-    let pn_alternative = match c.nibble()? {
-        0 => false,
-        1 => true,
-        x => return Err(format!("invalid P/N flag {x}")),
-    };
-    if !c.finished() {
-        return Err("trailing hex data".into());
+impl RecombinationId {
+    fn finish_numeric_decode(
+        c: &mut Cursor<'_>,
+        chain: Option<Chain>,
+        v_id: usize,
+        d_id: Option<usize>,
+        j_id: usize,
+    ) -> Result<DecodedNumericRecombinationId, String> {
+        let has_d = d_id.is_some();
+        let v_del_3 = c.measurement()?;
+        let p_v3_len = c.measurement()?;
+        let n1_len = c.measurement()?;
+        let (p_d5_len, d_del_5, d_retained_len, d_del_3, p_d3_len, n2_len) = if has_d {
+            (
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+            )
+        } else {
+            (None, None, None, None, None, None)
+        };
+        let p_j5_len = c.measurement()?;
+        let j_del_5 = c.measurement()?;
+        let pn_alternative = match c.nibble()? {
+            0 => false,
+            1 => true,
+            x => return Err(format!("invalid P/N flag {x}")),
+        };
+        if !c.finished() {
+            return Err("trailing hex data".into());
+        }
+        Ok(DecodedNumericRecombinationId {
+            chain,
+            v_id,
+            d_id,
+            j_id,
+            v_del_3,
+            p_v3_len,
+            n1_len,
+            p_d5_len,
+            d_del_5,
+            d_retained_len,
+            d_del_3,
+            p_d3_len,
+            n2_len,
+            p_j5_len,
+            j_del_5,
+            pn_alternative,
+        })
     }
-    Ok(DecodedNumericRecombinationId {
-        chain,
-        v_id,
-        d_id,
-        j_id,
-        v_del_3,
-        p_v3_len,
-        n1_len,
-        p_d5_len,
-        d_del_5,
-        d_retained_len,
-        d_del_3,
-        p_d3_len,
-        n2_len,
-        p_j5_len,
-        j_del_5,
-        pn_alternative,
-    })
-}
 
-fn finish_decode(
-    _role: ReceptorRole,
-    _index: &VdjIndex,
-    c: &mut Cursor<'_>,
-    chain: Chain,
-    v: &crate::index::VdjSegment,
-    d: Option<&crate::index::VdjSegment>,
-    j: &crate::index::VdjSegment,
-) -> Result<DecodedRecombinationId, String> {
-    let v_del_3 = c.measurement()?;
-    let p_v3_len = c.measurement()?;
-    let n1_len = c.measurement()?;
-    let (p_d5_len, d_del_5, d_retained_len, d_del_3, p_d3_len, n2_len) = if d.is_some() {
-        (
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-            Some(c.measurement()?),
-        )
-    } else {
-        (None, None, None, None, None, None)
-    };
-    let p_j5_len = c.measurement()?;
-    let j_del_5 = c.measurement()?;
-    let pn_alternative = match c.nibble()? {
-        0 => false,
-        1 => true,
-        x => return Err(format!("invalid P/N flag {x}")),
-    };
-    if !c.finished() {
-        return Err("trailing hex data".into());
+    fn finish_decode(
+        _role: ReceptorRole,
+        _index: &VdjIndex,
+        c: &mut Cursor<'_>,
+        chain: Chain,
+        v: &crate::index::VdjSegment,
+        d: Option<&crate::index::VdjSegment>,
+        j: &crate::index::VdjSegment,
+    ) -> Result<DecodedRecombinationId, String> {
+        let v_del_3 = c.measurement()?;
+        let p_v3_len = c.measurement()?;
+        let n1_len = c.measurement()?;
+        let (p_d5_len, d_del_5, d_retained_len, d_del_3, p_d3_len, n2_len) = if d.is_some() {
+            (
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+                Some(c.measurement()?),
+            )
+        } else {
+            (None, None, None, None, None, None)
+        };
+        let p_j5_len = c.measurement()?;
+        let j_del_5 = c.measurement()?;
+        let pn_alternative = match c.nibble()? {
+            0 => false,
+            1 => true,
+            x => return Err(format!("invalid P/N flag {x}")),
+        };
+        if !c.finished() {
+            return Err("trailing hex data".into());
+        }
+        Ok(DecodedRecombinationId {
+            chain,
+            v: v.name.clone(),
+            d: d.map(|x| x.name.clone()),
+            j: j.name.clone(),
+            v_del_3,
+            p_v3_len,
+            n1_len,
+            p_d5_len,
+            d_del_5,
+            d_retained_len,
+            d_del_3,
+            p_d3_len,
+            n2_len,
+            p_j5_len,
+            j_del_5,
+            pn_alternative,
+        })
     }
-    Ok(DecodedRecombinationId {
-        chain,
-        v: v.name.clone(),
-        d: d.map(|x| x.name.clone()),
-        j: j.name.clone(),
-        v_del_3,
-        p_v3_len,
-        n1_len,
-        p_d5_len,
-        d_del_5,
-        d_retained_len,
-        d_del_3,
-        p_d3_len,
-        n2_len,
-        p_j5_len,
-        j_del_5,
-        pn_alternative,
-    })
-}
 
-fn global_id_width(v: u16, d: Option<u16>, j: u16) -> usize {
-    let max_id = d.map_or(v.max(j), |d| v.max(d).max(j));
-    if max_id <= 0xF {
-        1
-    } else if max_id <= 0xFF {
-        2
-    } else if max_id <= 0xFFF {
-        3
-    } else {
-        4
+    fn global_id_width(v: u16, d: Option<u16>, j: u16) -> usize {
+        let max_id = d.map_or(v.max(j), |d| v.max(d).max(j));
+        if max_id <= 0xF {
+            1
+        } else if max_id <= 0xFF {
+            2
+        } else if max_id <= 0xFFF {
+            3
+        } else {
+            4
+        }
     }
-}
 
-fn push_global(out: &mut String, id: u16, width: usize) {
-    out.push_str(&format!("{id:0width$X}"));
-}
-
-fn checked_global<'a>(
-    index: &'a VdjIndex,
-    id: usize,
-    chain: Chain,
-    kind: SegmentKind,
-) -> Result<&'a crate::index::VdjSegment, String> {
-    let id = u16::try_from(id).map_err(|_| format!("segment ID {id} exceeds u16"))?;
-    let segment = index
-        .segment(id)
-        .ok_or_else(|| format!("segment ID {id} outside index"))?;
-    if segment.chain != chain || segment.kind != kind {
-        return Err(format!(
-            "segment ID {id} is {} {:?}, expected {chain} {kind:?}",
-            segment.chain, segment.kind
-        ));
+    fn push_global(out: &mut String, id: u16, width: usize) {
+        out.push_str(&format!("{id:0width$X}"));
     }
-    Ok(segment)
-}
 
-fn hex_width(count: usize) -> usize {
-    let mut n = count.saturating_sub(1);
-    let mut w = 1;
-    while n >= 16 {
-        n >>= 4;
-        w += 1
+    fn checked_global<'a>(
+        index: &'a VdjIndex,
+        id: usize,
+        chain: Chain,
+        kind: SegmentKind,
+    ) -> Result<&'a crate::index::VdjSegment, String> {
+        let id = u16::try_from(id).map_err(|_| format!("segment ID {id} exceeds u16"))?;
+        let segment = index
+            .segment(id)
+            .ok_or_else(|| format!("segment ID {id} outside index"))?;
+        if segment.chain != chain || segment.kind != kind {
+            return Err(format!(
+                "segment ID {id} is {} {:?}, expected {chain} {kind:?}",
+                segment.chain, segment.kind
+            ));
+        }
+        Ok(segment)
     }
-    w
-}
-fn read_local<'a>(
-    c: &mut Cursor<'_>,
-    index: &'a VdjIndex,
-    chain: Chain,
-    kind: SegmentKind,
-) -> Result<&'a crate::index::VdjSegment, String> {
-    let w = hex_width(index.local_count(chain, kind));
-    let ord = c.hex(w)?;
-    index
-        .segment_by_local_ordinal(chain, kind, ord)
-        .ok_or_else(|| format!("{chain} {kind:?} local ordinal {ord} outside index"))
-}
-fn push_measurement(out: &mut String, v: u16) {
-    if v <= 14 {
-        out.push(char::from_digit(v as u32, 16).unwrap().to_ascii_uppercase())
-    } else {
-        out.push('F');
-        out.push_str(&format!("{v:04X}"))
+
+    fn hex_width(count: usize) -> usize {
+        let mut n = count.saturating_sub(1);
+        let mut w = 1;
+        while n >= 16 {
+            n >>= 4;
+            w += 1
+        }
+        w
+    }
+    fn read_local<'a>(
+        c: &mut Cursor<'_>,
+        index: &'a VdjIndex,
+        chain: Chain,
+        kind: SegmentKind,
+    ) -> Result<&'a crate::index::VdjSegment, String> {
+        let w = RecombinationId::hex_width(index.local_count(chain, kind));
+        let ord = c.hex(w)?;
+        index
+            .segment_by_local_ordinal(chain, kind, ord)
+            .ok_or_else(|| format!("{chain} {kind:?} local ordinal {ord} outside index"))
+    }
+    fn push_measurement(out: &mut String, v: u16) {
+        if v <= 14 {
+            out.push(char::from_digit(v as u32, 16).unwrap().to_ascii_uppercase())
+        } else {
+            out.push('F');
+            out.push_str(&format!("{v:04X}"))
+        }
     }
 }
 struct Cursor<'a> {

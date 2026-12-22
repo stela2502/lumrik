@@ -1,4 +1,5 @@
-use crate::capabilities::{Axis, CoordinateMapper, Identifiable, Plottable, compact_positions};
+use crate::RefBlocks;
+use crate::capabilities::{Axis, CoordinateMapper, Identifiable, Plottable};
 use crate::model::types::{MatchClass, MatchHit, MatchOptions, PlacementAudit, TranscriptId};
 use crate::types::{RefBlock, SplicedRead, Strand};
 use serde::{Deserialize, Serialize};
@@ -6,20 +7,22 @@ use serde::{Deserialize, Serialize};
 use int_to_dna::IntToDna;
 use int_to_prot::IntToProt;
 
-fn add_alias_with_unversioned(names: &mut Vec<String>, value: &str) {
-    let value = value.trim();
-    if value.is_empty() {
-        return;
-    }
-    if !names.iter().any(|known| known == value) {
-        names.push(value.to_owned());
-    }
-    if let Some((base, version)) = value.rsplit_once('.') {
-        if !base.is_empty()
-            && version.chars().all(|c| c.is_ascii_digit())
-            && !names.iter().any(|known| known == base)
-        {
-            names.push(base.to_owned());
+impl Transcript {
+    fn add_alias_with_unversioned(names: &mut Vec<String>, value: &str) {
+        let value = value.trim();
+        if value.is_empty() {
+            return;
+        }
+        if !names.iter().any(|known| known == value) {
+            names.push(value.to_owned());
+        }
+        if let Some((base, version)) = value.rsplit_once('.') {
+            if !base.is_empty()
+                && version.chars().all(|c| c.is_ascii_digit())
+                && !names.iter().any(|known| known == base)
+            {
+                names.push(base.to_owned());
+            }
         }
     }
 }
@@ -33,7 +36,7 @@ pub struct Transcript {
     pub protein_names: Vec<String>,
     pub chr_id: usize,
     pub strand: Strand,
-    exons: Vec<RefBlock>,
+    exons: RefBlocks,
     /// Genomic 0-based half-open CDS span from the annotation.  This stays in
     /// the same coordinate system as the exon blocks; consumers can project it
     /// onto a spliced cDNA only when they actually materialize one.
@@ -52,7 +55,7 @@ impl Plottable for Transcript {
     fn axis(&self) -> Axis {
         Axis::Genomic
     }
-    fn blocks(&self) -> Vec<RefBlock> {
+    fn blocks(&self) -> RefBlocks {
         self.exons.clone()
     }
 }
@@ -78,7 +81,7 @@ impl CoordinateMapper for Transcript {
                     .flat_map(|b| b.start..b.end)
                     .filter_map(|p| self.transcript_position_of_genomic(p).map(|x| x as u32))
                     .collect();
-                Some(compact_positions(positions))
+                Some(RefBlocks::compact_positions(positions))
             }
             (Axis::Transcriptomic, Axis::Genomic) => {
                 let positions = blocks
@@ -86,7 +89,7 @@ impl CoordinateMapper for Transcript {
                     .flat_map(|b| b.start..b.end)
                     .filter_map(|p| self.genomic_position_of_transcript(p as usize))
                     .collect();
-                Some(compact_positions(positions))
+                Some(RefBlocks::compact_positions(positions))
             }
             (Axis::Proteomic, Axis::Genomic) => {
                 let mut out = Vec::new();
@@ -147,7 +150,7 @@ impl Transcript {
             protein_names: Vec::new(),
             chr_id,
             strand,
-            exons: Vec::new(),
+            exons: RefBlocks::default(),
             cds_start: None,
             cds_end: None,
             finalized: false,
@@ -155,12 +158,12 @@ impl Transcript {
     }
 
     pub fn add_name(&mut self, name: &str) {
-        add_alias_with_unversioned(&mut self.names, name);
+        Transcript::add_alias_with_unversioned(&mut self.names, name);
     }
 
     /// Retain a protein identifier explicitly supplied for this transcript.
     pub fn add_protein_name(&mut self, name: &str) {
-        add_alias_with_unversioned(&mut self.protein_names, name);
+        Transcript::add_alias_with_unversioned(&mut self.protein_names, name);
     }
 
     pub fn protein_aliases(&self) -> &[String] {
@@ -177,7 +180,7 @@ impl Transcript {
     }
 
     pub(crate) fn replace_storage_exons(&mut self, exons: Vec<RefBlock>) {
-        self.exons = exons;
+        self.exons = exons.into();
     }
 
     pub fn exons(&self) -> &[RefBlock] {
@@ -211,7 +214,7 @@ impl Transcript {
 
     /// Length of the spliced transcript in bases.
     pub fn transcript_len(&self) -> usize {
-        self.exons.iter().map(|b| b.len() as usize).sum()
+        RefBlocks::total_length(&self.exons) as usize
     }
 
     /// Map a genomic base coordinate onto the spliced transcript.
@@ -242,28 +245,46 @@ impl Transcript {
 
     /// Map a spliced transcript base coordinate back to the genome.
     pub fn genomic_position_of_transcript(&self, transcript_pos: usize) -> Option<u32> {
+        self.exon_position_of_transcript(transcript_pos).map(|(_, pos)| pos)
+    }
+
+    /// Exon ordinal in 5' to 3' order and genomic position of a transcript base.
+    pub fn exon_position_of_transcript(&self, transcript_pos: usize) -> Option<(usize, u32)> {
         let mut offset = 0usize;
-        match self.strand {
-            Strand::Plus | Strand::Unknown => {
-                for exon in &self.exons {
-                    let len = exon.len() as usize;
-                    if transcript_pos < offset + len {
-                        return Some(exon.start + (transcript_pos - offset) as u32);
-                    }
-                    offset += len;
-                }
+        let reverse = self.strand == Strand::Minus;
+        for ordinal in 0..self.exons.len() {
+            let index = if reverse { self.exons.len() - 1 - ordinal } else { ordinal };
+            let exon = self.exons[index];
+            let len = exon.end.checked_sub(exon.start)? as usize;
+            let next = offset.checked_add(len)?;
+            if transcript_pos < next {
+                let delta = (transcript_pos - offset) as u32;
+                return Some((ordinal, if reverse { exon.end - 1 - delta } else { exon.start + delta }));
             }
-            Strand::Minus => {
-                for exon in self.exons.iter().rev() {
-                    let len = exon.len() as usize;
-                    if transcript_pos < offset + len {
-                        return Some(exon.end - 1 - (transcript_pos - offset) as u32);
-                    }
-                    offset += len;
-                }
-            }
+            offset = next;
         }
         None
+    }
+
+    pub fn exons_in_transcript_order(&self) -> RefBlocks {
+        if self.strand == Strand::Minus {
+            self.exons.iter().rev().copied().collect()
+        } else {
+            self.exons.clone()
+        }
+    }
+
+    /// Number of exonic bases preceding the CDS boundary in transcription order.
+    /// Unlike exact coordinate projection, this also accepts a boundary in a gap.
+    pub fn coding_start_offset(&self) -> Option<u32> {
+        let (start, end) = self.cds_span()?;
+        Some(match self.strand {
+            Strand::Plus => self.exons.iter()
+                .map(|e| e.end.min(start).saturating_sub(e.start)).sum(),
+            Strand::Minus => self.exons.iter()
+                .map(|e| e.end.saturating_sub(e.start.max(end))).sum(),
+            Strand::Unknown => 0,
+        })
     }
 
     /// CDS bounds in spliced transcript coordinates, 0-based and half-open.
@@ -333,7 +354,7 @@ impl Transcript {
         match self.strand {
             Strand::Plus | Strand::Unknown => {
                 for exon in &self.exons {
-                    append_reference_block(&mut seq, chromosome, *exon)?;
+                    Transcript::append_reference_block(&mut seq, chromosome, *exon)?;
                 }
             }
             Strand::Minus => {
@@ -348,7 +369,7 @@ impl Transcript {
                             chromosome.len()
                         )
                     })?;
-                    seq.extend(bases.iter().rev().map(|&b| complement(b)));
+                    seq.extend(bases.iter().rev().map(|&b| int_to_dna::IntToDna::complement_ascii(b.to_ascii_uppercase())));
                 }
             }
         }
@@ -372,33 +393,9 @@ impl Transcript {
 
     /// sorts the transcripts exons and returns (total start: u32, total end: u32)
     pub fn finalize(&mut self) -> (u32, u32) {
-        if self.exons.is_empty() {
-            self.finalized = true;
-            return (0, 0);
-        }
-
-        self.exons.sort_by_key(|b| (b.start, b.end));
-
-        let mut merged: Vec<RefBlock> = Vec::with_capacity(self.exons.len());
-        let mut cur = self.exons[0];
-
-        for &b in &self.exons[1..] {
-            if b.start <= cur.end {
-                cur.end = cur.end.max(b.end);
-            } else {
-                merged.push(cur);
-                cur = b;
-            }
-        }
-        merged.push(cur);
-
-        self.exons = merged;
+        let span = self.exons.finalize();
         self.finalized = true;
-
-        let start = self.exons.first().unwrap().start;
-        let end = self.exons.last().unwrap().end;
-
-        (start, end)
+        span
     }
 
     pub fn span(&self) -> Option<(u32, u32)> {
@@ -412,7 +409,7 @@ impl Transcript {
     }
 
     pub fn junctions(&self) -> Vec<(u32, u32)> {
-        RefBlock::junctions_from_blocks(&self.exons, 0)
+        RefBlocks::junctions_from_blocks(&self.exons, 0)
     }
 
     pub fn match_spliced_read(&self, read: &SplicedRead, opts: MatchOptions) -> MatchHit {
@@ -430,11 +427,11 @@ impl Transcript {
         let read_end = read.blocks.last().map(|b| b.end).unwrap_or(0);
         let (transcript_start, transcript_end) = self.span().unwrap_or((0, 0));
 
-        let exonic_bases = overlap_bases(&read.blocks, &self.exons);
-        let introns = self.intron_blocks();
-        let intronic_bases = overlap_bases(&read.blocks, &introns);
+        let exonic_bases = u32::try_from(RefBlocks::overlap_total(&read.blocks, &self.exons)).expect("exonic overlap exceeds u32");
+        let introns: RefBlocks = self.exons.gaps().collect();
+        let intronic_bases = u32::try_from(RefBlocks::overlap_total(&read.blocks, &introns)).expect("intronic overlap exceeds u32");
         let read_junctions =
-            RefBlock::junctions_from_blocks(&read.blocks, opts.allowed_intronic_gap_size);
+            RefBlocks::junctions_from_blocks(&read.blocks, opts.allowed_intronic_gap_size);
         let tx_junctions = self.junctions();
         let matched_junctions = read_junctions
             .iter()
@@ -468,16 +465,6 @@ impl Transcript {
         }
     }
 
-    fn intron_blocks(&self) -> Vec<RefBlock> {
-        self.exons
-            .windows(2)
-            .filter_map(|w| {
-                let a = w[0];
-                let b = w[1];
-                (a.end < b.start).then(|| RefBlock::new(a.end, b.start))
-            })
-            .collect()
-    }
     /*
     fn overlaps(a0: u32, a1: u32, b0: u32, b1: u32) -> bool {
         a0 < b1 && b0 < a1
@@ -594,7 +581,7 @@ impl Transcript {
         // Without this guard, an unspliced read with no junctions can be incorrectly
         // classified as Compatible because an empty iterator satisfies `.all(...)`.
         let read_junctions =
-            RefBlock::junctions_from_blocks(read_blocks, opts.allowed_intronic_gap_size);
+            RefBlocks::junctions_from_blocks(read_blocks, opts.allowed_intronic_gap_size);
         let tx_junctions = self.junctions();
         let tolerance = opts.splice_boundary_tolerance_bp;
         let chain_compatible = Self::compatible_junction_chain(&read_junctions, &tx_junctions, tolerance);
@@ -622,7 +609,7 @@ impl Transcript {
             // Failing exon compatibility is NOT sufficient evidence for an
             // intronic molecule. Only route to Intronic when aligned sequence
             // positively overlaps an annotated intron of this transcript.
-            let class = if self.blocks_overlap_introns(read_blocks) {
+            let class = if self.exons.gaps().any(|gap| read_blocks.iter().any(|block| block.overlaps(gap))) {
                 MatchClass::Intronic
             } else {
                 MatchClass::Incompatible
@@ -694,22 +681,6 @@ impl Transcript {
             Strand::Minus => Some((right_over, left_over)),
             Strand::Unknown => Some((left_over, right_over)),
         }
-    }
-
-    fn blocks_overlap_introns(&self, read_blocks: &[RefBlock]) -> bool {
-        if self.exons.len() < 2 {
-            return false;
-        }
-
-        self.exons.windows(2).any(|pair| {
-            let left = pair[0];
-            let right = pair[1];
-            if left.end >= right.start {
-                return false;
-            }
-            let intron = RefBlock::new(left.end, right.start);
-            read_blocks.iter().any(|block| block.overlaps(intron))
-        })
     }
 
     fn blocks_fit_exons_allowing_end_overhang(
@@ -795,42 +766,24 @@ impl Transcript {
     }
 }
 
-fn append_reference_block(
-    out: &mut Vec<u8>,
-    chromosome: &[u8],
-    block: RefBlock,
-) -> Result<(), String> {
-    let start = block.start as usize;
-    let end = block.end as usize;
-    let bases = chromosome.get(start..end).ok_or_else(|| {
-        format!(
-            "exon {}..{} exceeds reference length {}",
-            start,
-            end,
-            chromosome.len()
-        )
-    })?;
-    out.extend_from_slice(bases);
-    Ok(())
-}
-
-#[inline]
-fn overlap_bases(read_blocks: &[RefBlock], feature_blocks: &[RefBlock]) -> u32 {
-    read_blocks
-        .iter()
-        .flat_map(|r| feature_blocks.iter().map(move |f| (r, f)))
-        .map(|(r, f)| r.end.min(f.end).saturating_sub(r.start.max(f.start)))
-        .sum()
-}
-
-fn complement(base: u8) -> u8 {
-    match base.to_ascii_uppercase() {
-        b'A' => b'T',
-        b'C' => b'G',
-        b'G' => b'C',
-        b'T' => b'A',
-        b'N' => b'N',
-        other => other,
+impl Transcript {
+    fn append_reference_block(
+        out: &mut Vec<u8>,
+        chromosome: &[u8],
+        block: RefBlock,
+    ) -> Result<(), String> {
+        let start = block.start as usize;
+        let end = block.end as usize;
+        let bases = chromosome.get(start..end).ok_or_else(|| {
+            format!(
+                "exon {}..{} exceeds reference length {}",
+                start,
+                end,
+                chromosome.len()
+            )
+        })?;
+        out.extend_from_slice(bases);
+        Ok(())
     }
 }
 
@@ -1081,7 +1034,7 @@ mod tests {
                     start: 250,
                     end: 300,
                 },
-            ],
+            ].into(),
             cds_start: None,
             cds_end: None,
             finalized: false,
