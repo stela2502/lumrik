@@ -7,7 +7,7 @@ use bam_tide::AdditionalFeatureSource;
 use bam_tide::illumina_normalizer::cli::{InsertRead, PrimerRead};
 use bam_tide::illumina_normalizer::{IlluminaNormalizer, IlluminaNormalizerConfig};
 use clap::Parser;
-use lumrik_status::{public_hostname, spawn_status_server};
+use lumrik_status::{StatusServer};
 use nelrune::progress::RunProgress;
 use sc_primer::PrimerCli;
 
@@ -41,6 +41,7 @@ pub struct PrepareFastqsCli {
     outpath: lumrik_clap::OutputDir,
 }
 
+impl PrepareFastqsCli {
 pub fn run() -> Result<()> {
     let args = PrepareFastqsCli::parse_from(std::env::args().skip(1));
     if args.r1.is_empty() || args.r2.is_empty() || args.r1.len() != args.r2.len() {
@@ -62,8 +63,8 @@ pub fn run() -> Result<()> {
         None
     } else {
         let health_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), args.health_port);
-        let server = spawn_status_server(progress.state_handle(), health_addr)?;
-        let hostname = public_hostname(args.health_hostname.as_deref());
+        let server = StatusServer::spawn(progress.state_handle(), health_addr)?;
+        let hostname = StatusServer::public_hostname(args.health_hostname.as_deref());
         let url = format!("http://{}:{}", hostname, server.addr().port());
         progress.set_public_url(url.clone());
         eprintln!("[nelrune prepare-fastqs] health server: {url}");
@@ -133,4 +134,5 @@ pub fn run() -> Result<()> {
     progress.finish();
     progress.write_final_status(&args.outpath, "prepare")?;
     Ok(())
+}
 }

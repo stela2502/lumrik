@@ -1,5 +1,5 @@
 use fast_tag_mapper::{
-    FastTagFeatureIndex, FastTagMapper, FeatureEntry, MapStatus, HUMAN_SAMPLE_TAGS,
+    FastTagFeatureIndex, FastMapper, FeatureEntry, MapStatus, HUMAN_SAMPLE_TAGS,
     MOUSE_SAMPLE_TAGS,
 };
 use run_stats::RunStats;
@@ -13,8 +13,8 @@ fn info() -> RunStats {
 
 #[test]
 fn builtin_features_are_real_12_each_and_named() {
-    let human = FastTagMapper::human_samples();
-    let mouse = FastTagMapper::mouse_samples();
+    let human = FastMapper::human_samples();
+    let mouse = FastMapper::mouse_samples();
 
     assert_eq!(HUMAN_SAMPLE_TAGS.len(), 12);
     assert_eq!(MOUSE_SAMPLE_TAGS.len(), 12);
@@ -34,7 +34,7 @@ fn builtin_features_are_real_12_each_and_named() {
 
 #[test]
 fn map_feature_id_returns_only_scdata_id_if_min_hits_surpassed() {
-    let mapper = FastTagMapper::mouse_samples().with_min_hits(2);
+    let mapper = FastMapper::mouse_samples().with_min_hits(2);
 
     let mut read = BD_PREFIX.to_vec();
     read.extend_from_slice(MOUSE_SAMPLE_TAGS[6]);
@@ -45,7 +45,7 @@ fn map_feature_id_returns_only_scdata_id_if_min_hits_surpassed() {
 
 #[test]
 fn full_overlap_accepts_correct_hit_despite_high_min_hits() {
-    let mapper = FastTagMapper::mouse_samples().with_min_hits(10_000);
+    let mapper = FastMapper::mouse_samples().with_min_hits(10_000);
 
     let mut read = BD_PREFIX.to_vec();
     read.extend_from_slice(MOUSE_SAMPLE_TAGS[6]);
@@ -56,7 +56,7 @@ fn full_overlap_accepts_correct_hit_despite_high_min_hits() {
 
 #[test]
 fn real_mouse_sample_read_from_conversation_maps_to_sampletag07_feature_id() {
-    let mapper = FastTagMapper::mouse_samples();
+    let mapper = FastMapper::mouse_samples();
     let read = b"GTTGTCAAGATGCTACCGTTCAGAGACCGGAGGCGTGTGTACGTGCGTTTCGAATTCCTGTAAGCCCACC";
 
     let mut mi = info();
@@ -76,7 +76,7 @@ fn real_mouse_sample_read_from_conversation_maps_to_sampletag07_feature_id() {
 
 #[test]
 fn one_seed_without_good_full_overlap_is_still_rejected() {
-    let mut mapper = FastTagMapper::new().with_min_hits(10_000);
+    let mut mapper = FastMapper::new().with_min_hits(10_000);
     mapper.add_feature(
         b"ACGTACGTACGTACGTTTTTTTTTTTTTTTTT",
         FeatureEntry::new(77, "locator-only", "Antibody Capture"),
@@ -92,7 +92,7 @@ fn one_seed_without_good_full_overlap_is_still_rejected() {
 
 #[test]
 fn real_human_sample_read_from_comment_maps_to_sampletag01_feature_id() {
-    let mapper = FastTagMapper::human_samples();
+    let mapper = FastMapper::human_samples();
     let read = b"GTTGTCAAGATGCTACCGTTCAGAGATTCAAGGGCAGCCGCGTCACGATTGGATACGACTGTTGGACCGG";
 
     let mut mi = info();
@@ -101,8 +101,8 @@ fn real_human_sample_read_from_comment_maps_to_sampletag01_feature_id() {
 
 #[test]
 fn every_builtin_feature_maps_to_its_own_feature_id() {
-    let human = FastTagMapper::human_samples();
-    let mouse = FastTagMapper::mouse_samples();
+    let human = FastMapper::human_samples();
+    let mouse = FastMapper::mouse_samples();
 
     for (i, seq) in HUMAN_SAMPLE_TAGS.iter().enumerate() {
         let mut mi = info();
@@ -117,7 +117,7 @@ fn every_builtin_feature_maps_to_its_own_feature_id() {
 
 #[test]
 fn locator_uses_full_surrounding_feature_context() {
-    let mut mapper = FastTagMapper::new().with_min_hits(10_000);
+    let mut mapper = FastMapper::new().with_min_hits(10_000);
 
     let feature = b"AAAAAAAACCCGGGGTTTTTTTTCCCCCCCCAAACCGGGGGGGG";
 
@@ -147,7 +147,7 @@ fn locator_uses_full_surrounding_feature_context() {
 
 #[test]
 fn mismatch_inside_16bp_seed_does_not_match() {
-    let mut mapper = FastTagMapper::new().with_min_hits(1);
+    let mut mapper = FastMapper::new().with_min_hits(1);
     mapper.add_feature(
         b"AAAAAAAACCCCCCCC",
         FeatureEntry::new(10, "a", "Antibody Capture"),
@@ -159,7 +159,7 @@ fn mismatch_inside_16bp_seed_does_not_match() {
 
 #[test]
 fn tie_returns_none_for_hot_api() {
-    let mut mapper = FastTagMapper::new().with_min_hits(1);
+    let mut mapper = FastMapper::new().with_min_hits(1);
 
     mapper.add_feature(
         b"ACGTACGTACGTACGT",
@@ -187,7 +187,7 @@ fn tie_returns_none_for_hot_api() {
 
 #[test]
 fn feature_index_uses_feature_entries_not_table_entries() {
-    let mapper = FastTagMapper::mouse_samples();
+    let mapper = FastMapper::mouse_samples();
     let index = FastTagFeatureIndex::new(&mapper);
 
     assert_eq!(index.feature_id("SampleTag07_mm"), Some(7));
@@ -200,4 +200,16 @@ fn feature_index_uses_feature_entries_not_table_entries() {
         index.to_10x_feature_line(7),
         "SampleTag07_mm\tSampleTag07_mm\tbd_sample_mouse"
     );
+}
+
+#[test]
+fn split_feature_index_preserves_ids_and_names() {
+    let mapper = FastMapper::mouse_samples();
+    let index = FastTagFeatureIndex::new(&mapper);
+    let groups = index.split_by_feature_type();
+    assert_eq!(groups.len(), 1);
+    let mouse = &groups["bd_sample_mouse"];
+    assert_eq!(mouse.ordered_feature_ids(), index.ordered_feature_ids());
+    assert_eq!(mouse.feature_id("SampleTag07_mm"), Some(7));
+    assert_eq!(mouse.to_10x_feature_line(7), index.to_10x_feature_line(7));
 }

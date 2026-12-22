@@ -79,32 +79,10 @@ impl FastaRecord {
 
 impl FastaRecord {
 pub fn complement(base: u8) -> u8 {
-    DNA_COMPLEMENT[base as usize]
+    int_to_dna::IntToDna::complement_ascii(base)
 }
 }
 
-const DNA_COMPLEMENT: [u8; 256] = {
-    let mut table = [0u8; 256];
-
-    let mut i = 0;
-    while i < 256 {
-        table[i] = i as u8;
-        i += 1;
-    }
-
-    table[b'A' as usize] = b'T';
-    table[b'a' as usize] = b't';
-    table[b'T' as usize] = b'A';
-    table[b't' as usize] = b'a';
-    table[b'G' as usize] = b'C';
-    table[b'g' as usize] = b'c';
-    table[b'C' as usize] = b'G';
-    table[b'c' as usize] = b'g';
-    table[b'N' as usize] = b'N';
-    table[b'n' as usize] = b'n';
-
-    table
-};
 
 #[test]
 fn fasta_record_from_transcript_builds_strand_oriented_mrna() {

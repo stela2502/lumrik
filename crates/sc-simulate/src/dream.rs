@@ -6,10 +6,10 @@ use int_to_dna::{IntToDna, TwoBitReader};
 use ommverse::Ommverse;
 use sc_primer::{Chemistry, single_cell_systems::tenx::{TenxVersion, TenxWhitelist}};
 use std::{collections::BTreeSet, fs::{self, File}, io::{BufWriter, Write}, path::Path};
-use crate::materialize_norn_test_data::write_pair;
+use crate::materialize_norn_test_data::Args;
 
 #[derive(Clone)]
-pub(crate) struct Region { header: String, gene: String, seq: Vec<u8> }
+pub struct Region { header: String, gene: String, seq: Vec<u8> }
 impl Region {
 fn regions(path: &Path) -> Result<Vec<Region>> {
     let text = fs::read_to_string(path)?;
@@ -150,7 +150,7 @@ impl Region {
     fn synthetic_region(gene: String, kind: &str, seq: Vec<u8>) -> Self {
         Self { header: format!("SYNTH|{gene}*01|Homo sapiens|F|{kind}|1..{}|{} nt|1|",seq.len(),seq.len()), gene, seq }
     }
-    pub(crate) fn synthetic(out: &Path,cells:usize)->Result<()> {
+    pub fn synthetic(out: &Path,cells:usize)->Result<()> {
         let genes=["ACTB","GAPDH","RPLP0","B2M","CD19","MS4A1","CD79A","CD74","CD3D","CD3E","CD247","LCK"].into_iter().enumerate().map(|(i,name)|(name,Self::synthetic_sequence(100+i as u64,100))).collect();
         let mut loci=Vec::new();
         for (i,locus) in ["IGH","IGK","TRA","TRB"].into_iter().enumerate() {
@@ -207,7 +207,7 @@ impl Region {
             for k in 0..count {
                 let primer=grammar.synthesize(&barcode,&Region::umi(u)).map_err(anyhow::Error::msg)?; u+=1;
                 let start=(k*13+local)%(seq.len()-75+1);
-                write_pair(&mut r1,&mut r2,ordinal,name,&primer,&seq[start..start+75])?; ordinal+=1;
+                Args::write_pair(&mut r1,&mut r2,ordinal,name,&primer,&seq[start..start+75])?; ordinal+=1;
             }
         }
         for (locus,vs,ds,js,cs) in loci.iter().skip(if b {0} else {2}).take(2) {
@@ -219,7 +219,7 @@ impl Region {
                 let primer=grammar.synthesize(&barcode,&Region::umi(u)).map_err(anyhow::Error::msg)?; u+=1;
                 let last=seq.len().saturating_sub(100);
                 for start in (0..=last).step_by(45).chain(std::iter::once(last)).collect::<BTreeSet<_>>() {
-                    write_pair(&mut r1,&mut r2,ordinal,locus,&primer,&seq[start..(start+100).min(seq.len())])?; ordinal+=1;
+                    Args::write_pair(&mut r1,&mut r2,ordinal,locus,&primer,&seq[start..(start+100).min(seq.len())])?; ordinal+=1;
                 }
             }
         }

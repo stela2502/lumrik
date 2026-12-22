@@ -2,10 +2,10 @@
 use anyhow::Result;
 use flate2::{write::GzEncoder, Compression};
 use std::{fs::{self, File}, io::Write, path::Path};
-use crate::materialize_norn_test_data::write_pair;
+
 
 impl crate::materialize_norn_test_data::Args {
-    pub(crate) fn generate_bulk(out: &Path) -> Result<()> {
+    pub fn generate_bulk(out: &Path) -> Result<()> {
         fs::create_dir_all(out)?;
         let out = out.canonicalize()?;
         let mut state = 412u64;
@@ -45,7 +45,7 @@ impl crate::materialize_norn_test_data::Args {
                 writeln!(sam, "{name}\t99\tchrTest\t{first_pos}\t60\t100M\t=\t{second_pos}\t400\t{}\t{qual}", std::str::from_utf8(&first)?)?;
                 writeln!(sam, "{name}\t147\tchrTest\t{second_pos}\t60\t100M\t=\t{first_pos}\t-400\t{}\t{qual}", std::str::from_utf8(&second)?)?;
                 let second: Vec<u8> = second.iter().rev().map(|b| match *b { b'A'=>b'T', b'C'=>b'G', b'G'=>b'C', _=>b'A' }).collect();
-                write_pair(&mut r1, &mut r2, i, sample, &first, &second)?;
+                Self::write_pair(&mut r1, &mut r2, i, sample, &first, &second)?;
             }
             r1.finish()?; r2.finish()?;
             writeln!(samples, "{sample}\t{}\t{}\t{}", p1.display(), p2.display(), sample == "treated")?;

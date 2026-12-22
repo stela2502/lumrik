@@ -2,28 +2,6 @@
 //use crate::primer::{PrimerDetector, PrimerHit, Orientation};
 //use run_stats::RunStats;
 
-const DNA_COMPLEMENT: [u8; 256] = {
-    let mut table = [0u8; 256];
-
-    let mut i = 0;
-    while i < 256 {
-        table[i] = i as u8;
-        i += 1;
-    }
-
-    table[b'A' as usize] = b'T';
-    table[b'a' as usize] = b't';
-    table[b'T' as usize] = b'A';
-    table[b't' as usize] = b'a';
-    table[b'G' as usize] = b'C';
-    table[b'g' as usize] = b'c';
-    table[b'C' as usize] = b'G';
-    table[b'c' as usize] = b'g';
-    table[b'N' as usize] = b'N';
-    table[b'n' as usize] = b'n';
-
-    table
-};
 
 #[derive(Debug, Clone)]
 pub struct FastqRecord {
@@ -104,12 +82,7 @@ impl FastqRecord {
     }
 
     pub fn revcomp_seq(seq: &[u8]) -> Vec<u8> {
-        seq.iter().rev().map(|&b| Self::complement(b)).collect()
-    }
-
-    #[inline(always)]
-    fn complement(base: u8) -> u8 {
-        DNA_COMPLEMENT[base as usize]
+        seq.iter().rev().map(|&b| int_to_dna::IntToDna::complement_ascii(b)).collect()
     }
 
     pub fn write_to<W: std::io::Write>(

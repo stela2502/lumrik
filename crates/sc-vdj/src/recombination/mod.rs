@@ -1,6 +1,6 @@
 use crate::cellrep::{CellEvidence, ReceptorSequenceEvidence};
 use crate::index::{
-    reverse_complement, Chain, SegmentId, SegmentKind, VdjIndex,
+    Chain, SegmentId, SegmentKind, VdjIndex,
 };
 use anyhow::{bail, Result};
 use onehot_dna::OneHotSequence;
@@ -14,10 +14,7 @@ mod recombination_evidence_rescan;
 pub use identifier::{
     DecodedNumericRecombinationId, DecodedRecombinationId, ReceptorRole, RecombinationId,
 };
-pub(crate) use recombination_evidence_rescan::{
-    rescue_missing_constants_from_bam, rescue_missing_constants_from_bam_with_report,
-    rescue_missing_constants_from_bam_with_report_and_progress,
-};
+pub(crate) use recombination_evidence_rescan::RescanEvidenceVdj;
 pub use recombination_evidence_rescan::{
     RecombinationEvidenceRescanProgress, RecombinationEvidenceRescanReport,
     RecombinationRescanCall, RecombinationRescanCandidate,
@@ -35,7 +32,7 @@ pub struct LocalAlignment {
 /// Select the alignment engine once per process. No implicit gapped fallback.
 impl LocalAlignment {
 pub fn local_alignment(query: &[u8], reference: &[u8]) -> LocalAlignment {
-    let _timer = prof::timer("local_alignment");
+    let _timer = prof::Timer::timer("local_alignment");
     if LocalAlignment::use_smith_waterman() {
         LocalAlignment::smith_waterman_alignment(query, reference)
     } else {
@@ -53,12 +50,12 @@ impl LocalAlignment {
     /// Resolve candidate geometry from packed seeds before falling back to alignment.
     fn reference_alignment(query: &[u8], reference: &[u8], _id: SegmentId,
         _summary: &ReceptorSequenceEvidence, _window_start: usize, _forward: bool) -> LocalAlignment {
-        let _timer = prof::timer("reference_alignment");
+        let _timer = prof::Timer::timer("reference_alignment");
         if let Some(aln) = LocalAlignment::packed_boundary(query, reference) {
-            prof::add("packed_hit", 1);
+            prof::Timer::add("packed_hit", 1);
             return aln;
         }
-        prof::add("packed_fallback", 1);
+        prof::Timer::add("packed_fallback", 1);
         LocalAlignment::local_alignment(query, reference)
     }
 
@@ -389,20 +386,20 @@ impl CellEvidence {
             std::cmp::Reverse(s.support_features),
         ));
         count("summaries_available", ranked.len());
-        let trace = collector_trace::enabled(chain, cell_id, cell_name);
+        let trace = collector_trace::CollectorTrace::enabled(chain, cell_id, cell_name);
         let engine = trace.then(|| index.annotation_index(crate::index::AnnotationReference::Combined));
         let mut calls = Vec::new();
         let mut stopped_early = false;
         for (rank, summary) in ranked.iter().enumerate() {
             count("summaries_attempted", 1);
-            let profile = prof::begin(cell_id);
-            if trace { collector_trace::begin(); }
+            let profile = prof::Timer::begin(cell_id);
+            if trace { collector_trace::CollectorTrace::begin(); }
             let result = summary.identify_summary_result_mode(index, chain, false, true);
             if let Some(engine) = &engine {
-                collector_trace::report(index, chain, cell_id, cell_name, rank + 1, ranked.len(), summary, engine, &result);
+                collector_trace::CollectorTrace::report(index, chain, cell_id, cell_name, rank + 1, ranked.len(), summary, engine, &result);
             }
             if let Some(start) = profile {
-                prof::finish(start, cell_id.unwrap(), rank + 1, summary, index, chain, &result);
+                prof::Timer::finish(start, cell_id.unwrap(), rank + 1, summary, index, chain, &result);
             }
             match result {
                 Ok(call) => {
@@ -488,7 +485,7 @@ pub(crate) fn dump_failed_cell(&self, id: u64, index: &VdjIndex, chain: Chain) {
     ordered.sort_by_key(|(i, s)| (std::cmp::Reverse(s.support_features), *i));
     for (i, summary) in ordered {
         let raw = summary.consensus(index);
-        let rc = reverse_complement(&raw);
+        let rc = int_to_dna::IntToDna::reverse_complement_iupac(&raw);
         let result = summary.identify_summary_result(index, chain);
         eprintln!("SUMMARY {i} features={} umis={} length={} result={}", summary.support_features,
             summary.supporting_umis.len(), raw.len(), match &result { Ok(_) => "accepted", Err(reason) => *reason });
@@ -604,7 +601,7 @@ impl ReceptorSequenceEvidence {
     fn identify_summary_result_mode(
         &self, index: &VdjIndex, chain: Chain, rescue: bool, refine_imgt: bool,
     ) -> std::result::Result<Recombination, &'static str> {
-        let raw = { let _timer = prof::timer("consensus"); self.consensus(index) };
+        let raw = { let _timer = prof::Timer::timer("consensus"); self.consensus(index) };
         if raw.is_empty() {
             return Err("reject_empty_consensus");
         }
@@ -616,24 +613,24 @@ impl ReceptorSequenceEvidence {
         let caller = if rescue { ReceptorSequenceEvidence::best_vj_rescue } else { ReceptorSequenceEvidence::best_vj };
         let (observed, v_id, v_aln, j_id, j_aln, forward) = match ReconstructionOrientation::reconstruction_orientation() {
             ReconstructionOrientation::Forward => {
-                let f = { let _timer = prof::timer("forward_vj"); caller(&raw, index, chain, self, true, refine_imgt) };
-                prof::add(if f.is_ok() { "forward_ok" } else { "forward_failed" }, 1);
+                let f = { let _timer = prof::Timer::timer("forward_vj"); caller(&raw, index, chain, self, true, refine_imgt) };
+                prof::Timer::add(if f.is_ok() { "forward_ok" } else { "forward_failed" }, 1);
                 let f = f.map_err(|e| if e == SegmentKind::V { "reject_forward_v" } else { "reject_forward_j" })?;
                 (raw, f.0, f.1, f.2, f.3, true)
             }
             ReconstructionOrientation::Reverse => {
-                let rc = reverse_complement(&raw);
-                let r = { let _timer = prof::timer("reverse_vj"); caller(&rc, index, chain, self, false, refine_imgt) };
-                prof::add(if r.is_ok() { "reverse_ok" } else { "reverse_failed" }, 1);
+                let rc = int_to_dna::IntToDna::reverse_complement_iupac(&raw);
+                let r = { let _timer = prof::Timer::timer("reverse_vj"); caller(&rc, index, chain, self, false, refine_imgt) };
+                prof::Timer::add(if r.is_ok() { "reverse_ok" } else { "reverse_failed" }, 1);
                 let r = r.map_err(|e| if e == SegmentKind::V { "reject_reverse_v" } else { "reject_reverse_j" })?;
                 (rc, r.0, r.1, r.2, r.3, false)
             }
             ReconstructionOrientation::Both => {
-                let rc = reverse_complement(&raw);
-                let f = { let _timer = prof::timer("forward_vj"); caller(&raw, index, chain, self, true, refine_imgt) };
-                let r = { let _timer = prof::timer("reverse_vj"); caller(&rc, index, chain, self, false, refine_imgt) };
-                prof::add(if f.is_ok() { "forward_ok" } else { "forward_failed" }, 1);
-                prof::add(if r.is_ok() { "reverse_ok" } else { "reverse_failed" }, 1);
+                let rc = int_to_dna::IntToDna::reverse_complement_iupac(&raw);
+                let f = { let _timer = prof::Timer::timer("forward_vj"); caller(&raw, index, chain, self, true, refine_imgt) };
+                let r = { let _timer = prof::Timer::timer("reverse_vj"); caller(&rc, index, chain, self, false, refine_imgt) };
+                prof::Timer::add(if f.is_ok() { "forward_ok" } else { "forward_failed" }, 1);
+                prof::Timer::add(if r.is_ok() { "reverse_ok" } else { "reverse_failed" }, 1);
                 match (f, r) {
                     (Ok(f), Ok(r)) => if f.4 >= r.4 { (raw, f.0, f.1, f.2, f.3, true) } else { (rc, r.0, r.1, r.2, r.3, false) },
                     (Ok(f), Err(_)) if rescue => (raw, f.0, f.1, f.2, f.3, true),
@@ -651,7 +648,7 @@ impl ReceptorSequenceEvidence {
                 || self.segment_support(v_id) == 0
                 || self.segment_support(j_id) == 0)
         {
-            collector_trace::event(|| format!("V/J overlap rejected: V={v_aln:?} J={j_aln:?} ordered={} V_support={} J_support={}", v_aln.ordered_vj(j_aln), self.segment_support(v_id), self.segment_support(j_id)));
+            collector_trace::CollectorTrace::event(|| format!("V/J overlap rejected: V={v_aln:?} J={j_aln:?} ordered={} V_support={} J_support={}", v_aln.ordered_vj(j_aln), self.segment_support(v_id), self.segment_support(j_id)));
             return Err("reject_unsupported_vj_connection");
         }
 
@@ -675,7 +672,7 @@ impl ReceptorSequenceEvidence {
         let d = d_id
             .and_then(|id| index.segment(id))
             .map(|s| s.sequence.as_slice());
-        collector_trace::event(|| format!("Selected geometry: V={v_aln:?} D={d_aln:?} J={j_aln:?}"));
+        collector_trace::CollectorTrace::event(|| format!("Selected geometry: V={v_aln:?} D={d_aln:?} J={j_aln:?}"));
         let measured = JunctionStructure::measure_junction(&observed, v, v_aln, d, d_aln, j, j_aln).ok_or("reject_junction_geometry")?;
         let constant = ReceptorSequenceEvidence::best_constant(&observed, index, chain, j_aln.query_end, self, forward);
         let rearr_end = j_aln.query_end.min(observed.len());
@@ -995,10 +992,10 @@ impl ReceptorSequenceEvidence {
         }
         let mut best = genomic;
         let candidates = index.imgt_sequence_candidates(chain, kind, q);
-        prof::add("imgt_candidate_count", candidates.len() as u64);
+        prof::Timer::add("imgt_candidate_count", candidates.len() as u64);
         for id in candidates {
             let Some(segment) = index.segment(id) else { continue; };
-            prof::add("imgt_alignment_count", 1);
+            prof::Timer::add("imgt_alignment_count", 1);
             let mut aln = LocalAlignment::reference_alignment(q, &segment.sequence, id, summary, a, forward);
             let span = aln.query_end - aln.query_start;
             if span < 24 || i64::from(aln.score) * 5 < span as i64 * 8 { continue; }
@@ -1019,7 +1016,7 @@ impl ReceptorSequenceEvidence {
         window: Option<(usize, usize)>,
         summary: &ReceptorSequenceEvidence, forward: bool,
     ) -> Option<(SegmentId, LocalAlignment)> {
-        let _timer = prof::timer(match (kind, forward) {
+        let _timer = prof::Timer::timer(match (kind, forward) {
             (SegmentKind::V, true) => "forward_v", (SegmentKind::V, false) => "reverse_v",
             (SegmentKind::J, true) => "forward_j", (SegmentKind::J, false) => "reverse_j",
             _ => "other_segment",
@@ -1064,27 +1061,27 @@ impl ReceptorSequenceEvidence {
         // Opt-in comparison: retain mapper nominations and add sequence candidates.
         // Explicit exhaustive mode remains an independent control.
         if !exhaustive_v {
-            let mut candidates = { let _timer = prof::timer("sequence_candidates"); index.sequence_candidates(chain, kind, q) };
-            prof::add("sequence_candidate_count", candidates.len() as u64);
+            let mut candidates = { let _timer = prof::Timer::timer("sequence_candidates"); index.sequence_candidates(chain, kind, q) };
+            prof::Timer::add("sequence_candidate_count", candidates.len() as u64);
             if !candidates.is_empty() {
                 candidates.extend(nominated.iter().copied());
                 candidates.sort_unstable();
                 candidates.dedup();
-                prof::add("union_candidate_count", candidates.len() as u64);
+                prof::Timer::add("union_candidate_count", candidates.len() as u64);
                 let best = candidates.into_iter().filter_map(score_one)
                     .max_by_key(|(id, _, score)| (*score, std::cmp::Reverse(*id)));
                 if let Some((id, aln, _)) = best {
                     let span = aln.query_end.saturating_sub(aln.query_start);
-                    collector_trace::event(|| format!("{kind:?} seed winner {} {aln:?}: span={span}, required span>=24 and score*5>=span*8; pass={}", index.segment(id).map(|s|s.name.as_str()).unwrap_or("?"), span >= 24 && i64::from(aln.score)*5 >= span as i64*8));
+                    collector_trace::CollectorTrace::event(|| format!("{kind:?} seed winner {} {aln:?}: span={span}, required span>=24 and score*5>=span*8; pass={}", index.segment(id).map(|s|s.name.as_str()).unwrap_or("?"), span >= 24 && i64::from(aln.score)*5 >= span as i64*8));
                     if span >= 24 && i64::from(aln.score) * 5 >= span as i64 * 8 {
-                        prof::add("seed_path_accepted", 1);
+                        prof::Timer::add("seed_path_accepted", 1);
                         return Some((id, aln));
                     }
                 }
             }
         }
         let fallback = if !exhaustive_v && !nominated.is_empty() {
-            prof::add("nominated_fallback", 1);
+            prof::Timer::add("nominated_fallback", 1);
             nominated
                 .into_iter()
                 .filter_map(score_one)
@@ -1092,7 +1089,7 @@ impl ReceptorSequenceEvidence {
                 .map(|(id, aln, _)| (id, aln))
             
         } else {
-            prof::add("all_reference_fallback", 1);
+            prof::Timer::add("all_reference_fallback", 1);
             index
                 .segments_for(chain, kind)
                 .filter_map(|s| score_one(s.id))
@@ -1100,7 +1097,7 @@ impl ReceptorSequenceEvidence {
                 .map(|(id, aln, _)| (id, aln))
             
         } ;
-        collector_trace::event(|| format!("{kind:?} fallback winner={fallback:?}; required score>0"));
+        collector_trace::CollectorTrace::event(|| format!("{kind:?} fallback winner={fallback:?}; required score>0"));
         fallback.filter(|(_, a)| a.score > 0)
     }
 
@@ -1112,7 +1109,7 @@ impl ReceptorSequenceEvidence {
         b: usize,
         summary: &ReceptorSequenceEvidence,
     ) -> (Option<SegmentId>, Option<LocalAlignment>) {
-        let _timer = prof::timer("bounded_d");
+        let _timer = prof::Timer::timer("bounded_d");
         if a >= b || b > observed.len() {
             return (None, None);
         }
@@ -1163,7 +1160,7 @@ impl ReceptorSequenceEvidence {
         j_end: usize,
         summary: &ReceptorSequenceEvidence, forward: bool,
     ) -> Option<ConstantRegionEvidence> {
-        let _timer = prof::timer("constant");
+        let _timer = prof::Timer::timer("constant");
         let nominated: Vec<_> = summary
             .segment_ids()
             .filter(|id| {
@@ -1328,12 +1325,12 @@ impl JunctionStructure {
         let rm = MAX_P.min(right.len()).min(junction.len());
         let mut c = Vec::new();
         for lp in 0..=lm {
-            let el = reverse_complement(&left[left.len() - lp..]);
+            let el = int_to_dna::IntToDna::reverse_complement_iupac(&left[left.len() - lp..]);
             if junction.get(..lp) != Some(el.as_slice()) {
                 continue;
             }
             for rp in 0..=rm.min(junction.len() - lp) {
-                let er = reverse_complement(&right[..rp]);
+                let er = int_to_dna::IntToDna::reverse_complement_iupac(&right[..rp]);
                 if junction.get(junction.len() - rp..) != Some(er.as_slice()) {
                     continue;
                 }

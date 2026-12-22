@@ -15,6 +15,7 @@ pub struct DatasetSummary {
 }
 
 /// Inspect an H5AD without assuming that any particular cell annotation exists.
+impl DatasetSummary {
 pub fn inspect_overview(path: impl AsRef<Path>) -> Result<(DatasetOverview, Vec<String>)> {
     let read = AnnData::read_h5ad(path.as_ref())
         .with_context(|| format!("reading {}", path.as_ref().display()))?;
@@ -26,11 +27,13 @@ pub fn inspect_overview(path: impl AsRef<Path>) -> Result<(DatasetOverview, Vec<
         .collect();
     Ok((overview, warnings))
 }
+}
 
+impl DatasetSummary {
 pub fn inspect(path: impl AsRef<Path>, grouping: &str) -> Result<DatasetSummary> {
     let read = AnnData::read_h5ad(path.as_ref())
         .with_context(|| format!("reading {}", path.as_ref().display()))?;
-    summarize(
+    DatasetSummary::summarize(
         &read.data,
         grouping,
         read.warnings
@@ -39,7 +42,9 @@ pub fn inspect(path: impl AsRef<Path>, grouping: &str) -> Result<DatasetSummary>
             .collect(),
     )
 }
+}
 
+impl DatasetSummary {
 pub fn summarize(data: &AnnData, grouping: &str, warnings: Vec<String>) -> Result<DatasetSummary> {
     data.validate()?;
     let column = data.obs.columns.get(grouping).with_context(|| {
@@ -66,6 +71,7 @@ pub fn summarize(data: &AnnData, grouping: &str, warnings: Vec<String>) -> Resul
         warnings,
     })
 }
+}
 
 #[cfg(test)]
 mod tests {
@@ -91,11 +97,11 @@ mod tests {
             obsm: Default::default(),
             layers: Default::default(),
         };
-        let result = summarize(&data, "celltype", vec![]).unwrap();
+        let result = DatasetSummary::summarize(&data, "celltype", vec![]).unwrap();
         assert_eq!((result.cells, result.genes), (3, 2));
         assert_eq!(result.groups["erythroid"], 2);
         assert_eq!(result.groups["myeloid"], 1);
-        assert!(summarize(&data, "missing", vec![]).is_err());
+        assert!(DatasetSummary::summarize(&data, "missing", vec![]).is_err());
     }
 }
 
@@ -121,7 +127,7 @@ mod categorical_integration_tests {
             obsm: Default::default(),
             layers: Default::default(),
         };
-        let result = summarize(&data, "cell_type", vec![])?;
+        let result = DatasetSummary::summarize(&data, "cell_type", vec![])?;
         assert_eq!(result.groups["Erythroid"], 1);
         assert_eq!(result.groups["HSC"], 1);
         assert_eq!(result.groups["NA"], 1);

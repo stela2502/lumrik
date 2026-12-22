@@ -1254,10 +1254,8 @@ impl PrimerDetector {
 
     pub fn complement(base: u8) -> u8 {
         match base {
-            b'A' | b'a' => b'T',
-            b'C' | b'c' => b'G',
-            b'G' | b'g' => b'C',
-            b'T' | b't' => b'A',
+            b'A' | b'a' | b'C' | b'c' | b'G' | b'g' | b'T' | b't' =>
+                int_to_dna::IntToDna::complement_ascii(base.to_ascii_uppercase()),
             other => other,
         }
     }

@@ -78,7 +78,7 @@ impl SingleCellData {
                         if i == j {
                             -2.0
                         } else {
-                            SingleCellData::pearson_f32_noalloc(&means[i], &means[j])
+                            lumrik_math::Correlation::pearson_or_zero(&means[i], &means[j])
                         }
                     })
                     .collect::<Vec<f64>>()
@@ -143,7 +143,7 @@ impl SingleCellData {
                 .into_par_iter()
                 .map(|j| {
                     if active[j] && j != into {
-                        SingleCellData::pearson_f32_noalloc(&means[into], &means[j])
+                        lumrik_math::Correlation::pearson_or_zero(&means[into], &means[j])
                     } else {
                         -2.0
                     }
@@ -217,27 +217,6 @@ fn candidate_is_better(
 }
 
 
-impl SingleCellData {
-    // Pearson correlation in f64 without allocating converted vectors.
-    fn pearson_f32_noalloc(a: &[f32], b: &[f32]) -> f64 {
-        if a.len() != b.len() || a.is_empty() {
-            return 0.0;
-        }
-        let n = a.len() as f64;
-        let ma = a.iter().map(|&v| v as f64).sum::<f64>() / n;
-        let mb = b.iter().map(|&v| v as f64).sum::<f64>() / n;
-        let (mut xy, mut aa, mut bb) = (0.0, 0.0, 0.0);
-        for (&x, &y) in a.iter().zip(b) {
-            let dx = x as f64 - ma;
-            let dy = y as f64 - mb;
-            xy += dx * dy;
-            aa += dx * dx;
-            bb += dy * dy;
-        }
-        let denom = (aa * bb).sqrt();
-        if denom == 0.0 { 0.0 } else { xy / denom }
-    }
-}
 
 impl SingleCellData {
     fn unique(labels: &[usize]) -> Vec<usize> {
@@ -286,7 +265,7 @@ impl SingleCellData {
                 let delta = pca[(i, d)] as f64 - pc_means[cl][d];
                 pc_ss[cl] += delta * delta;
             }
-            let rho = SingleCellData::pearson_f32_noalloc(hvg.row(i).as_slice().unwrap(), &gene_means[cl]);
+            let rho = lumrik_math::Correlation::pearson_or_zero(hvg.row(i).as_slice().unwrap(), &gene_means[cl]);
             rho_sum[cl] += rho;
             rho_values[cl].push(rho);
         }
@@ -294,7 +273,7 @@ impl SingleCellData {
         let mut nearest = vec![-1.0f64; k];
         for a in 0..k {
             for b in (a + 1)..k {
-                let r = SingleCellData::pearson_f32_noalloc(&gene_means[a], &gene_means[b]);
+                let r = lumrik_math::Correlation::pearson_or_zero(&gene_means[a], &gene_means[b]);
                 correlations[a][b] = r;
                 correlations[b][a] = r;
                 nearest[a] = nearest[a].max(r);

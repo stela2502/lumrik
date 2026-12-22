@@ -121,6 +121,7 @@ fn builtin(assembly: &str) -> Result<SourceManifest> {
 }
 }
 
+impl ResourceSpec {
 pub(super) fn download(url: &str, path: &Path) -> Result<()> {
     if path.is_file() {
         return Ok(());
@@ -143,6 +144,7 @@ pub(super) fn download(url: &str, path: &Path) -> Result<()> {
     }
     std::fs::rename(&partial, path)?;
     Ok(())
+}
 }
 
 impl ResolvedSource {
@@ -198,7 +200,7 @@ pub fn fetch_assembly_with_annotation(
 
     let mut ran_ucsc = false;
     let mut failures = Vec::new();
-    let (imgt_resources, imgt_failures) = imgt::fetch(cache_root);
+    let (imgt_resources, imgt_failures) = Self::fetch_imgt(cache_root);
     failures.extend(imgt_failures);
     for resource in &mut manifest.resources {
         let mut providers = resource.providers.clone();
@@ -211,7 +213,7 @@ pub fn fetch_assembly_with_annotation(
         let provider_adapter = provider.adapter.clone();
         if provider_adapter.as_deref() == Some("ucsc") {
             if !ran_ucsc {
-                let result = ucsc::fetch_from_base_with_gencode(
+                let result = SourceManifest::fetch_from_base_with_gencode(
                     assembly,
                     cache_root,
                     provider_url.trim_end_matches('/'),
@@ -232,7 +234,7 @@ pub fn fetch_assembly_with_annotation(
             continue;
         };
         let path = root.join(rel);
-        if let Err(err) = download(&provider_url, &path) {
+        if let Err(err) = ResourceSpec::download(&provider_url, &path) {
             eprintln!("[ommverse] warning: {err:#}");
             failures.push(format!("{}: {err:#}", resource.kind));
             continue;

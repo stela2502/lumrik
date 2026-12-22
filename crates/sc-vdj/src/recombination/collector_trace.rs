@@ -2,19 +2,21 @@
 use super::*;
 use crate::index::AnnotationIndex;
 use std::{cell::RefCell, fmt::Write as _};
-thread_local! { static EVENTS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) }; }
+thread_local! { static EVENTS: RefCell<Option<CollectorTrace>> = const { RefCell::new(None) }; }
+pub(super) struct CollectorTrace { events: Vec<String> }
+impl CollectorTrace {
 pub(super) fn enabled(chain: Chain, id: Option<u64>, name: Option<&str>) -> bool {
     let Ok(locus) = std::env::var("SC_VDJ_TRACE_LOCUS") else { return false; };
     if locus != "ALL" && locus != chain.as_str() { return false; }
     std::env::var("SC_VDJ_TRACE_CELL").map_or(true, |s| name == Some(s.as_str()) || id.is_some_and(|id| id.to_string() == s))
 }
-pub(super) fn begin() { EVENTS.with(|e| *e.borrow_mut() = Some(Vec::new())); }
+pub(super) fn begin() { EVENTS.with(|e| *e.borrow_mut() = Some(Self { events: Vec::new() })); }
 pub(super) fn event(f: impl FnOnce() -> String) {
-    EVENTS.with(|e| { if let Some(v) = e.borrow_mut().as_mut() { v.push(f()); } });
+    EVENTS.with(|e| { if let Some(v) = e.borrow_mut().as_mut() { v.events.push(f()); } });
 }
 pub(super) fn report(index: &VdjIndex, chain: Chain, id: Option<u64>, name: Option<&str>, rank: usize, total: usize,
     summary: &ReceptorSequenceEvidence, engine: &anyhow::Result<AnnotationIndex>, result: &std::result::Result<Recombination, &'static str>) {
-    let events = EVENTS.with(|e| e.borrow_mut().take().unwrap_or_default());
+    let events = EVENTS.with(|e| e.borrow_mut().take().map(|trace| trace.events).unwrap_or_default());
     let raw = summary.consensus(index);
     let mut out = String::new();
     let _ = writeln!(out, "\n>{} id={id:?} locus={} rank={rank}/{total} nt={} UMIs={} features={}", name.unwrap_or("?"), chain.as_str(), raw.len(), summary.supporting_umis.len(), summary.support_features);
@@ -48,4 +50,6 @@ pub(super) fn report(index: &VdjIndex, chain: Chain, id: Option<u64>, name: Opti
     }
     let _=writeln!(out,"=== END COLLECTOR ===");
     eprint!("{out}");
+}
+
 }

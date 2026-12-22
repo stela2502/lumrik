@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use rust_htslib::bam::record::{Aux, Cigar};
 use rust_htslib::bam::{HeaderView, Record};
 
-use crate::core::ref_block::record_to_blocks;
+use crate::core::ref_block::BamReferenceBlocks;
 use gtf_splice_index::types::RefBlock;
 use gtf_splice_index::{SplicedRead, Strand};
 
@@ -333,7 +333,7 @@ impl<'a> JobBuilder<'a> {
     }
 
     fn record_to_spliced_read(rec: &Record, chr_id: usize) -> Option<SplicedRead> {
-        let blocks: Vec<RefBlock> = record_to_blocks(rec);
+        let blocks: Vec<RefBlock> = rec.record_to_blocks();
 
         if blocks.is_empty() {
             return None;

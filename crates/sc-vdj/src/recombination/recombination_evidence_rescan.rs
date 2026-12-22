@@ -2,11 +2,11 @@ use super::{
     LocalAlignment, ConstantRegionEvidence, Recombination,
     RecombinationId,
 };
-use crate::index::{reverse_complement, Chain, SegmentId, SegmentKind, VdjIndex};
+use crate::index::{Chain, SegmentId, SegmentKind, VdjIndex};
 use crate::runner::BamIdentityResolver;
 use anyhow::Result;
 use bam_tide::fragment_processing::{BamFetchRegion, BamInput};
-use fast_tag_mapper::{FastLocusMapper, FeatureEntry, MapStatus};
+use fast_tag_mapper::{FastMapper, FeatureEntry, MapStatus};
 use int_to_dna::IntToDna;
 use onehot_dna::OneHotSequence;
 use rayon::prelude::*;
@@ -161,7 +161,7 @@ struct CellRescanEvidence {
 }
 
 #[derive(Debug, Default)]
-struct RescanEvidenceVdj {
+pub(crate) struct RescanEvidenceVdj {
     cells: CellHash<CellRescanEvidence>,
     receptor_hit_records: usize,
     constant_hit_records: usize,
@@ -176,9 +176,9 @@ impl RescanEvidenceVdj {
     fn consume_batch(
         &mut self,
         batch: Vec<(u64, RescanRecord)>,
-        receptor_mapper: &FastLocusMapper,
+        receptor_mapper: &FastMapper,
         receptor_target_by_cell: &HashMap<(usize, u64), ReceptorTarget>,
-        constant_mapper: &FastLocusMapper,
+        constant_mapper: &FastMapper,
         constant_targets: &[SegmentId],
         index: &VdjIndex,
         calls: &[(u64, Vec<Recombination>)],
@@ -411,11 +411,7 @@ impl RescanEvidenceVdj {
     }
 }
 
-#[inline]
-fn second_pass_finished(recombination: &Recombination) -> bool {
-    recombination.constant.is_some()
-}
-
+impl RescanEvidenceVdj {
 pub(crate) fn rescue_missing_constants_from_bam<P: AsRef<Path>, R: BamIdentityResolver>(
     path: P,
     resolver: &R,
@@ -424,7 +420,7 @@ pub(crate) fn rescue_missing_constants_from_bam<P: AsRef<Path>, R: BamIdentityRe
     threads: usize,
 ) -> Result<usize> {
     Ok(
-        rescue_missing_constants_from_bam_with_report(path, resolver, index, calls, threads)?
+        Self::rescue_missing_constants_from_bam_with_report(path, resolver, index, calls, threads)?
             .rescued,
     )
 }
@@ -439,7 +435,7 @@ pub(crate) fn rescue_missing_constants_from_bam_with_report<
     calls: &mut [(u64, Vec<Recombination>)],
     threads: usize,
 ) -> Result<RecombinationEvidenceRescanReport> {
-    rescue_missing_constants_from_bam_with_report_and_progress(
+    Self::rescue_missing_constants_from_bam_with_report_and_progress(
         path,
         resolver,
         index,
@@ -448,6 +444,8 @@ pub(crate) fn rescue_missing_constants_from_bam_with_report<
         None,
         |_| {},
     )
+}
+
 }
 
 impl RescanEvidenceVdj {
@@ -489,6 +487,7 @@ impl RescanEvidenceVdj {
     }
 }
 
+impl RescanEvidenceVdj {
 pub(crate) fn rescue_missing_constants_from_bam_with_report_and_progress<P, R, F>(
     path: P,
     resolver: &R,
@@ -505,7 +504,7 @@ where
 {
     let mut report = RecombinationEvidenceRescanReport::default();
     let mut batches_completed = 0usize;
-    let mut receptor_mapper = FastLocusMapper::new().with_min_hits(3);
+    let mut receptor_mapper = FastMapper::new().with_seed_config(8, false).with_min_hits(3);
     let mut receptor_targets = Vec::<ReceptorTarget>::new();
     let mut receptor_target_by_cell = HashMap::<(usize, u64), ReceptorTarget>::new();
     let mut receptor_feature_by_bait = HashMap::<Vec<u8>, usize>::new();
@@ -516,7 +515,7 @@ where
         for (call_index, recombination) in recombinations.iter().enumerate() {
             // The rescan exists only to recover a missing constant region.
             // Complete cell × locus calls must not seed a second BAM pass.
-            if second_pass_finished(recombination) {
+            if recombination.constant.is_some() {
                 continue;
             }
             let Some(bait) = RescanEvidenceVdj::receptor_bait(index, recombination) else {
@@ -526,7 +525,7 @@ where
                 receptor_mapper.add_locus_alias(feature_index, *cell_id);
                 feature_index
             } else {
-                let feature_index = receptor_mapper.add_feature(
+                let feature_index = receptor_mapper.add_locus_feature(
                     *cell_id,
                     &bait,
                     FeatureEntry::new(
@@ -563,7 +562,7 @@ where
         return Ok(report);
     }
 
-    let mut constant_mapper = FastLocusMapper::new().with_min_hits(4);
+    let mut constant_mapper = FastMapper::new().with_seed_config(8, false).with_min_hits(4);
     let mut constant_targets = Vec::<SegmentId>::new();
     let mut seen_constants = BTreeSet::<SegmentId>::new();
     for &chain in &wanted_chains {
@@ -571,7 +570,7 @@ where
             if !seen_constants.insert(segment.id) {
                 continue;
             }
-            let feature_index = constant_mapper.add_feature(
+            let feature_index = constant_mapper.add_locus_feature(
                 0,
                 &segment.sequence,
                 FeatureEntry::new(
@@ -896,6 +895,8 @@ where
     Ok(report)
 }
 
+}
+
 impl RescanEvidenceVdj {
     fn receptor_bait(index: &VdjIndex, recombination: &Recombination) -> Option<Vec<u8>> {
         let observed = &recombination.observed_rearrangement;
@@ -916,15 +917,15 @@ impl RescanEvidenceVdj {
     }
 
     fn map_receptor_oriented(
-        mapper: &FastLocusMapper,
+        mapper: &FastMapper,
         cell_id: u64,
         sequence: &[u8],
     ) -> Option<(usize, Vec<u8>, bool)> {
-        if let MapStatus::Hit { feature_index, .. } = mapper.map_status(cell_id, sequence) {
+        if let MapStatus::Hit { feature_index, .. } = mapper.map_locus_status(cell_id, sequence) {
             return Some((feature_index, sequence.to_vec(), false));
         }
-        let reverse = reverse_complement(sequence);
-        match mapper.map_status(cell_id, &reverse) {
+        let reverse = int_to_dna::IntToDna::reverse_complement_iupac(sequence);
+        match mapper.map_locus_status(cell_id, &reverse) {
             MapStatus::Hit { feature_index, .. } => Some((feature_index, reverse, true)),
             MapStatus::NoHit | MapStatus::Tie { .. } => None,
         }
@@ -1045,38 +1046,8 @@ impl RescanEvidenceVdj {
         if k < 2 || query.len() < k || end.saturating_sub(start) < k || end > reference.len() {
             return None;
         }
-        let query = OneHotSequence::from_iupac_bytes(query);
-        let reference = OneHotSequence::from_iupac_bytes(reference);
-        let mut votes = HashMap::<isize, u16>::new();
-        let last = end - k;
-        let mut reference_pos = start;
-        while reference_pos <= last {
-            let lookup = reference.mask_at(reference_pos)?;
-            let external: Vec<_> = (1..k)
-                .map(|i| reference.mask_at(reference_pos + i).unwrap())
-                .collect();
-            let mut from = 0usize;
-            while let Some(query_pos) = query.find_next_with_external_after(lookup, &external, from) {
-                let offset = query_pos as isize - reference_pos as isize;
-                let vote = votes.entry(offset).or_default();
-                *vote = vote.saturating_add(1);
-                from = query_pos.saturating_add(1);
-            }
-            reference_pos = reference_pos.saturating_add(4);
-        }
-        let mut ranked: Vec<_> = votes.into_iter().collect();
-        ranked.sort_by_key(|(offset, count)| (std::cmp::Reverse(*count), *offset));
-        let (best_offset, best_votes) = ranked.first().copied()?;
-        if best_votes < 2 {
-            return None;
-        }
-        if ranked
-            .get(1)
-            .is_some_and(|(_, second_votes)| *second_votes == best_votes)
-        {
-            return None;
-        }
-        Some(best_offset)
+        OneHotSequence::from_iupac_bytes(query).unique_anchor_offset(
+            &OneHotSequence::from_iupac_bytes(reference), start, end, k, 4, 2)
     }
 }
 
@@ -1182,11 +1153,7 @@ impl JunctionPileup {
         }
         let haystack = OneHotSequence::from_iupac_bytes(haystack);
         let needle = OneHotSequence::from_iupac_bytes(needle);
-        let lookup = needle.mask_at(0)?;
-        let external: Vec<_> = (1..needle.len())
-            .map(|i| needle.mask_at(i).unwrap())
-            .collect();
-        haystack.find_with_external_after(lookup, &external)
+        haystack.find_compatible_range(&needle, 0, needle.len(), 0)
     }
 }
 
@@ -1209,12 +1176,12 @@ impl JunctionPileup {
 }
 
 impl RescanEvidenceVdj {
-    fn map_constant(mapper: &FastLocusMapper, sequence: &[u8]) -> Option<usize> {
-        if let MapStatus::Hit { feature_index, .. } = mapper.map_status(0, sequence) {
+    fn map_constant(mapper: &FastMapper, sequence: &[u8]) -> Option<usize> {
+        if let MapStatus::Hit { feature_index, .. } = mapper.map_locus_status(0, sequence) {
             return Some(feature_index);
         }
-        let reverse = reverse_complement(sequence);
-        match mapper.map_status(0, &reverse) {
+        let reverse = int_to_dna::IntToDna::reverse_complement_iupac(sequence);
+        match mapper.map_locus_status(0, &reverse) {
             MapStatus::Hit { feature_index, .. } => Some(feature_index),
             MapStatus::NoHit | MapStatus::Tie { .. } => None,
         }

@@ -15,25 +15,6 @@ fn mean_and_detection(sums: &[f64], detected: &[usize], n: usize, g: usize) -> (
         (sums[g] / n as f64, detected[g] as f64 / n as f64)
     }
 }
-fn pearson(a: &[f64], b: &[f64]) -> Option<f64> {
-    if a.len() != b.len() || a.len() < 2 {
-        return None;
-    }
-    let n = a.len() as f64;
-    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
-    let (mut aa, mut bb, mut ab) = (0.0, 0.0, 0.0);
-    for (&x, &y) in a.iter().zip(b) {
-        let (dx, dy) = (x - ma, y - mb);
-        aa += dx * dx;
-        bb += dy * dy;
-        ab += dx * dy;
-    }
-    if aa <= 0.0 || bb <= 0.0 {
-        None
-    } else {
-        Some(ab / (aa * bb).sqrt())
-    }
-}
 fn cell_groups(
     data: &SingleCellData,
     cluster: &str,
@@ -180,7 +161,7 @@ pub fn run(
     )?;
     for (a, va) in &transformed {
         for (b, vb) in &transformed {
-            let value = pearson(va, vb)
+            let value = lumrik_math::Correlation::pearson(va, vb)
                 .map(|x| x.to_string())
                 .unwrap_or_else(|| "NA".into());
             writeln!(

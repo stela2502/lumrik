@@ -80,11 +80,7 @@ impl ReferenceModels {
             entry.chain == receptor.chain
                 && entry.original_v == original_v
                 && self.curator.candidate(&entry.id).is_some_and(|candidate| {
-                    let model = candidate
-                        .resolved
-                        .as_ref()
-                        .map(|r| r.sequence.as_slice())
-                        .unwrap_or(&candidate.sequence);
+                    let model = candidate.effective_sequence();
                     MutationMeasurement::align_fragment(&String::from_utf8_lossy(model), &candidate_v)
                         .is_some_and(|m| m.identity >= 0.75)
                 })
@@ -141,11 +137,7 @@ impl ReferenceModels {
             entry.chain == receptor.chain
                 && entry.original_v == original_v
                 && self.curator.candidate(&entry.id).is_some_and(|candidate| {
-                    let model = candidate
-                        .resolved
-                        .as_ref()
-                        .map(|r| r.sequence.as_slice())
-                        .unwrap_or(&candidate.sequence);
+                    let model = candidate.effective_sequence();
                     MutationMeasurement::align_fragment(&String::from_utf8_lossy(model), &candidate_v)
                         .is_some_and(|m| m.identity >= hard_identity)
                 })
@@ -188,11 +180,7 @@ impl ReferenceModels {
         let Some(candidate) = self.curator.candidate(&receptor.v) else {
             return receptor.naive.clone();
         };
-        let model = candidate
-            .resolved
-            .as_ref()
-            .map(|r| r.sequence.as_slice())
-            .unwrap_or(&candidate.sequence);
+        let model = candidate.effective_sequence();
         ReferenceModels::splice_v_prefix(
             &receptor.naive,
             &String::from_utf8_lossy(model),

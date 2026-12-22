@@ -28,7 +28,7 @@ fn synthetic_bulk_quantification() -> Result<()> {
     }
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    sc_simulate::generate_bulk(root)?;
+    sc_simulate::FixtureArgs::generate_bulk(root)?;
     let star_index = root.join("star-index");
     std::fs::create_dir(&star_index)?;
     let output = Command::new("STAR")

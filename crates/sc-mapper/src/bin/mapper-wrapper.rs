@@ -63,7 +63,7 @@ fn main() -> Result<()> {
 
     match &cli.r2 {
         Some(r2_path) => {
-            run_paired(
+            Cli::run_paired(
                 &mut mapper,
                 &cli.r1,
                 r2_path,
@@ -74,7 +74,7 @@ fn main() -> Result<()> {
         }
 
         None => {
-            run_single(
+            Cli::run_single(
                 &mut mapper,
                 &cli.r1,
                 out_tsv.as_mut(),
@@ -89,98 +89,100 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn run_single(
-    mapper: &mut StreamingMapper,
-    r1_path: &Path,
-    mut out_tsv: Option<&mut std::fs::File>,
-    bam_writer: &mut Option<bam::Writer>,
-    out_bam: &Path,
-) -> Result<()> {
-    let mut reads = SimpleFastqReader::new(&r1_path.to_path_buf())
-        .with_context(|| format!("failed to open R1 FASTQ {}", r1_path.display()))?;
+impl Cli {
+    fn run_single(
+        mapper: &mut StreamingMapper,
+        r1_path: &Path,
+        mut out_tsv: Option<&mut std::fs::File>,
+        bam_writer: &mut Option<bam::Writer>,
+        out_bam: &Path,
+    ) -> Result<()> {
+        let mut reads = SimpleFastqReader::new(&r1_path.to_path_buf())
+            .with_context(|| format!("failed to open R1 FASTQ {}", r1_path.display()))?;
 
-    while let Some(r1) = reads.next_record()? {
+        while let Some(r1) = reads.next_record()? {
+            /*
+             * Keep this separate from write_mapping_call().
+             *
+             * mapper.process() needs mutable access to mapper, and
+             * write_mapping_call() may also need mutable access when
+             * obtaining/caching the header.
+             */
+            let call = mapper.process(&r1, None)?;
+
+            Self::write_mapping_call(call, out_tsv.as_deref_mut(), bam_writer, out_bam, mapper)?;
+        }
+
+        Ok(())
+    }
+
+    fn run_paired(
+        mapper: &mut StreamingMapper,
+        r1_path: &Path,
+        r2_path: &Path,
+        mut out_tsv: Option<&mut std::fs::File>,
+        bam_writer: &mut Option<bam::Writer>,
+        out_bam: &Path,
+    ) -> Result<()> {
+        let mut reads = FastqPairReader::from_paths(&r1_path.to_path_buf(), &r2_path.to_path_buf())
+            .with_context(|| {
+                format!(
+                    "failed to open paired FASTQs R1={} R2={}",
+                    r1_path.display(),
+                    r2_path.display()
+                )
+            })?;
+
+        while let Some((r1, r2)) = reads.next_pair()? {
+            let call = mapper.process(&r1, Some(&r2))?;
+
+            Self::write_mapping_call(call, out_tsv.as_deref_mut(), bam_writer, out_bam, mapper)?;
+        }
+
+        Ok(())
+    }
+
+    fn write_mapping_call(
+        call: Option<MappingCall>,
+        mut out_tsv: Option<&mut std::fs::File>,
+        bam_writer: &mut Option<bam::Writer>,
+        out_bam: &Path,
+        mapper: &mut StreamingMapper,
+    ) -> Result<()> {
+        let Some(call) = call else {
+            return Ok(());
+        };
+
+        if let Some(out) = out_tsv.as_deref_mut() {
+            writeln!(out, "{}\t{}", call.read_id, call.records.len())?;
+        }
+
         /*
-         * Keep this separate from write_mapping_call().
+         * Create the BAM writer lazily.
          *
-         * mapper.process() needs mutable access to mapper, and
-         * write_mapping_call() may also need mutable access when
-         * obtaining/caching the header.
+         * If we already received a mapping record, the stdout BAM
+         * reader necessarily parsed the mapper header first.
          */
-        let call = mapper.process(&r1, None)?;
+        if bam_writer.is_none() {
+            let header = mapper
+                .header()
+                .context("mapper produced records but no SAM/BAM header was available")?
+                .clone();
 
-        write_mapping_call(call, out_tsv.as_deref_mut(), bam_writer, out_bam, mapper)?;
+            *bam_writer = Some(
+                bam::Writer::from_path(out_bam, &header, bam::Format::Bam)
+                    .with_context(|| format!("failed to create BAM {}", out_bam.display()))?,
+            );
+        }
+
+        let writer = bam_writer
+            .as_mut()
+            .expect("BAM writer was initialized above");
+
+        for rec in &call.records {
+            writer.write(&rec.record)?;
+        }
+
+        Ok(())
     }
-
-    Ok(())
-}
-
-fn run_paired(
-    mapper: &mut StreamingMapper,
-    r1_path: &Path,
-    r2_path: &Path,
-    mut out_tsv: Option<&mut std::fs::File>,
-    bam_writer: &mut Option<bam::Writer>,
-    out_bam: &Path,
-) -> Result<()> {
-    let mut reads = FastqPairReader::from_paths(&r1_path.to_path_buf(), &r2_path.to_path_buf())
-        .with_context(|| {
-            format!(
-                "failed to open paired FASTQs R1={} R2={}",
-                r1_path.display(),
-                r2_path.display()
-            )
-        })?;
-
-    while let Some((r1, r2)) = reads.next_pair()? {
-        let call = mapper.process(&r1, Some(&r2))?;
-
-        write_mapping_call(call, out_tsv.as_deref_mut(), bam_writer, out_bam, mapper)?;
-    }
-
-    Ok(())
-}
-
-fn write_mapping_call(
-    call: Option<MappingCall>,
-    mut out_tsv: Option<&mut std::fs::File>,
-    bam_writer: &mut Option<bam::Writer>,
-    out_bam: &Path,
-    mapper: &mut StreamingMapper,
-) -> Result<()> {
-    let Some(call) = call else {
-        return Ok(());
-    };
-
-    if let Some(out) = out_tsv.as_deref_mut() {
-        writeln!(out, "{}\t{}", call.read_id, call.records.len())?;
-    }
-
-    /*
-     * Create the BAM writer lazily.
-     *
-     * If we already received a mapping record, the stdout BAM
-     * reader necessarily parsed the mapper header first.
-     */
-    if bam_writer.is_none() {
-        let header = mapper
-            .header()
-            .context("mapper produced records but no SAM/BAM header was available")?
-            .clone();
-
-        *bam_writer = Some(
-            bam::Writer::from_path(out_bam, &header, bam::Format::Bam)
-                .with_context(|| format!("failed to create BAM {}", out_bam.display()))?,
-        );
-    }
-
-    let writer = bam_writer
-        .as_mut()
-        .expect("BAM writer was initialized above");
-
-    for rec in &call.records {
-        writer.write(&rec.record)?;
-    }
-
-    Ok(())
 }

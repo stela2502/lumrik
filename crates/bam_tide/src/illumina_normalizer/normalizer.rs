@@ -12,7 +12,7 @@ use run_stats::RunStats;
 use sc_primer::PrimerDetector;
 use scdata::{GeneUmiHash, Scdata, ScdataInsertState};
 
-use fast_tag_mapper::{BuiltinTagSet, FastTagMapper};
+use fast_tag_mapper::{BuiltinTagSet, FastMapper};
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -70,7 +70,7 @@ impl IlluminaPartial {
         r1: &FastqRecord,
         r2: &FastqRecord,
         config: &IlluminaNormalizerConfig,
-        feature_tag_mapper: &FastTagMapper,
+        feature_tag_mapper: &FastMapper,
     ) -> Result<()> {
         self.stats.report("total_pairs");
         self.stats.report("reads_processed");

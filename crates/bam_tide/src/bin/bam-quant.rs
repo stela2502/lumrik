@@ -30,9 +30,10 @@ struct Cli {
 fn main() -> Result<()> {
     let args = Cli::parse().quant;
 
-    run(args)
+    Cli::run(args)
 }
 
+impl Cli {
 fn run(args: QuantCli) -> Result<()> {
     if args.threads > 0 {
         let _ = rayon::ThreadPoolBuilder::new()
@@ -112,7 +113,7 @@ fn run(args: QuantCli) -> Result<()> {
     let features = idx.feature_index();
 
     println!("Writing outfiles");
-    write_quantification(&mut data, &args, &features, snp.as_ref().map(|s| &s.index))
+    Self::write_quantification(&mut data, &args, &features, snp.as_ref().map(|s| &s.index))
         .context("writing quantification")?;
 
     report.stop_file_io_time();
@@ -194,4 +195,5 @@ where
     }
 
     Ok(())
+}
 }

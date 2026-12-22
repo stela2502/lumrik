@@ -3,7 +3,7 @@ use sc_analysis::add_vdj::AddVdjCli;
 use clap::{Parser, Subcommand};
 use sc_analysis::annotate::AnnotateCli;
 use sc_analysis::cli::AnalysisCli;
-use sc_analysis::snp::{SnpCli, run};
+use sc_analysis::snp::SnpCli;
 use sc_analysis::split::SplitCli;
 
 #[derive(Parser)]
@@ -30,7 +30,7 @@ enum Command {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Gex(cli) => cli.run(),
-        Command::Snp(cli) => run(cli),
+        Command::Snp(cli) => cli.run(),
         Command::Annotate(cli) => cli.run(),
         Command::AddVdj(cli) => cli.run(),
         Command::Split(cli) => cli.run(),

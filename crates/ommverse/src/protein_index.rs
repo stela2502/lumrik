@@ -1,3 +1,4 @@
+use gtf_splice_index::RefBlocks;
 use std::collections::HashMap;
 
 use gtf_splice_index::placement::ChrBuckets;
@@ -35,32 +36,16 @@ pub struct ProjectedProteinFeature {
 }
 
 impl ProjectedProteinFeature {
-        fn bases(&self) -> u64 {
-            self.blocks
-                .iter()
-                .map(|block| (block.end - block.start) as u64)
-                .sum()
-        }
-        fn overlap(&self, other: &Self) -> u64 {
-            self.blocks.iter()
-                .flat_map(|left| other.blocks.iter().map(move |right| (left, right)))
-                .map(|(left, right)| {
-                    left.end
-                        .min(right.end)
-                        .saturating_sub(left.start.max(right.start)) as u64
-                })
-                .sum()
-        }
         fn same_locus(&self, b: &Self) -> bool {
             if self.chr_id != b.chr_id || self.strand != b.strand || self.label != b.label {
                 return false;
             }
-            let a_len = self.bases();
-            let b_len = b.bases();
+            let a_len = RefBlocks::total_length(&self.blocks);
+            let b_len = RefBlocks::total_length(&b.blocks);
             if a_len == 0 || b_len == 0 {
                 return false;
             }
-            let shared = self.overlap(b);
+            let shared = RefBlocks::overlap_total(&self.blocks, &b.blocks);
             let shorter = a_len.min(b_len);
             let longer = a_len.max(b_len);
             shared * 100 >= shorter * 80 && shorter * 2 >= longer
@@ -169,7 +154,7 @@ impl ProteinFeatureIndex {
             (
                 feature.chr_id,
                 feature.label.clone(),
-                feature.bases(),
+                RefBlocks::total_length(&feature.blocks),
                 feature.span().map(|span| span.0).unwrap_or(u32::MAX),
             )
         });
@@ -230,29 +215,13 @@ impl ProteinFeatureIndex {
         start: u32,
         end: u32,
     ) -> Vec<ProteinFeatureId> {
-        if start >= end {
-            return Vec::new();
-        }
         let Some(chr) = self.chr_buckets.get(chr_id) else {
             return Vec::new();
         };
-        if chr.bins.is_empty() {
-            return Vec::new();
-        }
-        let first_bin = (start / chr.bin_width) as usize;
-        let last_bin = ((end - 1) / chr.bin_width) as usize;
-        if first_bin >= chr.bins.len() {
-            return Vec::new();
-        }
-
-        let mut ids = Vec::new();
-        for bin_idx in first_bin..=last_bin.min(chr.bins.len() - 1) {
-            for &id in &chr.bins[bin_idx] {
-                if self.span_start[id] < end && self.span_end[id] > start {
-                    ids.push(id);
-                }
-            }
-        }
+        let mut ids: Vec<_> = chr
+            .overlapping_placements(start, end, &self.span_start, &self.span_end, false)
+            .map(|(_, id)| id)
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         ids

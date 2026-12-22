@@ -389,7 +389,15 @@ impl<T: UmiEvidence> Scdata<T> {
     }
 
     /// Merge another matrix into this one by consuming the source in a single thread.
-    pub fn merge_single_thread(&mut self, mut other: Scdata<T>) {
+    pub fn merge_single_thread(&mut self, other: Scdata<T>) {
+        self.merge_cells(other, |dest, source| dest.merge(source));
+    }
+
+    fn merge_cells(
+        &mut self,
+        mut other: Scdata<T>,
+        mut merge: impl FnMut(&mut CellData<T>, &mut CellData<T>),
+    ) {
         if other.is_empty() {
             return;
         }
@@ -400,7 +408,7 @@ impl<T: UmiEvidence> Scdata<T> {
             let index = self.to_key(&other_cell.name);
             match self.data[index].entry(other_cell.name) {
                 std::collections::hash_map::Entry::Occupied(mut entry) => {
-                    entry.get_mut().merge(other_cell);
+                    merge(entry.get_mut(), other_cell);
                 }
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(std::mem::take(other_cell));
@@ -414,24 +422,8 @@ impl<T: UmiEvidence> Scdata<T> {
     /// Unlike `merge`, this does not reconstruct observations as unit counts.
     /// It is therefore suitable for combining independently computed real-valued
     /// matrices such as unique and fractional multimapper evidence.
-    pub fn merge_values(&mut self, mut other: Scdata<T>) {
-        if other.is_empty() {
-            return;
-        }
-
-        self.invalidate_export_cache();
-
-        for other_cell in other.data.iter_mut().flat_map(|map| map.values_mut()) {
-            let index = self.to_key(&other_cell.name);
-            match self.data[index].entry(other_cell.name) {
-                std::collections::hash_map::Entry::Occupied(mut entry) => {
-                    entry.get_mut().merge_values(std::mem::take(other_cell));
-                }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(std::mem::take(other_cell));
-                }
-            }
-        }
+    pub fn merge_values(&mut self, other: Scdata<T>) {
+        self.merge_cells(other, |dest, source| dest.merge_values(std::mem::take(source)));
     }
 
     /// Insert one unique feature/UMI observation for a cell.

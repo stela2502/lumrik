@@ -94,7 +94,9 @@ impl SummaryCli {
     }
 }
 
-pub(super) fn run(args: SummaryCli) -> Result<()> {
+impl SummaryCli {
+pub(super) fn run(self) -> Result<()> {
+    let args = self;
     let mut roots = Vec::new();
     SummaryCli::discover(&args.folder, &mut roots)?;
     if roots.is_empty() { bail!("no ClonoMap results found in {}", args.folder.display()); }
@@ -125,6 +127,7 @@ pub(super) fn run(args: SummaryCli) -> Result<()> {
         }
     }
     Ok(())
+}
 }
 
 #[cfg(test)]

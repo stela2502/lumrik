@@ -222,10 +222,10 @@ impl<E> Hmm<E> {
                 for src in 0..n {
                     scratch[src] = f[(t - 1) * n + src] + self.transition[src * n + dst];
                 }
-                f[t * n + dst] = Self::log_sum_exp(&scratch) + self.emissions[dst].log_probability(&obs);
+                f[t * n + dst] = lumrik_math::LogSpace::log_sum_exp(&scratch) + self.emissions[dst].log_probability(&obs);
             }
         }
-        let ll = Self::log_sum_exp(&f[(t_len - 1) * n..t_len * n]);
+        let ll = lumrik_math::LogSpace::log_sum_exp(&f[(t_len - 1) * n..t_len * n]);
         (f, ll)
     }
 
@@ -246,7 +246,7 @@ impl<E> Hmm<E> {
                         + self.emissions[dst].log_probability(&next_obs)
                         + b[(t + 1) * n + dst];
                 }
-                b[t * n + src] = Self::log_sum_exp(&scratch);
+                b[t * n + src] = lumrik_math::LogSpace::log_sum_exp(&scratch);
             }
         }
         b
@@ -540,15 +540,8 @@ fn argmax(xs: &[f64]) -> usize {
     }
     best
 }
-fn log_sum_exp(xs: &[f64]) -> f64 {
-    let max = xs.iter().copied().fold(NEG_INF, f64::max);
-    if max == NEG_INF {
-        return NEG_INF;
-    }
-    max + xs.iter().map(|x| (x - max).exp()).sum::<f64>().ln()
-}
 fn normalize_log_row(row: &mut [f64]) {
-    let z = Self::log_sum_exp(row);
+    let z = lumrik_math::LogSpace::log_sum_exp(row);
     if z.is_finite() {
         for x in row {
             *x -= z;

@@ -6,7 +6,7 @@ use crate::ont_normalizer::cli::Cli;
 use crate::{AdditionalFeatureSource, FeatureTagCounts};
 use read_tag_table::ReadTagTable;
 
-use fast_tag_mapper::{BuiltinTagSet, FastTagMapper};
+use fast_tag_mapper::{BuiltinTagSet, FastMapper};
 
 use anyhow::{Context, Result};
 use int_to_dna::IntToDna;
@@ -49,7 +49,7 @@ impl OntNormalizerConfig {
     fn process_read_into(
         &self,
         read: &FastqRecord,
-        feature_tag_mapper: &FastTagMapper,
+        feature_tag_mapper: &FastMapper,
         out: &mut OntPartial,
     ) {
         out.stats.report("total_records");

@@ -25,13 +25,13 @@ const LOCUS_SPACER: usize = 101;
     name = "sc-simulate",
     about = "Materialize the tiny real-biological Norn end-to-end fixture"
 )]
-pub(crate) struct Args {
+pub struct Args {
     /// Ommverse index whose source genome supplies the fixture chromosomes.
     #[arg(long)]
     ommverse_index: Option<lumrik_clap::ReadableFile>,
 
     /// Output directory for genome.fa, genes.gtf, R1.fastq and R2.fastq.
-    #[arg(value_parser = lumrik_clap::parse_output_file, long)]
+    #[arg(value_parser = lumrik_clap::OutputFile::parse_path, long)]
     out: PathBuf,
 
     /// Rich one-cell VDJ BAM whose read/UMI evidence is rehydrated as raw BD reads.
@@ -70,7 +70,7 @@ pub(crate) struct Args {
 }
 
 impl Args {
-pub(crate) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
+pub fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     let args = Args::parse_from(args);
     if args.bulk { return Self::generate_bulk(&args.out); }
     if args.dream {
@@ -238,7 +238,7 @@ impl Args {
                 let primer = gex_grammar
                     .synthesize(&gex_cell_cassette, &umi)
                     .map_err(anyhow::Error::msg)?;
-                write_pair(
+                Args::write_pair(
                     &mut r1,
                     &mut r2,
                     ordinal,
@@ -269,7 +269,7 @@ impl Args {
                 .synthesize(&vdj_cell_cassette, &umi6)
                 .map_err(anyhow::Error::msg)?;
             let seq = rec.seq().as_bytes();
-            write_pair(&mut r1, &mut r2, ordinal, "vdj_fixture", &primer, &seq)?;
+            Args::write_pair(&mut r1, &mut r2, ordinal, "vdj_fixture", &primer, &seq)?;
             ordinal += 1;
             vdj_reads += 1;
             vdj_umis.insert(String::from_utf8_lossy(&umi6).into_owned());
@@ -329,6 +329,7 @@ impl Args {
     }
 }
 
+impl Args {
 pub(crate) fn write_pair(
     r1: &mut impl Write,
     r2: &mut impl Write,
@@ -347,4 +348,5 @@ pub(crate) fn write_pair(
     writeln!(r2, "+")?;
     writeln!(r2, "{}", "I".repeat(insert.len()))?;
     Ok(())
+}
 }

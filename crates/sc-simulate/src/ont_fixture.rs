@@ -17,7 +17,7 @@ struct Reference { fasta: String, gtf: String, vcf: String, gene_id: String }
 struct Haplotype { name: String, allele: usize, umis: Vec<String>, exons: Vec<usize> }
 #[derive(Clone)]
 struct Variant { pos: usize, reference: u8, alternate: u8, allele: usize }
-pub(super) struct Fixture { exp: Experiment, chrom: String, genome: Vec<u8>, exons: Vec<(usize,usize)>, variants: Vec<Variant> }
+pub struct Fixture { exp: Experiment, chrom: String, genome: Vec<u8>, exons: Vec<(usize,usize)>, variants: Vec<Variant> }
 #[derive(Clone)]
 struct ReadTruth { name: String, sequence: Vec<u8>, umi: String, haplotype: String, exon: String, junction: String }
 
@@ -231,7 +231,7 @@ impl Fixture {
     }
 }
 impl Fixture {
-pub(super) fn execute(config:&Path,out:&Path,verify_only:bool)->Result<()> {
+pub fn execute(config:&Path,out:&Path,verify_only:bool)->Result<()> {
     let fixture = Fixture::load(config)?;
     let grammar = fixture.grammar_for()?;
     Fixture::execute_with_grammar(config, out, verify_only, &grammar)

@@ -81,11 +81,11 @@ pub fn run(self) -> Result<()> {
         order.push(VarLenUnicode::from_str(name)?);
     }
     let dir = self.data.parent().unwrap_or_else(|| std::path::Path::new("."));
-    vdj_summary::report(dir,"sample",&samples,None,&summaries)?;
+    vdj_summary::Summary::report(dir,"sample",&samples,None,&summaries)?;
     for (kind,column) in [("cluster",&self.cluster_column),("cell_type",&self.cell_type_column)] {
         if obs.link_exists(column) {
             let labels = AnnotateCli::read_obs_keys(&file,column)?;
-            vdj_summary::report(dir,kind,&samples,Some(&labels),&summaries)?;
+            vdj_summary::Summary::report(dir,kind,&samples,Some(&labels),&summaries)?;
         }
     }
     if file.link_exists("obsm/X_umap") {

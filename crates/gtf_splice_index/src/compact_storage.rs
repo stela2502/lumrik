@@ -101,16 +101,16 @@ impl Compact {
 pub struct CompactRef<'a>(pub &'a SpliceIndex);
 impl Serialize for CompactRef<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serialize(self.0, serializer)
+        Compact::encode(self.0).map_err(serde::ser::Error::custom)?.serialize(serializer)
     }
 }
-pub fn serialize<S: Serializer>(index: &SpliceIndex, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-    Compact::encode(index).map_err(serde::ser::Error::custom)?.serialize(serializer)
-}
-pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<SpliceIndex, D::Error> {
+impl SpliceIndex {
+    pub fn serialize_compact<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        CompactRef(self).serialize(serializer)
+    }
+pub fn deserialize_compact<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<SpliceIndex, D::Error> {
     Compact::deserialize(deserializer)?.decode().map_err(serde::de::Error::custom)
 }
-impl SpliceIndex {
 pub(super) fn read_bincode(reader: impl Read) -> Result<SpliceIndex> {
     let compact: Compact = bincode::deserialize_from(reader)?;
     compact.decode()

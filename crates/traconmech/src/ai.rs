@@ -212,7 +212,7 @@ pub fn investigate(
         for round in 0..MAX_TOOL_ROUNDS {
             let payload = json!({"model":model,"stream":false,"messages":messages,
                                  "tools":tool_specs()});
-            let (response, raw) = match ai_llm_con::chat(out, url, &payload) {
+            let (response, raw) = match ai_llm_con::AiConnection::new(out, url).chat(&payload) {
                 Ok(value) => value,
                 Err(e) => {
                     failure(
@@ -410,7 +410,7 @@ pub fn developmental_order(
         context, serde_json::to_string(&signatures)?, serde_json::to_string(allowed)?) });
     let payload = json!({"model":model,"stream":false,"format":"json","messages":[
         {"role":"system","content":"You are an evidence-driven hematopoiesis cell annotation assistant. Return strictly valid JSON. Developmental order is a tentative display arrangement, not measured pseudotime or lineage tracing."},prompt]});
-    let (response, raw) = ai_llm_con::chat(out, url, &payload)?;
+    let (response, raw) = ai_llm_con::AiConnection::new(out, url).chat(&payload)?;
     fs::write(out.join("developmental_ai_response.json"), &raw)?;
     let content = response
         .get("message")

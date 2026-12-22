@@ -1,4 +1,4 @@
-use crate::RefBlock;
+use crate::{RefBlock, RefBlocks};
 use serde::{Deserialize, Serialize};
 
 /// Biological coordinate systems understood by Ommverse-capable objects.
@@ -21,7 +21,7 @@ pub trait Identifiable {
 /// `RefBlock` remains the common, cheap 0-based half-open geometry type.
 pub trait Plottable {
     fn axis(&self) -> Axis;
-    fn blocks(&self) -> Vec<RefBlock>;
+    fn blocks(&self) -> RefBlocks;
 }
 
 /// An object that knows how to translate interval geometry between biological
@@ -46,7 +46,7 @@ pub trait Connected {
     fn connections(&self) -> Vec<Connection<'_>>;
 }
 
-impl RefBlock {
+impl RefBlocks {
 pub(crate) fn compact_positions(mut positions: Vec<u32>) -> Vec<RefBlock> {
     positions.sort_unstable();
     positions.dedup();

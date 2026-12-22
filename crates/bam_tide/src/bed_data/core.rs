@@ -10,7 +10,7 @@ use rust_htslib::bam::{self, Read, Reader};
 
 use rayon::prelude::*;
 
-use crate::core::ref_block::record_to_blocks;
+use crate::core::ref_block::BamReferenceBlocks;
 use crate::data_iter::DataIter;
 use gtf_splice_index::types::RefBlock; // your new CIGAR-derived blocks
 
@@ -92,7 +92,7 @@ impl BedData {
 
             let chr = std::str::from_utf8(header.tid2name(rec.tid() as u32))
                 .map_err(|e| format!("Invalid chromosome name in BAM header: {e:?}"))?;
-            let blocks = record_to_blocks(&rec);
+            let blocks = rec.record_to_blocks();
             bed.add_ref_blocks(chr, &blocks);
         }
 

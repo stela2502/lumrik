@@ -55,8 +55,7 @@ impl ToLeBytes for u128 {
     }
 }
 
-impl fmt::Display for IntToDna {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl IntToDna {
         // Helper: format u64 or usize into grouped binary string
         fn to_bin_grouped<T: Into<u64>>(num: T, bits: usize) -> String {
             let raw = format!("{:0width$b}", num.into(), width = bits);
@@ -71,10 +70,14 @@ impl fmt::Display for IntToDna {
         // Helper: format u8 vector as binary
         fn vec_to_bin(vec: &[u8]) -> Vec<String> {
             vec.iter()
-                .map(|b| format!("0b{}", to_bin_grouped(*b, 8)))
+                .map(|b| format!("0b{}", Self::to_bin_grouped(*b, 8)))
                 .collect()
         }
 
+}
+
+impl fmt::Display for IntToDna {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let dna_str = self.to_string(self.size);
 
         writeln!(f, "IntToDna {{")?;
@@ -82,12 +85,12 @@ impl fmt::Display for IntToDna {
         writeln!(
             f,
             "  u8_encoded: {},",
-            vec_to_bin(&self.u8_encoded).join(", ")
+            Self::vec_to_bin(&self.u8_encoded).join(", ")
         )?;
         writeln!(f, "  lost: {},", self.lost)?;
         writeln!(f, "  size: {},", self.size)?;
         writeln!(f, "  checker: {:?},", self.checker)?;
-        writeln!(f, "  mask: 0x{},", to_bin_grouped(self.mask, 64))?; // hex for clarity
+        writeln!(f, "  mask: 0x{},", Self::to_bin_grouped(self.mask, 64))?; // hex for clarity
         write!(f, "}}")
     }
 }
@@ -147,6 +150,41 @@ impl IntToDna {
             size,
             checker: BTreeMap::<u8, usize>::new(),
             mask: 0,
+        }
+    }
+
+    /// Complement canonical ASCII DNA, preserving case and other bytes.
+    #[inline]
+    pub const fn complement_ascii(base: u8) -> u8 {
+        const TABLE: [u8; 256] = {
+            let mut table = [0; 256];
+            let mut i = 0;
+            while i < 256 {
+                table[i] = i as u8;
+                i += 1;
+            }
+            table[b'A' as usize] = b'T';
+            table[b'a' as usize] = b't';
+            table[b'T' as usize] = b'A';
+            table[b't' as usize] = b'a';
+            table[b'C' as usize] = b'G';
+            table[b'c' as usize] = b'g';
+            table[b'G' as usize] = b'C';
+            table[b'g' as usize] = b'c';
+            table
+        };
+        TABLE[base as usize]
+    }
+
+    /// Complement IUPAC DNA in uppercase; invalid symbols become N.
+    /// U is not DNA and is treated as invalid unless normalized by the caller.
+    #[inline]
+    pub fn complement_iupac(base: u8) -> u8 {
+        match Self::complement_ascii(base.to_ascii_uppercase()) {
+            b'R' => b'Y', b'Y' => b'R', b'K' => b'M', b'M' => b'K',
+            b'B' => b'V', b'V' => b'B', b'D' => b'H', b'H' => b'D',
+            b @ (b'A' | b'C' | b'G' | b'T' | b'S' | b'W' | b'N') => b,
+            _ => b'N',
         }
     }
 
@@ -826,6 +864,16 @@ mod tests {
     use crate::IntToDna;
 
     #[test]
+    fn ascii_complement_policies() {
+        let input = b"ACGTacgtRynU?";
+        let canonical: Vec<_> = input.iter().copied().map(IntToDna::complement_ascii).collect();
+        assert_eq!(canonical, b"TGCAtgcaRynU?");
+        let iupac: Vec<_> = input.iter().copied().map(IntToDna::complement_iupac).collect();
+        assert_eq!(iupac, b"TGCATGCAYRNNN");
+        assert_eq!(b"RYSWKMBDHV".iter().copied().map(IntToDna::complement_iupac).collect::<Vec<_>>(), b"YRSWMKVHDB");
+    }
+
+    #[test]
     fn packed_reverse_and_reverse_complement() {
         for len in 0..=257 {
             let seq: Vec<u8> = (0..len).map(|i| b"ACGT"[(i * i + i / 3 + len) % 4]).collect();
@@ -1162,5 +1210,21 @@ mod packed_overlap_tests {
         assert_eq!(a.overlap_mismatches(&b, 0, 3), None);
         let c = IntToDna::try_new(b"ACGTCGATGCTAGCATGCGTACGATGCTAACGC").unwrap();
         assert_eq!(a.potential_overlap_gap(&c, &[0, -1]), Some(1));
+    }
+}
+
+impl IntToDna {
+pub fn reverse_complement_iupac(seq: &[u8]) -> Vec<u8> {
+    seq.iter().rev().map(|&b| Self::complement_iupac(b)).collect()
+}
+}
+
+#[cfg(test)]
+mod reverse_complement_iupac_tests {
+    use super::IntToDna;
+    #[test]
+    fn preserves_ambiguity_and_reverses_order() {
+        assert_eq!(IntToDna::reverse_complement_iupac(b"ACGTRYSWKMBDHV"), b"BDHVKMWSRYACGT");
+        assert!(IntToDna::reverse_complement_iupac(b"").is_empty());
     }
 }

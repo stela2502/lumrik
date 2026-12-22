@@ -5,6 +5,7 @@
 //! BAM records (`rust-htslib`), it is designed to act as a stable intermediate
 //! representation for downstream processing (e.g. SNP matching, refinement).
 
+use gtf_splice_index::RefBlocks;
 use gtf_splice_index::types::RefBlock;
 use rust_htslib::bam::Record;
 use rust_htslib::bam::record::{Cigar, CigarStringView};
@@ -219,28 +220,9 @@ impl AlignedRead {
     /// Deletions and reference skips consume reference coordinates but do not
     /// produce read-supported blocks.
     pub fn ref_blocks(&self) -> Vec<RefBlock> {
-        let mut blocks: Vec<RefBlock> = Vec::new();
-
-        for op in &self.ops {
-            if !op.kind.aligned_bases() {
-                continue;
-            }
-
-            let new_block = RefBlock {
-                start: op.ref_start0,
-                end: op.ref_end0(),
-            };
-
-            match blocks.last_mut() {
-                Some(last) if new_block.start <= last.end => {
-                    // Merge adjacent or overlapping (robust, even if overlap shouldn't happen)
-                    last.end = last.end.max(new_block.end);
-                }
-                _ => blocks.push(new_block),
-            }
-        }
-
-        blocks
+        RefBlocks::merge_ordered(self.ops.iter().filter(|op| op.kind.aligned_bases()).map(|op| {
+            RefBlock { start: op.ref_start0, end: op.ref_end0() }
+        }), true)
     }
 
     /// Convert a BAM CIGAR into `AlignedRead` operation pairs.

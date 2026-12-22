@@ -11,7 +11,6 @@ pub mod bed_data;
 pub mod data_iter;
 pub mod fastq;
 pub mod feature_tag_counts;
-//pub mod tags;
 
 // Quantification
 pub mod compare_report;

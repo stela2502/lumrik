@@ -90,10 +90,10 @@ The crate depends on `stela_int_to_dna` because the original `int_to_dna` packag
 The crate includes the 12 human and 12 mouse BD sample tags.
 
 ```rust
-use fast_tag_mapper::FastTagMapper;
+use fast_tag_mapper::FastMapper;
 use run_stats::RunStats;
 
-let mapper = FastTagMapper::mouse_samples().with_min_hits(4);
+let mapper = FastMapper::mouse_samples().with_min_hits(4);
 let mut info = RunStats::new(None, 0.0, 0);
 
 let read = b"GTTGTCAAGATGCTACCGTTCAGAGACCGGAGGCGTGTGTACGTGCGTTTCGAATTCCTGTAAGCCCACC";
@@ -106,7 +106,7 @@ assert_eq!(feature_id, Some(7));
 For human tags:
 
 ```rust
-let mapper = FastTagMapper::human_samples().with_min_hits(4);
+let mapper = FastMapper::human_samples().with_min_hits(4);
 ```
 
 ## Why `min_hits = 4`?
@@ -130,7 +130,7 @@ With `min_hits = 4`, those exact cross-species detections are rejected while exa
 For noisy real reads, a higher threshold can be used:
 
 ```rust
-let mapper = FastTagMapper::mouse_samples().with_min_hits(8);
+let mapper = FastMapper::mouse_samples().with_min_hits(8);
 ```
 
 The best threshold depends on how much sequencing error and truncation you expect.
@@ -215,10 +215,10 @@ The exact method name depends on your `Scdata` API, but the key point is that no
 `FastTagFeatureIndex` exposes mapper features to `scdata::FeatureIndex`.
 
 ```rust
-use fast_tag_mapper::{FastTagFeatureIndex, FastTagMapper};
+use fast_tag_mapper::{FastTagFeatureIndex, FastMapper};
 use scdata::FeatureIndex;
 
-let mapper = FastTagMapper::mouse_samples().with_min_hits(4);
+let mapper = FastMapper::mouse_samples().with_min_hits(4);
 let index = FastTagFeatureIndex::new(&mapper);
 
 assert_eq!(index.feature_id("SampleTag07_mm"), Some(7));
@@ -236,9 +236,9 @@ assert_eq!(
 To build a mapper manually, add feature sequences with clean names and stable ids.
 
 ```rust
-use fast_tag_mapper::{FastTagMapper, FeatureEntry};
+use fast_tag_mapper::{FastMapper, FeatureEntry};
 
-let mut mapper = FastTagMapper::new().with_min_hits(4);
+let mut mapper = FastMapper::new().with_min_hits(4);
 
 mapper.add_feature(
     b"ACGTACGTACGTACGTACGT",
@@ -286,7 +286,7 @@ The most important tests are not synthetic "does the function run" tests. They s
 ### Same-species positive and cross-species negative test
 
 ```rust
-use fast_tag_mapper::{FastTagMapper, HUMAN_SAMPLE_TAGS, MOUSE_SAMPLE_TAGS};
+use fast_tag_mapper::{FastMapper, HUMAN_SAMPLE_TAGS, MOUSE_SAMPLE_TAGS};
 use run_stats::RunStats;
 
 fn info() -> RunStats {
@@ -295,7 +295,7 @@ fn info() -> RunStats {
 
 #[test]
 fn mouse_mapper_accepts_mouse_and_rejects_human() {
-    let mapper = FastTagMapper::mouse_samples().with_min_hits(4);
+    let mapper = FastMapper::mouse_samples().with_min_hits(4);
 
     for (idx, seq) in MOUSE_SAMPLE_TAGS.iter().enumerate() {
         let mut mi = info();
@@ -322,7 +322,7 @@ fn mouse_mapper_accepts_mouse_and_rejects_human() {
 
 #[test]
 fn human_mapper_accepts_human_and_rejects_mouse() {
-    let mapper = FastTagMapper::human_samples().with_min_hits(4);
+    let mapper = FastMapper::human_samples().with_min_hits(4);
 
     for (idx, seq) in HUMAN_SAMPLE_TAGS.iter().enumerate() {
         let mut mi = info();
@@ -353,7 +353,7 @@ fn human_mapper_accepts_human_and_rejects_mouse() {
 ```rust
 #[test]
 fn real_mouse_sample_read_maps_to_sampletag07() {
-    let mapper = FastTagMapper::mouse_samples().with_min_hits(4);
+    let mapper = FastMapper::mouse_samples().with_min_hits(4);
     let mut mi = RunStats::new(None, 0.0, 0);
 
     let read = b"GTTGTCAAGATGCTACCGTTCAGAGACCGGAGGCGTGTGTACGTGCGTTTCGAATTCCTGTAAGCCCACC";

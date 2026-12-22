@@ -125,38 +125,13 @@ impl Ommverse {
         Ommverse::reaches(left, right, entries) || Ommverse::reaches(right, left, entries)
     }
 
-    fn block_bases(blocks: &[RefBlock]) -> u64 {
-        blocks.iter().map(|block| (block.end - block.start) as u64).sum()
-    }
-
-    fn genomic_overlap_bases(a: &[RefBlock], b: &[RefBlock]) -> u64 {
-        let mut overlap = 0u64;
-        for left in a {
-            for right in b {
-                overlap += left
-                    .end
-                    .min(right.end)
-                    .saturating_sub(left.start.max(right.start)) as u64;
-            }
-        }
-        overlap
-    }
-
     fn genomic_reciprocal_overlap(a: &[RefBlock], b: &[RefBlock]) -> f64 {
-        let a_len = Ommverse::block_bases(a);
-        let b_len = Ommverse::block_bases(b);
+        let a_len = RefBlocks::total_length(a);
+        let b_len = RefBlocks::total_length(b);
         if a_len == 0 || b_len == 0 {
             return 0.0;
         }
-        let mut overlap = 0u64;
-        for left in a {
-            for right in b {
-                overlap += left
-                    .end
-                    .min(right.end)
-                    .saturating_sub(left.start.max(right.start)) as u64;
-            }
-        }
+        let overlap = RefBlocks::overlap_total(a, b);
         (overlap as f64 / a_len as f64).min(overlap as f64 / b_len as f64)
     }
 }
@@ -252,7 +227,7 @@ impl Ommverse {
                         continue;
                     }
                     let same_canonical_locus = same_sanitized_feature
-                        && Ommverse::genomic_overlap_bases(&observations[i].blocks, &observations[j].blocks) > 0;
+                        && RefBlocks::overlap_total(&observations[i].blocks, &observations[j].blocks) > 0;
                     let related_same_locus = !same_sanitized_feature
                         && Ommverse::genomic_reciprocal_overlap(&observations[i].blocks, &observations[j].blocks)
                             >= 0.80;
@@ -802,7 +777,7 @@ impl Ommverse {
     fn ingest_fantom5_if_present(&mut self) -> Result<()> {
         use flate2::read::MultiGzDecoder;
         use std::io::{BufRead, BufReader};
-        let Some(url) = sources::fantom5::enhancer_url(&self.assembly) else {
+        let Some(url) = sources::ProviderSpec::enhancer_url(&self.assembly) else {
             return Ok(());
         };
         let path = self
@@ -886,7 +861,7 @@ impl Ommverse {
         &mut self,
         progress: &mut dyn FnMut(&str, usize),
     ) -> Result<()> {
-        let Some(url) = sources::encode4::tf_rpeaks_url(&self.assembly) else {
+        let Some(url) = sources::ProviderSpec::tf_rpeaks_url(&self.assembly) else {
             return Ok(());
         };
         let path = self

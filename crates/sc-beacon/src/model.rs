@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use crate::background::AmbientModel;
 use crate::dataset::{GuideDataset, GuideObservation};
-use crate::stats::{PosteriorEvidence, expected_ambient_given_true};
+use crate::stats::PosteriorEvidence;
 
 #[derive(Debug, Clone)]
 pub struct FitConfig {
@@ -303,7 +303,7 @@ fn update_observations(
         );
 
         let ambient_if_real =
-            expected_ambient_given_true(obs.count, ambient_mean, guide.mean, guide.theta);
+            PosteriorEvidence::expected_ambient_given_true(obs.count, ambient_mean, guide.mean, guide.theta);
 
         state.evidence = evidence;
         state.expected_ambient = (1.0 - evidence.probability) * obs.count as f64

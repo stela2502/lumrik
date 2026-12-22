@@ -22,7 +22,7 @@ pub struct AnalysisCli {
     /// Applied before MT/ribosomal/optional IG/TR exclusion, cell QC, --min-umi-count,
     /// resampling, normalization, PCA, UMAP, and clustering. The UMI threshold
     /// therefore counts only surviving target-gene UMIs. Without this, no target filter.
-    #[arg(value_parser = lumrik_clap::parse_readable_file, long, value_name = "FILE", verbatim_doc_comment)]
+    #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long, value_name = "FILE", verbatim_doc_comment)]
     target_gene_list: Option<PathBuf>,
 
     /// Minimum surviving UMIs per cell, and exact fixed-depth resampling target.

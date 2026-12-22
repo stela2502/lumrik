@@ -73,7 +73,7 @@ impl PendingPackedRead {
         umi: Option<&[u8]>,
     ) -> Option<Self> {
         let bases = if reverse {
-            crate::index::reverse_complement(&part.bases)
+            int_to_dna::IntToDna::reverse_complement_iupac(&part.bases)
         } else {
             part.bases.clone()
         };
@@ -301,7 +301,7 @@ impl ReceptorSequenceEvidence {
         umi: Option<&[u8]>,
     ) -> Self {
         let bases = if reverse {
-            crate::index::reverse_complement(&part.bases)
+            int_to_dna::IntToDna::reverse_complement_iupac(&part.bases)
         } else {
             part.bases.clone()
         };
@@ -895,7 +895,7 @@ fn consume_chain_features(
             let trimmed = part.trim_unreliable_ends();
             let part = trimmed.as_ref().unwrap_or(part);
             if part.bases.is_empty() {
-                crate::cell_report::event(feature.id, "assembly", "NO_empty_sequence", || chain.as_str().into());
+                crate::cell_report::Report::event(feature.id, "assembly", "NO_empty_sequence", || chain.as_str().into());
                 continue;
             }
             if let Some(read) = PendingPackedRead::from_part(
@@ -922,15 +922,15 @@ fn consume_chain_features(
                     let extends = offset <= -MODEL_MIN_EXTENSION || offset + read.packed.size as isize >= model.len() as isize + MODEL_MIN_EXTENSION;
                     if known_umi && !extends {
                         stats.report("vdj.model_route.same_umi_nonextending_skips");
-                        crate::cell_report::event(feature.id, "assembly", "NO_same_umi_nonextending", || chain.as_str().into());
+                        crate::cell_report::Report::event(feature.id, "assembly", "NO_same_umi_nonextending", || chain.as_str().into());
                         continue;
                     }
                     model.merge_packed_at(&read, offset, index);
                     model.add_origins(feature, offset.max(0) as usize, part.bases.len());
                     stats.report("vdj.model_route.direct_read_admissions");
-                    crate::cell_report::event(feature.id, "assembly", "YES_direct_admission", || chain.as_str().into());
+                    crate::cell_report::Report::event(feature.id, "assembly", "YES_direct_admission", || chain.as_str().into());
                 } else {
-                    crate::cell_report::event(feature.id, "assembly", "YES_new_collector", || chain.as_str().into());
+                    crate::cell_report::Report::event(feature.id, "assembly", "YES_new_collector", || chain.as_str().into());
                     let mut incoming = read.into_summary(index);
                     incoming.add_origins(feature, 0, part.bases.len());
                     ReceptorSequenceEvidence::trace_new_summary_split("direct admission", &incoming, summaries, index);
@@ -1176,7 +1176,7 @@ mod direct_assembly_tests {
             }]).unwrap();
             let mut stored = SequencePart::new(transcript.to_vec(), qualities.clone());
             if strand == Strand::Minus {
-                stored.bases = crate::index::reverse_complement(&stored.bases);
+                stored.bases = int_to_dna::IntToDna::reverse_complement_iupac(&stored.bases);
                 stored.qualities.reverse();
             }
             for is_reverse in [false, true] {

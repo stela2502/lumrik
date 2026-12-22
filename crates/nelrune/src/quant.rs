@@ -12,7 +12,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use gtf_splice_index::SpliceIndex;
-use lumrik_status::{public_hostname, spawn_status_server};
+use lumrik_status::{StatusServer};
 use nelrune::progress::RunProgress;
 use sc_primer::{BdCellVersion, Chemistry, PrimerCli, RhapsodyWhitelist};
 use scdata::QuantData;
@@ -46,6 +46,7 @@ pub struct QuantCli {
     outpath: lumrik_clap::OutputDir,
 }
 
+impl QuantCli {
 pub fn run() -> Result<()> {
     let args = QuantCli::parse_from(std::env::args().skip(1));
     if args.threads > 0 {
@@ -62,8 +63,8 @@ pub fn run() -> Result<()> {
         None
     } else {
         let health_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), args.health_port);
-        let server = spawn_status_server(progress.state_handle(), health_addr)?;
-        let hostname = public_hostname(args.health_hostname.as_deref());
+        let server = StatusServer::spawn(progress.state_handle(), health_addr)?;
+        let hostname = StatusServer::public_hostname(args.health_hostname.as_deref());
         let url = format!("http://{}:{}", hostname, server.addr().port());
         progress.set_public_url(url.clone());
         eprintln!("[nelrune quant] health server: {url}");
@@ -289,6 +290,7 @@ pub fn run() -> Result<()> {
     progress.finish();
     progress.write_final_status(&args.outpath, "quant")?;
     Ok(())
+}
 }
 
 #[derive(Debug, Clone, Copy)]

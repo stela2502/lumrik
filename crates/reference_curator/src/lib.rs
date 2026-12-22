@@ -213,18 +213,7 @@ impl ReferenceCurator {
             .candidates
             .get_mut(candidate_id)
             .with_context(|| format!("unknown candidate {candidate_id}"))?;
-        for evidence_id in &resolved.evidence_ids {
-            if !candidate
-                .annotations
-                .values()
-                .flatten()
-                .any(|a| a.evidence_id == *evidence_id)
-            {
-                bail!("candidate {candidate_id} has no evidence id {evidence_id}");
-            }
-        }
-        candidate.resolved = Some(resolved);
-        Ok(())
+        candidate.resolve(resolved)
     }
 
     pub fn candidate(&self, id: &str) -> Option<&ReferenceCandidate> {
@@ -251,18 +240,13 @@ impl ReferenceCurator {
         candidates.sort_by(|a, b| a.id.cmp(&b.id));
         let mut out = BufWriter::new(File::create(path.as_ref())?);
         for candidate in candidates {
-            let sequence = match (&candidate.resolved, filter) {
-                (Some(resolved), CandidateFilter::All | CandidateFilter::ResolvedOnly) => {
-                    &resolved.sequence
-                }
-                (None, CandidateFilter::All | CandidateFilter::UnresolvedOnly) => {
-                    &candidate.sequence
-                }
-                (Some(_), CandidateFilter::UnresolvedOnly)
-                | (None, CandidateFilter::ResolvedOnly) => continue,
-            };
+            match (candidate.resolved.is_some(), filter) {
+                (true, CandidateFilter::UnresolvedOnly)
+                | (false, CandidateFilter::ResolvedOnly) => continue,
+                _ => {}
+            }
             writeln!(out, ">{}", candidate.id)?;
-            writeln!(out, "{}", String::from_utf8_lossy(sequence))?;
+            writeln!(out, "{}", String::from_utf8_lossy(candidate.effective_sequence()))?;
         }
         Ok(())
     }
@@ -283,6 +267,28 @@ impl ReferenceCurator {
                 bail!("sequence index mismatch for candidate {id}");
             }
         }
+        Ok(())
+    }
+}
+
+impl ReferenceCandidate {
+    /// Prefer the curated sequence without changing the original observation.
+    pub fn effective_sequence(&self) -> &[u8] {
+        self.resolved.as_ref().map(|r| r.sequence.as_slice()).unwrap_or(&self.sequence)
+    }
+
+    fn resolve(&mut self, resolved: ResolvedReference) -> Result<()> {
+        for evidence_id in &resolved.evidence_ids {
+            if !self
+                .annotations
+                .values()
+                .flatten()
+                .any(|a| a.evidence_id == *evidence_id)
+            {
+                bail!("candidate {} has no evidence id {evidence_id}", self.id);
+            }
+        }
+        self.resolved = Some(resolved);
         Ok(())
     }
 }
@@ -387,6 +393,27 @@ mod tests {
         let stored = &curator.candidate(&id).unwrap().annotations["GRCm39_M39"][0];
         assert_eq!(stored.evidence_id, evidence);
         assert_eq!(stored.producer.name, "STAR");
+    }
+
+    #[test]
+    fn resolution_preserves_observed_sequence_and_rejects_foreign_evidence() {
+        let mut curator = ReferenceCurator::new();
+        let id = curator.observe(b"ACGT", observation("a")).unwrap();
+        let other = curator.observe(b"AAAA", observation("b")).unwrap();
+        let evidence = curator.add_annotation(&other, "ref", Annotation::new(
+            Producer { name: "STAR".into(), version: None, parameters: None },
+            "chr1", 0, 4, Strand::Forward, 4,
+        )).unwrap();
+        let mut resolved = ResolvedReference {
+            sequence: b"ACGA".to_vec(), source: "manual".into(), evidence_ids: vec![evidence],
+        };
+        assert!(curator.resolve(&id, resolved.clone()).is_err());
+        assert_eq!(curator.candidate(&id).unwrap().effective_sequence(), b"ACGT");
+        resolved.evidence_ids.clear();
+        curator.resolve(&id, resolved).unwrap();
+        let candidate = curator.candidate(&id).unwrap();
+        assert_eq!(candidate.effective_sequence(), b"ACGA");
+        assert_eq!(candidate.sequence, b"ACGT");
     }
 
     #[test]

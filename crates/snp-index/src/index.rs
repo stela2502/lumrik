@@ -417,52 +417,9 @@ impl SnpIndex {
         (reference, alternate, other)
     }
 
-    #[allow(unused)]
-    fn complement(b: u8) -> u8 {
-        match b.to_ascii_uppercase() {
-            b'A' => b'T',
-            b'T' => b'A',
-            b'C' => b'G',
-            b'G' => b'C',
-            _ => b'N',
-        }
-    }
-    /// Build a fuzzy chromosome name map.
-    ///
-    /// Examples:
-    /// - `chr1` maps also from `1`
-    /// - `1` maps also from `chr1`
-    /// - `MT`, `M`, `chrM` are treated as aliases
+
     pub fn build_chr_map(chr_names: &[String]) -> HashMap<String, usize> {
-        let mut map = HashMap::with_capacity(chr_names.len() * 4);
-
-        for (chr_id, name) in chr_names.iter().enumerate() {
-            map.entry(name.clone()).or_insert(chr_id);
-
-            if let Some(no_chr) = name.strip_prefix("chr") {
-                map.entry(no_chr.to_string()).or_insert(chr_id);
-            } else {
-                map.entry(format!("chr{name}")).or_insert(chr_id);
-            }
-
-            match name.as_str() {
-                "MT" => {
-                    map.entry("chrM".to_string()).or_insert(chr_id);
-                    map.entry("M".to_string()).or_insert(chr_id);
-                }
-                "chrM" => {
-                    map.entry("MT".to_string()).or_insert(chr_id);
-                    map.entry("M".to_string()).or_insert(chr_id);
-                }
-                "M" => {
-                    map.entry("MT".to_string()).or_insert(chr_id);
-                    map.entry("chrM".to_string()).or_insert(chr_id);
-                }
-                _ => {}
-            }
-        }
-
-        map
+        gtf_splice_index::SpliceIndex::build_chr_map(chr_names)
     }
 
     fn validate_genome_inputs(chr_names: &[String], chr_lengths: &[u32]) -> Result<()> {

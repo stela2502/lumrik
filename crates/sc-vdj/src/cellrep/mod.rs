@@ -174,7 +174,7 @@ impl RawCellEvidence {
                 .iter()
                 .any(|&(known_start, known_end)| known_start <= start && end <= known_end)
             {
-                crate::cell_report::event(read.id, "umi_region", "NO", || format!("contained span {start}..{end} tid={} seq={}", read.tid, String::from_utf8_lossy(&read.bases)));
+                crate::cell_report::Report::event(read.id, "umi_region", "NO", || format!("contained span {start}..{end} tid={} seq={}", read.tid, String::from_utf8_lossy(&read.bases)));
                 return false;
             }
 
@@ -532,7 +532,7 @@ impl CellEvidenceVdj {
                         stats.report("vdj.unmapped.ambiguous"); continue;
                     }
                     let Ok(forward) = IntToDna::try_new(&part.bases) else { continue; };
-                    let reverse_bases = crate::index::reverse_complement(&part.bases);
+                    let reverse_bases = int_to_dna::IntToDna::reverse_complement_iupac(&part.bases);
                     let Ok(reverse) = IntToDna::try_new(&reverse_bases) else { continue; };
                     let forward_seeds = forward.overlap_seeds();
                     let reverse_seeds = reverse.overlap_seeds();
@@ -555,7 +555,7 @@ impl CellEvidenceVdj {
                         stats.report("vdj.unmapped.matched");
                         stats.report(if extended { "vdj.unmapped.extended" } else { "vdj.unmapped.contained" });
                         matched_cell = true;
-                        crate::cell_report::event(id, "unmapped_refinement", "YES", || chain.as_str().into());
+                        crate::cell_report::Report::event(id, "unmapped_refinement", "YES", || chain.as_str().into());
                     } else {
                         stats.report("vdj.unmapped.rejected");
                     }
@@ -895,14 +895,14 @@ impl RawCellEvidence {
             for chain in Chain::ALL {
                 if loci.get(&(chain, chr.as_str())).is_some_and(|&(a,b)| blocks.iter().any(|&(x,y)| x < b && a < y)) {
                     cell.unknown.entry(chain).or_default().push((raw.id, SequencePart::new(raw.bases.clone(), raw.qualities.clone()), raw.umi.clone()));
-                    crate::cell_report::event(raw.id, "unknown_pool", "RETAINED", || format!("chain={chain}"));
+                    crate::cell_report::Report::event(raw.id, "unknown_pool", "RETAINED", || format!("chain={chain}"));
                 }
             }
-            crate::cell_report::event(raw.id, "segment_gate", "NO", || format!("no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
+            crate::cell_report::Report::event(raw.id, "segment_gate", "NO", || format!("no V/D/J or intronic C; chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
             return None;
         }
 
-        crate::cell_report::event(raw.id, "segment_gate", if rearrangement_chains.is_empty() { "METADATA_ONLY" } else { "YES" }, || format!("chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
+        crate::cell_report::Report::event(raw.id, "segment_gate", if rearrangement_chains.is_empty() { "METADATA_ONLY" } else { "YES" }, || format!("chr={chr} pos0={} segments={:?} seq={}", raw.pos, segment_ids.iter().filter_map(|id| index.segment(*id).map(|s| &s.name)).collect::<Vec<_>>(), String::from_utf8_lossy(&raw.bases)));
         let geometry = MapperEvidence {
             segment_id: 0,
             tid: raw.tid,

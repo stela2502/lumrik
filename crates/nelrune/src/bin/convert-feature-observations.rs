@@ -21,7 +21,7 @@ struct Cli {
     #[arg(long, num_args = 1.., default_value = "bd_sample_mouse")]
     additional_features: Vec<AdditionalFeatureSource>,
 
-    /// FastTagMapper minimum hits used by the original prepare-fastqs run.
+    /// FastMapper minimum hits used by the original prepare-fastqs run.
     /// This reconstructs the legacy feature dictionary only; it does not remap reads.
     #[arg(long, default_value_t = 4)]
     additional_feature_min_hits: u32,

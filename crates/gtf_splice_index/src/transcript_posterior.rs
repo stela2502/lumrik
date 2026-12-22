@@ -223,7 +223,7 @@ mod tests {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(100, 130), RefBlock::new(200, 230),
             RefBlock::new(300, 330), RefBlock::new(400, 430),
-        ] };
+        ].into() };
         // Negative-strand gene: the observed window covers only 10 bases of
         // one flank, skips the middle exon, and reaches the other flank.
         let observed = catalog.mask_for_blocks(&[
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn no_evidence_has_no_posterior() {
-        let catalog = GeneExonCatalog { units: vec![RefBlock::new(10, 20)] };
+        let catalog = GeneExonCatalog { units: vec![RefBlock::new(10, 20)].into() };
         let mask = catalog.mask_for_blocks(&catalog.units);
         assert!(catalog.posterior_for_partial_observation(&ExonMask::default(),
             &[TranscriptPrior { id: 1, exon_mask: &mask, support: 10 }], 1.0).is_empty());
@@ -308,7 +308,7 @@ mod tests {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(10, 50), RefBlock::new(100, 140),
             RefBlock::new(200, 240), RefBlock::new(300, 340),
-        ] };
+        ].into() };
         let retained = catalog.mask_for_blocks(&catalog.units);
         let skipped = catalog.mask_for_blocks(&[catalog.units[0], catalog.units[2], catalog.units[3]]);
         let priors = [
@@ -328,7 +328,7 @@ mod tests {
     fn nasty_intron_and_invalid_hyperparameters_fail_closed() {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(10, 20), RefBlock::new(30, 40), RefBlock::new(50, 60),
-        ] };
+        ].into() };
         let retained = catalog.mask_for_blocks(&catalog.units);
         let priors = [TranscriptPrior { id: 1, exon_mask: &retained, support: 100 }];
         let intronic = catalog.mask_for_blocks(&[RefBlock::new(20, 21), RefBlock::new(30, 40)]);
@@ -345,7 +345,7 @@ mod tests {
     fn nasty_large_catalog_preserves_high_exon_bits() {
         let catalog = GeneExonCatalog { units: (0..80)
             .map(|i| RefBlock::new(100*i, 100*i + 40)).collect() };
-        let mut skip_blocks = catalog.units.clone();
+        let mut skip_blocks = catalog.units.to_vec();
         skip_blocks.remove(65);
         let skipped = catalog.mask_for_blocks(&skip_blocks);
         let retained = catalog.mask_for_blocks(&catalog.units);
@@ -366,7 +366,7 @@ mod tests {
     fn nasty_prior_order_independence_and_dirichlet_smoothing() {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(10, 20), RefBlock::new(30, 40), RefBlock::new(50, 60),
-        ] };
+        ].into() };
         let a = catalog.mask_for_blocks(&catalog.units);
         let b = catalog.mask_for_blocks(&[catalog.units[0], catalog.units[2]]);
         let observed = catalog.mask_for_blocks(&[RefBlock::new(50, 60)]);
@@ -419,7 +419,7 @@ mod tests {
     fn snp_missing_unlinked_mixed_and_invalid_inputs() {
         let catalog = GeneExonCatalog { units: vec![
             RefBlock::new(100, 140), RefBlock::new(200, 240), RefBlock::new(300, 340),
-        ] };
+        ].into() };
         let a = catalog.mask_for_blocks(&catalog.units);
         let b = catalog.mask_for_blocks(&[catalog.units[0], catalog.units[2]]);
         let priors = [

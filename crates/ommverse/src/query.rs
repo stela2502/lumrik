@@ -143,40 +143,28 @@ impl Query {
     }
 
     fn split_commas(input: &str) -> Vec<&str> {
-        let bytes = input.as_bytes();
-        let mut values = Vec::new();
-        let mut start = 0usize;
-        let mut quoted = false;
-        for (i, byte) in bytes.iter().enumerate() {
-            if *byte == b'"' {
-                quoted = !quoted;
-            } else if *byte == b',' && !quoted {
-                values.push(&input[start..i]);
-                start = i + 1;
-            }
-        }
-        values.push(&input[start..]);
-        values
+        Self::split_unquoted(input, b",")
     }
 
     fn split_and(input: &str) -> Vec<&str> {
-        // Values in the first grammar cannot contain AND, so keep the parser tiny
-        // while making keyword matching case-insensitive.
+        Self::split_unquoted(input, b" AND ")
+    }
+
+    fn split_unquoted<'a>(input: &'a str, separator: &[u8]) -> Vec<&'a str> {
         let bytes = input.as_bytes();
         let mut cuts = Vec::new();
-        let mut start = 0usize;
-        let mut i = 0usize;
+        let mut start = 0;
+        let mut i = 0;
         let mut quoted = false;
         while i < bytes.len() {
             if bytes[i] == b'"' {
                 quoted = !quoted;
-                i += 1;
-                continue;
-            }
-            if !quoted && i + 5 <= bytes.len() && input[i..i + 5].eq_ignore_ascii_case(" AND ") {
+            } else if !quoted && bytes.get(i..i + separator.len())
+                .is_some_and(|part| part.eq_ignore_ascii_case(separator))
+            {
                 cuts.push(&input[start..i]);
-                start = i + 5;
-                i = start;
+                i += separator.len();
+                start = i;
                 continue;
             }
             i += 1;

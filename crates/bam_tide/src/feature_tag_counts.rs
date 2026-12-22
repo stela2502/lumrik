@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use anyhow::{Context, Result, bail};
-use fast_tag_mapper::{BuiltinTagSet, FastTagMapper, FeatureEntry};
+use fast_tag_mapper::{BuiltinTagSet, FastMapper, FeatureEntry};
 use scdata::{FeatureIndex, Scdata};
 
 use crate::index::OwnedFeatureIndex;
@@ -87,7 +87,7 @@ struct PreparedFeatureObservations<F, T> {
 /// quantification.
 pub struct FeatureTagCounts {
     data: Scdata,
-    mapper: FastTagMapper,
+    mapper: FastMapper,
     features: Vec<FeatureEntry>,
 }
 
@@ -95,13 +95,13 @@ impl FeatureTagCounts {
     pub fn empty() -> Self {
         Self {
             data: NormalizerPartial::new_feature_tag_table(),
-            mapper: FastTagMapper::new(),
+            mapper: FastMapper::new(),
             features: Vec::new(),
         }
     }
 
     pub fn from_sources(sources: &[AdditionalFeatureSource], min_hits: u32) -> Result<Self> {
-        let mut mapper = FastTagMapper::new();
+        let mut mapper = FastMapper::new();
 
         for source in sources {
             match source {
@@ -141,7 +141,7 @@ impl FeatureTagCounts {
         self.data.len()
     }
 
-    pub fn mapper(&self) -> &FastTagMapper {
+    pub fn mapper(&self) -> &FastMapper {
         &self.mapper
     }
 
@@ -216,7 +216,7 @@ impl FeatureTagCounts {
 
         let mut ret = Self {
             data: NormalizerPartial::new_feature_tag_table(),
-            mapper: FastTagMapper::new(),
+            mapper: FastMapper::new(),
             features: payload.features,
         };
         for observation in payload.observations {

@@ -4,8 +4,9 @@ use std::{collections::HashSet, fs::File, io::{BufWriter, Write}, path::Path, sy
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static REPORT: Mutex<Option<Report>> = Mutex::new(None);
-struct Report { cell: u64, ids: HashSet<EvidenceId>, writer: BufWriter<File>, error: Option<std::io::Error> }
+pub struct Report { cell: u64, ids: HashSet<EvidenceId>, writer: BufWriter<File>, error: Option<std::io::Error> }
 
+impl Report {
 pub fn start(cell: u64, path: &Path) -> std::io::Result<()> {
     let mut writer = BufWriter::new(File::create(path)?);
     writeln!(writer, "event\tevidence_id\tdecision\tdetail")?;
@@ -21,11 +22,9 @@ pub fn finish() -> std::io::Result<()> {
     }
     Ok(())
 }
-impl Report {
 fn line(r: &mut Report, id: Option<EvidenceId>, event: &str, decision: &str, detail: &str) {
     let key = id.map(|i| format!("{}:{}", i.flush, i.entry)).unwrap_or_default();
     if let Err(e) = writeln!(r.writer, "{event}\t{key}\t{decision}\t{}", detail.replace(['\t', '\n', '\r'], " ")) { r.error = Some(e); }
-}
 }
 pub(crate) fn record(cell: u64, id: Option<EvidenceId>, decision: &str, detail: impl FnOnce() -> String) {
     if !ACTIVE.load(Ordering::Relaxed) { return; }
@@ -40,4 +39,6 @@ pub(crate) fn event(id: EvidenceId, event: &str, decision: &str, detail: impl Fn
     if let Some(r) = REPORT.lock().unwrap().as_mut() {
         if r.ids.contains(&id) { Report::line(r, Some(id), event, decision, &detail()); }
     }
+}
+
 }

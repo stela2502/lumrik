@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 
-use crate::stats::{PosteriorEvidence, expected_ambient_given_true};
+use crate::stats::PosteriorEvidence;
 
 #[derive(Debug, Clone)]
 pub struct BinaryCountFitConfig {
@@ -84,7 +84,7 @@ pub fn fit(&self, counts: &[u32]) -> Result<BinaryCountFit> {
                 PosteriorEvidence::new(count, background_mean, signal_prior, signal_mean, theta);
 
             let ambient_if_signal =
-                expected_ambient_given_true(count, background_mean, signal_mean, theta);
+                PosteriorEvidence::expected_ambient_given_true(count, background_mean, signal_mean, theta);
 
             let p = evidence.probability;
             let expected_ambient = (1.0 - p) * count as f64 + p * ambient_if_signal;

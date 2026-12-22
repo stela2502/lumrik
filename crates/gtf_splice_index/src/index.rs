@@ -697,11 +697,7 @@ impl SpliceIndex {
         };
 
         idx.chr_buckets = (0..idx.chr_names.len())
-            .map(|_| ChrBuckets {
-                bin_width,
-                bins: Vec::new(),
-                max_end: 0,
-            })
+            .map(|_| ChrBuckets::new(bin_width))
             .collect();
 
         // ----------------------------
@@ -986,50 +982,14 @@ impl SpliceIndex {
         start0: u32,
         end0: u32,
     ) -> Vec<TranscriptId> {
-        if chr_id >= self.chr_buckets.len() {
+        let Some(chr) = self.chr_buckets.get(chr_id) else {
             return Vec::new();
-        }
-
-        let chr_bins = &self.chr_buckets[chr_id];
-
-        if chr_bins.bins.is_empty() || end0 <= start0 {
-            return Vec::new();
-        }
-
-        let first_bin = (start0 / chr_bins.bin_width) as usize;
-        if first_bin >= chr_bins.bins.len() {
-            return Vec::new();
-        }
-
-        let last_bin = ((end0.saturating_sub(1)) / chr_bins.bin_width) as usize;
-        let last_bin = last_bin.min(chr_bins.bins.len() - 1);
-
-        let mut candidates: HashSet<TranscriptId> = HashSet::new();
-
-        for bin_idx in first_bin..=last_bin {
-            let transcripts_in_bin = &chr_bins.bins[bin_idx];
-            if transcripts_in_bin.is_empty() {
-                continue;
-            }
-
-            // Binary search:
-            // find first transcript where start >= end0
-            let cutoff = transcripts_in_bin.partition_point(|&tx_id| {
-                self.tx_span_start[tx_id] < end0
-            });
-
-            // Only transcripts with start < end0 can overlap
-            for &tx_id in &transcripts_in_bin[..cutoff] {
-                // True overlap condition
-                if self.tx_span_end[tx_id] > start0 {
-                    candidates.insert(tx_id);
-                }
-            }
-        }
-        // Deduplicate across bins
-        let ret = candidates.into_iter().collect();
-
-        ret
+        };
+        chr.overlapping_placements(start0, end0, &self.tx_span_start, &self.tx_span_end, true)
+            .map(|(_, id)| id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect()
     }
 
     /// Genes overlapping a genomic span, retaining the bucket in which the
@@ -1043,36 +1003,13 @@ impl SpliceIndex {
         start0: u32,
         end0: u32,
     ) -> Vec<(usize, GeneId)> {
-        if chr_id >= self.chr_buckets.len() || end0 <= start0 {
+        let Some(chr) = self.chr_buckets.get(chr_id) else {
             return Vec::new();
-        }
-
-        let chr_bins = &self.chr_buckets[chr_id];
-        if chr_bins.bins.is_empty() {
-            return Vec::new();
-        }
-
-        let first_bin = (start0 / chr_bins.bin_width) as usize;
-        if first_bin >= chr_bins.bins.len() {
-            return Vec::new();
-        }
-
-        let last_bin = ((end0.saturating_sub(1)) / chr_bins.bin_width) as usize;
-        let last_bin = last_bin.min(chr_bins.bins.len() - 1);
-        let mut hits = HashSet::<(usize, GeneId)>::new();
-
-        for bin_idx in first_bin..=last_bin {
-            let transcripts_in_bin = &chr_bins.bins[bin_idx];
-            let cutoff = transcripts_in_bin.partition_point(|&tx_id| {
-                self.tx_span_start[tx_id] < end0
-            });
-
-            for &tx_id in &transcripts_in_bin[..cutoff] {
-                if self.tx_span_end[tx_id] > start0 {
-                    hits.insert((bin_idx, self.transcripts[tx_id].gene_id));
-                }
-            }
-        }
+        };
+        let hits: HashSet<_> = chr
+            .overlapping_placements(start0, end0, &self.tx_span_start, &self.tx_span_end, true)
+            .map(|(bin, id)| (bin, self.transcripts[id].gene_id))
+            .collect();
 
         let mut ret: Vec<_> = hits.into_iter().collect();
         ret.sort_unstable();

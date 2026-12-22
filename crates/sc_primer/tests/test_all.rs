@@ -349,10 +349,10 @@ fn test_custom_10x_adapter_rejects_too_many_fixed_errors() {
 fn bd_v2_384_index_c1_accepts_one_base_fuzzy_rescue() {
     let wl = RhapsodyWhitelist::builtin(BdCellVersion::V2_384);
 
-    let exact = wl.index_c1(b"CGGAGAGAT").expect("exact C1 should exist");
+    let exact = wl.index_block(0, b"CGGAGAGAT").expect("exact C1 should exist");
 
     let rescued = wl
-        .index_c1(b"CGGTGAGAT")
+        .index_block(0, b"CGGTGAGAT")
         .expect("C1 with one mismatch should be rescued");
 
     assert_eq!(rescued, exact);

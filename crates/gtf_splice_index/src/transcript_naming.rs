@@ -1,5 +1,6 @@
 //! Stable, human-readable names for modifications of an annotated transcript.
 //! Exon numbers refer to the chosen reference transcript in transcriptional order.
+use crate::RefBlocks;
 use anyhow::{Result, bail};
 use crate::{RefBlock, Strand, Transcript};
 
@@ -90,16 +91,7 @@ pub fn gene_exon_regions(transcripts: &[&Transcript]) -> Result<Vec<RefBlock>> {
     }
     let mut blocks: Vec<RefBlock> = transcripts.iter().flat_map(|tx| tx.exons().iter().copied()).collect();
     blocks.sort_by_key(|block| (block.start, block.end));
-    let mut regions: Vec<RefBlock> = Vec::new();
-    for block in blocks {
-        if let Some(last) = regions.last_mut() {
-            if block.start < last.end {
-                last.end = last.end.max(block.end);
-                continue;
-            }
-        }
-        regions.push(block);
-    }
+    let mut regions = RefBlocks::merge_ordered(blocks, false);
     if first.strand == Strand::Minus { regions.reverse(); }
     Ok(regions)
 }

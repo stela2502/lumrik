@@ -1,9 +1,6 @@
 use anyhow::{Context, Result};
 use lumrik_clap::{Parser, Subcommand, ReadableFile, OutputPrefix};
-use lumrik_status::{
-    ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, public_hostname,
-    spawn_status_server,
-};
+use lumrik_status::{ServerContent, ServerSnapshot, StatusMetric, StatusSection, MemoryStatus, StatusServer};
 use ommverse::{
     AaModelVault, ExactAaFeatureModel, InterProImportReport, Ommverse, ProteinFeatureKind,
     ProteinFeatureModel, TopologyEvaluation, TopologyState,
@@ -47,7 +44,7 @@ enum Command {
         #[arg(long, conflicts_with_all = ["reference", "gtf"])]
         gencode_release: Option<String>,
         /// Output Ommverse index. Defaults to <cache>/<assembly>/<assembly>.ommverse in --assembly mode.
-        #[arg(value_parser = lumrik_clap::parse_output_file, long)]
+        #[arg(value_parser = lumrik_clap::OutputFile::parse_path, long)]
         out: Option<PathBuf>,
         #[arg(long)]
         debug_failed_mappings: bool,
@@ -74,7 +71,7 @@ enum Command {
         #[arg(long)]
         parent_child_tree: Option<lumrik_clap::ReadableFile>,
         /// Output path for single-index mode. Directory mode writes <stem>.interpro.ommverse beside each input.
-        #[arg(value_parser = lumrik_clap::parse_output_file, long, requires = "index")]
+        #[arg(value_parser = lumrik_clap::OutputFile::parse_path, long, requires = "index")]
         out: Option<PathBuf>,
         #[arg(long, default_value_t = 8787)]
         health_port: u16,
@@ -86,7 +83,7 @@ enum Command {
     /// Import one or more MSigDB GMT files into a compact, queryable sidecar.
     /// Download licensed MSigDB collections separately; no redistribution is performed.
     IngestMsigdb {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         /// Optional local GMT files. If omitted, download Hallmark, C2 and C3.
         #[arg(long, num_args = 1..)]
@@ -100,25 +97,25 @@ enum Command {
     },
     /// Look up MSigDB sets containing a gene symbol, without loading the genome index.
     MsigdbGene {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         gene: String,
     },
     /// Retrieve members of a named MSigDB set, without loading the genome index.
     MsigdbSet {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         set: String,
     },
     /// Query the biological reference model with the Ommverse query language.
     Query {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         query: String,
     },
     /// Print the small capability schema without opening the Ommverse index.
     Schema {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         /// Create or replace the tiny schema sidecar for an existing index.
         /// This opens the Ommverse once; later schema reads and query validation do not.
@@ -127,29 +124,29 @@ enum Command {
     },
     /// Inspect serialized core composition and external reference storage without changing either.
     Inspect {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
     },
     /// Probe whether STRING contains interaction profiles that differ across InterPro feature architectures.
     StringProbe {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         #[arg(long)]
         info: lumrik_clap::ReadableFile,
         #[arg(long)]
         links: lumrik_clap::ReadableFile,
-        #[arg(value_parser = lumrik_clap::parse_output_file, long)]
+        #[arg(value_parser = lumrik_clap::OutputFile::parse_path, long)]
         out: PathBuf,
     },
     Protein {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         accession: String,
         #[arg(long)]
         sequence: bool,
     },
     Gene {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         symbol: String,
     },
@@ -162,7 +159,7 @@ enum Command {
     /// Residues outside the selected feature remain in the examples as background.
     /// This command validates/describes the corpus; it does not train a model.
     TrainingCorpus {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         #[arg(long)]
         feature: String,
@@ -184,11 +181,11 @@ enum Command {
     /// window (default 10 aa). With --scan-unannotated the frozen model is then
     /// applied to proteins lacking the selected annotation; they never train it.
     TrainExactAa {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         #[arg(long)]
         feature: String,
-        #[arg(value_parser = lumrik_clap::parse_output_file, long)]
+        #[arg(value_parser = lumrik_clap::OutputFile::parse_path, long)]
         out: PathBuf,
         /// Number of residues immediately outside each curated feature assigned to PRE/POST states.
         #[arg(long, default_value_t = 10)]
@@ -209,15 +206,15 @@ enum Command {
     /// model is evaluated against the target index's curated annotations. This is the
     /// cross-reference / cross-species transfer test.
     EvaluateModelVault {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         vault: PathBuf,
     },
 
     /// Apply a previously trained exact-AA feature model to unannotated proteins.
     ScanExactAa {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
         #[arg(long)]
         model: lumrik_clap::ReadableFile,
@@ -228,9 +225,9 @@ enum Command {
 enum ModelVaultCommand {
     /// Train all supported amino-acid feature HMMs and write <vault>.info beside the vault.
     Train {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         index: PathBuf,
-        #[arg(value_parser = lumrik_clap::parse_output_file, long)]
+        #[arg(value_parser = lumrik_clap::OutputFile::parse_path, long)]
         out: PathBuf,
         #[arg(long, default_value_t = 10)]
         flank_width: usize,
@@ -240,7 +237,7 @@ enum ModelVaultCommand {
     },
     /// Show provenance and held-out metrics stored with a model vault.
     Info {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         vault: PathBuf,
     },
     /// Apply every frozen model to arbitrary amino-acid FASTA sequences.
@@ -249,7 +246,7 @@ enum ModelVaultCommand {
     /// and <out>.features.tsv (0-based half-open predicted intervals). HMM raw scores are
     /// never labelled as p-values; calibrated_p_value remains empty until null calibration exists.
     Predict {
-        #[arg(value_parser = lumrik_clap::parse_readable_file, long)]
+        #[arg(value_parser = lumrik_clap::ReadableFile::parse_path, long)]
         vault: PathBuf,
         #[arg(long)]
         fasta: lumrik_clap::ReadableFile,
@@ -259,6 +256,7 @@ enum ModelVaultCommand {
     },
 }
 
+impl Cli {
 fn optional_float(value: Option<f64>) -> String {
     value.map(|x| format!("{x:.6}")).unwrap_or_default()
 }
@@ -454,7 +452,7 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
         "  format version:            {}",
         ommverse::OMMVERSE_FORMAT_VERSION
     );
-    println!("  exact index bytes:         {}", human_bytes(index_bytes));
+    println!("  exact index bytes:         {}", Cli::human_bytes(index_bytes));
     println!("  deserialize + rebuild:     {load_seconds:.3} s");
 
     println!("\nIntegrated object counts (exact)");
@@ -494,18 +492,18 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
     );
 
     let sections = [
-        ("assembly", bincode_size(&omm.assembly)?),
-        ("source_root", bincode_size(&omm.source_root)?),
-        ("genome_twobit", bincode_size(&omm.genome_twobit)?),
-        ("splice", bincode_size(&omm.splice)?),
-        ("proteins", bincode_size(&omm.proteins)?),
-        ("report", bincode_size(&omm.report)?),
-        ("interpro_entries", bincode_size(&omm.interpro_entries)?),
-        ("chromatin", bincode_size(&omm.chromatin)?),
-        ("protein_binding", bincode_size(&omm.protein_binding)?),
-        ("ctcf", bincode_size(&omm.ctcf)?),
-        ("experimental_loops", bincode_size(&omm.experimental_loops)?),
-        ("sources", bincode_size(&omm.sources)?),
+        ("assembly", Cli::bincode_size(&omm.assembly)?),
+        ("source_root", Cli::bincode_size(&omm.source_root)?),
+        ("genome_twobit", Cli::bincode_size(&omm.genome_twobit)?),
+        ("splice", Cli::bincode_size(&omm.splice)?),
+        ("proteins", Cli::bincode_size(&omm.proteins)?),
+        ("report", Cli::bincode_size(&omm.report)?),
+        ("interpro_entries", Cli::bincode_size(&omm.interpro_entries)?),
+        ("chromatin", Cli::bincode_size(&omm.chromatin)?),
+        ("protein_binding", Cli::bincode_size(&omm.protein_binding)?),
+        ("ctcf", Cli::bincode_size(&omm.ctcf)?),
+        ("experimental_loops", Cli::bincode_size(&omm.experimental_loops)?),
+        ("sources", Cli::bincode_size(&omm.sources)?),
     ];
     let diagnostic_sum: u64 = sections.iter().map(|(_, bytes)| *bytes).sum();
     println!("\nSerialized core diagnostics");
@@ -519,13 +517,13 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
         };
         println!(
             "  {name:<25} {:>24}  {:>6.2}% of index",
-            human_bytes(bytes),
+            Cli::human_bytes(bytes),
             pct
         );
     }
     println!(
         "  diagnostic field sum:      {}",
-        human_bytes(diagnostic_sum)
+        Cli::human_bytes(diagnostic_sum)
     );
     println!(
         "  index framing/difference:  {} B",
@@ -557,15 +555,15 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
         .sum();
     println!(
         "  protein UTF-8 contents:    {}",
-        human_bytes(protein_string_bytes as u64)
+        Cli::human_bytes(protein_string_bytes as u64)
     );
     println!(
         "  feature UTF-8 contents:    {}",
-        human_bytes(feature_string_bytes as u64)
+        Cli::human_bytes(feature_string_bytes as u64)
     );
     println!(
         "  protein transcript IDs:    {}",
-        human_bytes(
+        Cli::human_bytes(
             (omm.proteins
                 .iter()
                 .map(|p| p.transcript_ids.len())
@@ -575,29 +573,29 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
     );
     println!(
         "  binding regions structs:   {}",
-        human_bytes(
+        Cli::human_bytes(
             (omm.protein_binding.regions.len()
                 * std::mem::size_of::<ommverse::ProteinBindingRegion>()) as u64
         )
     );
     println!(
         "  CTCF anchor structs:       {}",
-        human_bytes((omm.ctcf.anchors.len() * std::mem::size_of::<ommverse::CtcfAnchor>()) as u64)
+        Cli::human_bytes((omm.ctcf.anchors.len() * std::mem::size_of::<ommverse::CtcfAnchor>()) as u64)
     );
     println!(
         "  CTCF domain structs:       {}",
-        human_bytes((omm.ctcf.domains.len() * std::mem::size_of::<ommverse::CtcfDomain>()) as u64)
+        Cli::human_bytes((omm.ctcf.domains.len() * std::mem::size_of::<ommverse::CtcfDomain>()) as u64)
     );
     println!(
         "  loop anchor structs:       {}",
-        human_bytes(
+        Cli::human_bytes(
             (omm.experimental_loops.anchors.len()
                 * std::mem::size_of::<ommverse::ExperimentalLoopAnchor>()) as u64
         )
     );
     println!(
         "  loop structs:              {}",
-        human_bytes(
+        Cli::human_bytes(
             (omm.experimental_loops.loops.len() * std::mem::size_of::<ommverse::ExperimentalLoop>())
                 as u64
         )
@@ -606,10 +604,10 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
     println!("\nExternal/source estate (exact filesystem bytes)");
     println!("  source root:               {}", omm.source_root.display());
     let index_canonical = std::fs::canonicalize(index).ok();
-    let (root_bytes, root_files) = directory_bytes(&omm.source_root, index_canonical.as_deref())?;
+    let (root_bytes, root_files) = Cli::directory_bytes(&omm.source_root, index_canonical.as_deref())?;
     println!(
         "  source tree excluding index: {} in {} files",
-        human_bytes(root_bytes),
+        Cli::human_bytes(root_bytes),
         root_files
     );
     if let Some(manifest) = &omm.sources {
@@ -626,7 +624,7 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
                         "  {:<27} {:<12} {:>24}  {}",
                         resource.kind,
                         resource.source,
-                        human_bytes(meta.len()),
+                        Cli::human_bytes(meta.len()),
                         rel.display()
                     );
                 }
@@ -641,7 +639,7 @@ fn print_inspection(index: &Path, omm: &Ommverse, load_seconds: f64) -> Result<(
         }
         println!(
             "  manifest file total:       {}",
-            human_bytes(manifest_total)
+            Cli::human_bytes(manifest_total)
         );
     } else {
         println!("  manifest:                  not embedded in this index");
@@ -665,6 +663,8 @@ fn print_distribution(label: &str, s: &ommverse::DistributionSummary) {
     println!("    SD:                      {:.2} aa", s.sd);
     println!("    Q1 / Q3:                 {:.2} / {:.2} aa", s.q1, s.q3);
     println!("    min / max:               {} / {} aa", s.min, s.max);
+}
+
 }
 
 #[derive(Debug, Clone)]
@@ -723,7 +723,7 @@ impl BuildStatus {
 }
 impl ServerContent for BuildStatus {
     fn server_snapshot(&self) -> ServerSnapshot {
-        let mem = memory_status();
+        let mem = MemoryStatus::read();
         ServerSnapshot {
             title: format!("Ommverse build — {}", self.assembly),
             subtitle: "Integrated biological reference build".to_owned(),
@@ -774,6 +774,7 @@ impl ServerContent for BuildStatus {
     }
 }
 
+impl Cli {
 fn write_build_summary(
     path: &std::path::Path,
     model: &Ommverse,
@@ -817,6 +818,8 @@ fn write_build_summary(
         .with_context(|| format!("writing {}", summary_path.display()))?;
     println!("  build summary:           {}", summary_path.display());
     Ok(())
+}
+
 }
 
 #[derive(Debug, Clone)]
@@ -909,6 +912,7 @@ impl ServerContent for InterProStatus {
     }
 }
 
+impl Cli {
 fn discover_interpro_inputs(
     index: Option<&std::path::Path>,
     dir: Option<&std::path::Path>,
@@ -964,6 +968,8 @@ fn validate_readable_file(path: &std::path::Path, label: &str) -> Result<()> {
     Ok(())
 }
 
+}
+
 #[derive(Subcommand)]
 enum PlotCommand {
     /// Plot genomic transcript structures, CDSs and InterPro architecture for one or more genes.
@@ -986,7 +992,12 @@ enum PlotCommand {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().command {
+    Cli::parse().run()
+}
+
+impl Cli {
+fn run(self) -> Result<()> {
+    match self.command {
         Command::Build {
             reference,
             assembly,
@@ -1000,7 +1011,7 @@ fn main() -> Result<()> {
             no_health_server,
         } => {
             if let Some(gtf) = &gtf {
-                validate_readable_file(gtf, "GTF")?;
+                Cli::validate_readable_file(gtf, "GTF")?;
                 if assembly.is_none() {
                     anyhow::bail!(
                         "--gtf requires --assembly so the remaining reference sources can be resolved"
@@ -1021,13 +1032,13 @@ fn main() -> Result<()> {
             let _server = if no_health_server {
                 None
             } else {
-                let server = spawn_status_server(
+                let server = StatusServer::spawn(
                     state.clone(),
                     SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), health_port),
                 )?;
                 let url = format!(
                     "http://{}:{}",
-                    public_hostname(health_hostname.as_deref()),
+                    StatusServer::public_hostname(health_hostname.as_deref()),
                     server.addr().port()
                 );
                 if let Ok(mut s) = state.write() {
@@ -1083,7 +1094,7 @@ fn main() -> Result<()> {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis();
-            write_build_summary(&out, &model, started_unix_ms, finished_unix_ms)?;
+            Cli::write_build_summary(&out, &model, started_unix_ms, finished_unix_ms)?;
             if let Ok(mut s) = state.write() {
                 s.finish();
             }
@@ -1152,7 +1163,7 @@ fn main() -> Result<()> {
             health_hostname,
             no_health_server,
         } => {
-            let inputs = discover_interpro_inputs(index.as_deref(), index_dir.as_deref())?;
+            let inputs = Cli::discover_interpro_inputs(index.as_deref(), index_dir.as_deref())?;
             if inputs.is_empty() {
                 anyhow::bail!("no base .ommverse indices found");
             }
@@ -1164,7 +1175,7 @@ fn main() -> Result<()> {
             } else {
                 inputs
                     .iter()
-                    .map(|path| interpro_output_path(path.as_path()))
+                    .map(|path| Cli::interpro_output_path(path.as_path()))
                     .collect::<Result<Vec<_>>>()?
             };
 
@@ -1175,13 +1186,13 @@ fn main() -> Result<()> {
             let _server = if no_health_server {
                 None
             } else {
-                let server = spawn_status_server(
+                let server = StatusServer::spawn(
                     state.clone(),
                     SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), health_port),
                 )?;
                 let url = format!(
                     "http://{}:{}",
-                    public_hostname(health_hostname.as_deref()),
+                    StatusServer::public_hostname(health_hostname.as_deref()),
                     server.addr().port()
                 );
                 if let Ok(mut s) = state.write() {
@@ -1195,13 +1206,13 @@ fn main() -> Result<()> {
                 s.stage("validating inputs");
             }
             eprintln!("[ommverse] stage: validating inputs");
-            validate_readable_file(&protein2ipr, "protein2ipr")?;
-            validate_readable_file(&entry_list, "entry list")?;
+            Cli::validate_readable_file(&protein2ipr, "protein2ipr")?;
+            Cli::validate_readable_file(&entry_list, "entry list")?;
             if let Some(tree) = &parent_child_tree {
-                validate_readable_file(tree, "parent/child tree")?;
+                Cli::validate_readable_file(tree, "parent/child tree")?;
             }
             for path in &inputs {
-                validate_readable_file(path, "Ommverse index")?;
+                Cli::validate_readable_file(path, "Ommverse index")?;
             }
 
             println!("Ommverse InterPro import");
@@ -1418,7 +1429,7 @@ fn main() -> Result<()> {
             let started = Instant::now();
             let omm = Ommverse::load(&index)?;
             let load_seconds = started.elapsed().as_secs_f64();
-            print_inspection(&index, &omm, load_seconds)?;
+            Cli::print_inspection(&index, &omm, load_seconds)?;
         }
         Command::StringProbe {
             index,
@@ -1493,10 +1504,10 @@ fn main() -> Result<()> {
             println!("  feature segments:          {}", r.feature_segments);
             println!();
             println!("Feature geometry");
-            print_distribution("feature length", &r.feature_lengths);
+            Cli::print_distribution("feature length", &r.feature_lengths);
             println!();
             println!("Adjacent feature geometry");
-            print_distribution("inter-feature gap", &r.inter_feature_gaps);
+            Cli::print_distribution("inter-feature gap", &r.inter_feature_gaps);
             println!(
                 "  flank diagnostic width:    {} aa per side",
                 r.diagnostic_flank_width
@@ -1505,7 +1516,7 @@ fn main() -> Result<()> {
                 "  overlapping flank pairs:   {} / {} ({:.2}%)",
                 r.overlapping_flank_pairs,
                 r.inter_feature_gaps.count,
-                percent(r.overlapping_flank_pairs, r.inter_feature_gaps.count)
+                Cli::percent(r.overlapping_flank_pairs, r.inter_feature_gaps.count)
             );
         }
         Command::TrainExactAa {
@@ -1567,14 +1578,14 @@ fn main() -> Result<()> {
             );
             println!(
                 "  mean truth segment len:  {:.2} aa",
-                ratio_usize(
+                Cli::ratio_usize(
                     evaluation.true_positive + evaluation.false_negative,
                     evaluation.truth_segments
                 )
             );
             println!(
                 "  mean predicted seg len:  {:.2} aa",
-                ratio_usize(
+                Cli::ratio_usize(
                     evaluation.true_positive + evaluation.false_positive,
                     evaluation.predicted_segments
                 )
@@ -1602,7 +1613,7 @@ fn main() -> Result<()> {
             }
             println!("  saved: {}", out.display());
             if scan_unannotated {
-                print_unannotated(&omm.scan_unannotated_exact_aa(&model)?);
+                Cli::print_unannotated(&omm.scan_unannotated_exact_aa(&model)?);
             }
         }
         Command::ModelVault {
@@ -1670,20 +1681,20 @@ fn main() -> Result<()> {
             }
             println!("  saved: {}", out.display());
             let info_path = PathBuf::from(format!("{}.info", out.display()));
-            std::fs::write(&info_path, format_model_vault_info(&vault))?;
+            std::fs::write(&info_path, Cli::format_model_vault_info(&vault))?;
             println!("  info:  {}", info_path.display());
         }
         Command::ModelVault {
             command: ModelVaultCommand::Info { vault },
         } => {
             let vault = AaModelVault::load(vault)?;
-            print!("{}", format_model_vault_info(&vault));
+            print!("{}", Cli::format_model_vault_info(&vault));
         }
         Command::ModelVault {
             command: ModelVaultCommand::Predict { vault, fasta, out },
         } => {
             let vault = AaModelVault::load(&vault)?;
-            let sequences = read_aa_fasta(&fasta)?;
+            let sequences = Cli::read_aa_fasta(&fasta)?;
             out.prepare()?;
             let responses_path = out.with_suffix(".responses.tsv");
             let features_path = out.with_suffix(".features.tsv");
@@ -1703,9 +1714,9 @@ fn main() -> Result<()> {
                         row.model_name,
                         row.model_kind,
                         row.raw_score,
-                        optional_float(row.precision),
-                        optional_float(row.recall),
-                        optional_float(row.f1)
+                        Cli::optional_float(row.precision),
+                        Cli::optional_float(row.recall),
+                        Cli::optional_float(row.f1)
                     ));
                 }
                 for row in intervals {
@@ -1718,10 +1729,10 @@ fn main() -> Result<()> {
                         row.model_name,
                         row.model_kind,
                         row.raw_score,
-                        optional_float(row.calibrated_p_value),
-                        optional_float(row.precision),
-                        optional_float(row.recall),
-                        optional_float(row.f1)
+                        Cli::optional_float(row.calibrated_p_value),
+                        Cli::optional_float(row.precision),
+                        Cli::optional_float(row.recall),
+                        Cli::optional_float(row.f1)
                     ));
                 }
             }
@@ -1880,26 +1891,29 @@ fn main() -> Result<()> {
                 (format!("{:?}", feature), model_rank(model))
             });
             for (feature, model, source, target) in rows {
-                print_transfer_evaluation(feature, model, &source, &target);
+                Cli::print_transfer_evaluation(feature, model, &source, &target);
             }
             if !topology_diagnostics.is_empty() {
                 println!();
                 println!("Joint topology latent-state diagnostics");
                 println!("  counts are residues before CYTO/EXTRA substates are collapsed");
                 for (model, source, target) in topology_diagnostics {
-                    print_latent_topology_diagnostics(model, &source, &target);
+                    Cli::print_latent_topology_diagnostics(model, &source, &target);
                 }
             }
         }
         Command::ScanExactAa { index, model } => {
             let omm = Ommverse::load(index)?;
             let model = ExactAaFeatureModel::load(model)?;
-            print_unannotated(&omm.scan_unannotated_exact_aa(&model)?);
+            Cli::print_unannotated(&omm.scan_unannotated_exact_aa(&model)?);
         }
     }
     Ok(())
 }
 
+}
+
+impl Cli {
 fn print_unannotated(r: &ommverse::UnannotatedScanReport) {
     println!("Unannotated-protein scan");
     println!("  candidate proteins:      {}", r.candidate_proteins);
@@ -1998,4 +2012,5 @@ fn print_transfer_evaluation(
         target.recall(),
         target.segment_recall(),
     );
+}
 }

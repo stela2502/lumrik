@@ -515,7 +515,7 @@ impl VdjIndexBuilder {
             let strand = match tx.strand {
                 GtfStrand::Plus => Strand::Plus,
                 GtfStrand::Minus => {
-                    sequence = reverse_complement(&sequence);
+                    sequence = int_to_dna::IntToDna::reverse_complement_iupac(&sequence);
                     Strand::Minus
                 }
                 _ => bail!(
@@ -536,8 +536,7 @@ impl VdjIndexBuilder {
                     end,
                     strand,
                     coding_start: if entry.kind == SegmentKind::V {
-                        tx.cds_span()
-                            .map(|span| VdjIndexBuilder::project_cds_start(tx.exons(), tx.strand, span))
+                        tx.coding_start_offset()
                     } else {
                         None
                     },
@@ -569,26 +568,6 @@ impl VdjIndexBuilder {
         recognition.background(&genome, &index.segments, 10000, self.recognition_benchmark);
         index.recognition = Some(recognition);
         Ok(index)
-    }
-}
-
-impl VdjIndexBuilder {
-    fn project_cds_start(
-        exons: &[gtf_splice_index::RefBlock],
-        strand: GtfStrand,
-        cds: (u32, u32),
-    ) -> u32 {
-        match strand {
-            GtfStrand::Plus => exons
-                .iter()
-                .map(|e| e.end.min(cds.0).saturating_sub(e.start))
-                .sum(),
-            GtfStrand::Minus => exons
-                .iter()
-                .map(|e| e.end.saturating_sub(e.start.max(cds.1)))
-                .sum(),
-            _ => 0,
-        }
     }
 }
 
@@ -749,28 +728,7 @@ impl VdjIndexBuilder {
     }
 }
 
-pub(crate) fn reverse_complement(seq: &[u8]) -> Vec<u8> {
-    seq.iter()
-        .rev()
-        .map(|b| match b.to_ascii_uppercase() {
-            b'A' => b'T',
-            b'C' => b'G',
-            b'G' => b'C',
-            b'T' => b'A',
-            b'R' => b'Y',
-            b'Y' => b'R',
-            b'S' => b'S',
-            b'W' => b'W',
-            b'K' => b'M',
-            b'M' => b'K',
-            b'B' => b'V',
-            b'D' => b'H',
-            b'H' => b'D',
-            b'V' => b'B',
-            _ => b'N',
-        })
-        .collect()
-}
+
 impl VdjIndexBuilder {
 pub(crate) fn normalize_reference_dna(seq: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(seq.len());

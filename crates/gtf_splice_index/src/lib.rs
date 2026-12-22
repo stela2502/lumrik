@@ -21,7 +21,7 @@ pub use index::{
 pub use annotation::AnnotationBuilder;
 pub use capabilities::{Axis, Connected, Connection, CoordinateMapper, Identifiable, Plottable};
 
-pub use types::{RefBlock, SplicedRead, Strand};
+pub use types::{RefBlock, RefBlocks, SplicedRead, Strand};
 
 pub use model::gene::Gene;
 pub use model::transcript::Transcript;

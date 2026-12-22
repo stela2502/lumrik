@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use lumrik_status::{
-    ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, 
-};
+use lumrik_status::{ServerContent, ServerSnapshot, StatusMetric, StatusSection, MemoryStatus};
 use run_stats::RunStats;
 
 #[derive(Debug)]
@@ -316,7 +314,7 @@ impl RunProgress {
         let unique_feature_pct = pct(unique_feature);
         let mapper_export_pct = unique_genomic_pct;
         let unique_yield_pct = pct(unique_genomic.saturating_add(unique_feature));
-        let memory = memory_status();
+        let memory = MemoryStatus::read();
         let process_rss_mib = memory.process_rss_mib;
         let process_peak_rss_mib = memory.process_peak_rss_mib;
         let system_available_mib = memory.system_available_mib;
@@ -512,7 +510,7 @@ impl RunProgress {
 
     /// Publish a live quantification snapshot after a BAM chunk has been processed.
     pub fn update_quantification_live(&self, data: &scdata::QuantData, report: &RunStats) {
-        let memory = memory_status();
+        let memory = MemoryStatus::read();
         if let Ok(mut state) = self.state.write() {
             state.bam_records_seen = report.get_issue_count("bam_records_seen");
             // Quantification has its own counters. Never overwrite the
@@ -551,7 +549,7 @@ impl RunProgress {
 
     /// Refresh memory while a non-streaming quant stage is running.
     pub fn update_memory(&self) {
-        let memory = memory_status();
+        let memory = MemoryStatus::read();
         if let Ok(mut state) = self.state.write() {
             state.process_rss_mib = memory.process_rss_mib;
             state.process_peak_rss_mib = memory.process_peak_rss_mib;

@@ -255,6 +255,7 @@ dependencies = [
  "indicatif",
  "int-to-dna",
  "lumrik_clap",
+ "lumrik_math",
  "ommverse",
  "onehot_dna",
  "rayon",
@@ -585,6 +586,7 @@ dependencies = [
  "linfa-reduction",
  "lumrik-status",
  "lumrik_clap",
+ "lumrik_math",
  "ndarray 0.15.6",
  "ommverse",
  "onehot_dna",
@@ -1489,6 +1491,9 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 [[package]]
 name = "hmm"
 version = "1.5.3"
+dependencies = [
+ "lumrik_math",
+]
 
 [[package]]
 name = "hts-sys"
@@ -2017,6 +2022,7 @@ name = "lumrik-audit"
 version = "1.5.3"
 dependencies = [
  "proc-macro2",
+ "quote",
  "syn 2.0.119",
 ]
 
@@ -2033,6 +2039,10 @@ version = "1.5.3"
 dependencies = [
  "clap",
 ]
+
+[[package]]
+name = "lumrik_math"
+version = "1.5.3"
 
 [[package]]
 name = "lzma-sys"
@@ -3209,6 +3219,7 @@ dependencies = [
  "linfa",
  "linfa-reduction",
  "lumrik_clap",
+ "lumrik_math",
  "manifolds-rs",
  "ndarray 0.15.6",
  "plotters",
@@ -3228,6 +3239,7 @@ dependencies = [
  "clap",
  "int-to-dna",
  "lumrik_clap",
+ "lumrik_math",
  "plotters",
  "rayon",
  "run_stats",
@@ -3896,6 +3908,7 @@ dependencies = [
  "hdf5",
  "hmm",
  "lumrik_clap",
+ "lumrik_math",
  "ndarray 0.15.6",
  "ommverse",
  "plotters",

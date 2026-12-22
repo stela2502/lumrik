@@ -955,7 +955,7 @@ pub(crate) fn write_stats(
                 (g, ma, mb, da, db, fc, u, p, pos_in, pos_out)
             })
             .collect();
-        let adj = SingleCellData::bh_adjust(&raw.iter().map(|x| x.7).collect::<Vec<_>>());
+        let adj = lumrik_math::MultipleTesting::benjamini_hochberg(&raw.iter().map(|x| x.7).collect::<Vec<_>>());
         let mut rows = raw
             .into_iter()
             .enumerate()

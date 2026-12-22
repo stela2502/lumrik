@@ -67,7 +67,7 @@ impl CellVdj {
 }
 const METRICS: [&str; 10] = ["cells", "available", "detected", "tcr", "bcr", "productive", "tra_trb", "trg_trd", "igh_light", "mixed"];
 #[derive(Default)]
-struct Summary { counts: [u64; 10], chains: [u64; 7] }
+pub(crate) struct Summary { counts: [u64; 10], chains: [u64; 7] }
 impl Summary {
     fn add(&mut self, c: &CellVdj) {
         let g = &c.good;
@@ -99,6 +99,7 @@ fn plot(path: &Path, groups: &BTreeMap<(String,String), Summary>, composition: b
     Ok(())
 }
 }
+impl Summary {
 pub(crate) fn report(dir: &Path, kind: &str, samples: &[String], labels: Option<&[String]>, cells: &[CellVdj]) -> Result<()> {
     ensure!(samples.len()==cells.len() && labels.map_or(true, |v| v.len()==cells.len()), "VDJ summary length mismatch");
     let mut groups = BTreeMap::<(String,String),Summary>::new();
@@ -116,6 +117,7 @@ pub(crate) fn report(dir: &Path, kind: &str, samples: &[String], labels: Option<
     if labels.is_some() { Summary::plot(&dir.join(format!("vdj_{kind}_detection.svg")),&groups,false)?; }
     if kind=="cell_type" { Summary::plot(&dir.join("vdj_cell_type_chains.svg"),&groups,true)?; }
     Ok(())
+}
 }
 
 #[cfg(test)]

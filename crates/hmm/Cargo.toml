@@ -8,3 +8,4 @@ authors.workspace = true
 description = "A small, generic, log-space hidden Markov model engine for Lumrik"
 
 [dependencies]
+lumrik_math = { path = "../lumrik_math" }

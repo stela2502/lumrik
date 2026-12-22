@@ -4,9 +4,7 @@ use crate::cellrep::{
 };
 use crate::index::{SegmentKind, VdjIndex};
 use crate::recombination::{
-    rescue_missing_constants_from_bam,
-    rescue_missing_constants_from_bam_with_report,
-    rescue_missing_constants_from_bam_with_report_and_progress, Recombination,
+    RescanEvidenceVdj, Recombination,
     RecombinationEvidenceRescanProgress, RecombinationEvidenceRescanReport,
 };
 use anyhow::Result;
@@ -111,8 +109,7 @@ impl BamIdentityResolver for NelruneIdentityResolver {
         if let Ok(Aux::String(s)) = record.aux(b"CB") {
             return Some(VdjRunner::normalize_bam_cell_barcode(s).to_string());
         }
-        let fields: Vec<_> = record.qname().split(|b| *b == b'|').collect();
-        VdjRunner::decode_hex_ascii(fields.get(1).copied()?)
+        ReadTagRecord::cell_from_qname(std::str::from_utf8(record.qname()).ok()?)
     }
 }
 
@@ -381,7 +378,7 @@ impl VdjRunner {
                     entry = entry.wrapping_add(1);
                     id
                 });
-                crate::cell_report::record(cell_id, Some(id), "DEFERRED", report_detail);
+                crate::cell_report::Report::record(cell_id, Some(id), "DEFERRED", report_detail);
                 unmapped_candidates.entry_cell(cell_id).or_default().push((
                     id, SequencePart::new(rec.seq().as_bytes(), rec.qual().to_vec()), VdjRunner::bam_umi(&rec),
                 ));
@@ -391,14 +388,14 @@ impl VdjRunner {
             }
 
             if allowed_cells.is_some_and(|allowed| !allowed.contains(&cell_id)) {
-                crate::cell_report::record(cell_id, None, "NO_exonic_gate", report_detail);
+                crate::cell_report::Report::record(cell_id, None, "NO_exonic_gate", report_detail);
                 continue;
             }
             allowed_cell_records = allowed_cell_records.saturating_add(1);
 
             let tid = rec.tid();
             if tid < 0 {
-                crate::cell_report::record(cell_id, None, "NO_invalid_tid", report_detail);
+                crate::cell_report::Report::record(cell_id, None, "NO_invalid_tid", report_detail);
                 continue;
             }
 
@@ -411,7 +408,7 @@ impl VdjRunner {
                 id
             });
 
-            crate::cell_report::record(cell_id, Some(id), "QUEUED", report_detail);
+            crate::cell_report::Report::record(cell_id, Some(id), "QUEUED", report_detail);
 
             // The serial BAM path deliberately records only facts already present
             // in the BAM. Receptor/index interpretation happens after the batch
@@ -505,7 +502,7 @@ impl VdjRunner {
         resolver: &R,
         calls: &mut [(u64, Vec<Recombination>)],
     ) -> Result<usize> {
-        rescue_missing_constants_from_bam(path, resolver, &self.index, calls, self.threads)
+        RescanEvidenceVdj::rescue_missing_constants_from_bam(path, resolver, &self.index, calls, self.threads)
     }
 
     pub fn rediscover_receptor_linkage_from_bam_with_report<
@@ -517,7 +514,7 @@ impl VdjRunner {
         resolver: &R,
         calls: &mut [(u64, Vec<Recombination>)],
     ) -> Result<RecombinationEvidenceRescanReport> {
-        rescue_missing_constants_from_bam_with_report(
+        RescanEvidenceVdj::rescue_missing_constants_from_bam_with_report(
             path,
             resolver,
             &self.index,
@@ -539,7 +536,7 @@ impl VdjRunner {
         R: BamIdentityResolver,
         F: FnMut(RecombinationEvidenceRescanProgress),
     {
-        rescue_missing_constants_from_bam_with_report_and_progress(
+        RescanEvidenceVdj::rescue_missing_constants_from_bam_with_report_and_progress(
             path,
             resolver,
             &self.index,
@@ -556,7 +553,7 @@ impl VdjRunner {
         resolver: &R,
         calls: &mut [(u64, Vec<Recombination>)],
     ) -> Result<usize> {
-        rescue_missing_constants_from_bam(path, resolver, &self.index, calls, self.threads)
+        RescanEvidenceVdj::rescue_missing_constants_from_bam(path, resolver, &self.index, calls, self.threads)
     }
 
     pub fn rescue_missing_constants_from_bam_with_report<P: AsRef<Path>, R: BamIdentityResolver>(
@@ -565,7 +562,7 @@ impl VdjRunner {
         resolver: &R,
         calls: &mut [(u64, Vec<Recombination>)],
     ) -> Result<RecombinationEvidenceRescanReport> {
-        rescue_missing_constants_from_bam_with_report(
+        RescanEvidenceVdj::rescue_missing_constants_from_bam_with_report(
             path,
             resolver,
             &self.index,
@@ -767,24 +764,4 @@ fn aligned_blocks(record: &bam::Record) -> Vec<(u32, u32)> {
     }
     out
 }
-}
-impl VdjRunner {
-    fn decode_hex_ascii(input: &[u8]) -> Option<String> {
-        if input.is_empty() || input.len() % 2 != 0 {
-            return None;
-        }
-        let mut o = Vec::with_capacity(input.len() / 2);
-        for x in input.chunks_exact(2) {
-            o.push((VdjRunner::hex(x[0])? << 4) | VdjRunner::hex(x[1])?)
-        }
-        String::from_utf8(o).ok()
-    }
-    fn hex(x: u8) -> Option<u8> {
-        match x {
-            b'0'..=b'9' => Some(x - b'0'),
-            b'a'..=b'f' => Some(x - b'a' + 10),
-            b'A'..=b'F' => Some(x - b'A' + 10),
-            _ => None,
-        }
-    }
 }

@@ -473,6 +473,80 @@ impl OneHotSequence {
         None
     }
 
+    /// Full informative IUPAC match at a known position, with a bounded
+    /// number of incompatible bases. Zero masks are never accepted.
+    #[inline]
+    pub fn matches_at(&self, start: usize, pattern: &Self, pattern_start: usize,
+                      len: usize, max_mismatches: usize) -> bool {
+        self.compatibility_counts(start, pattern, pattern_start, len)
+            .is_some_and(|(informative, compatible)| {
+                informative == len && len - compatible <= max_mismatches
+            })
+    }
+
+    /// Search a bounded window using the existing packed seed gate, then
+    /// verify the complete pattern. No candidate vector is constructed.
+    pub fn find_match(&self, pattern: &Self, from: usize, last: usize,
+                      seed_len: usize, max_mismatches: usize) -> Option<usize> {
+        let mut from = from;
+        while from <= last {
+            let pos = self.find_next_compatible_seed_with_mismatches(
+                pattern, from, seed_len, max_mismatches)?;
+            if pos > last { return None; }
+            if self.matches_at(pos, pattern, 0, pattern.len(), max_mismatches) {
+                return Some(pos);
+            }
+            from = pos.checked_add(1)?;
+        }
+        None
+    }
+
+    /// Search for a compatible subrange of another packed sequence without
+    /// extracting or allocating its masks. Reject at the first mismatch.
+    pub fn find_compatible_range(&self, pattern: &Self, pattern_start: usize,
+                                 len: usize, from: usize) -> Option<usize> {
+        if len == 0 || pattern_start.checked_add(len)? > pattern.len() {
+            return None;
+        }
+        let last = self.len.checked_sub(len)?;
+        'candidate: for pos in from..=last {
+            for i in (0..len).step_by(2) {
+                let shared = self.packed_pair_at(pos + i)?
+                    & pattern.packed_pair_at(pattern_start + i)?;
+                if shared & 0x0f == 0 || (i + 1 < len && shared & 0xf0 == 0) {
+                    continue 'candidate;
+                }
+            }
+            return Some(pos);
+        }
+        None
+    }
+
+    /// Infer a unique ungapped offset from regularly spaced compatible anchors.
+    /// Offsets are query coordinates minus reference coordinates.
+    pub fn unique_anchor_offset(&self, reference: &Self, start: usize, end: usize,
+                                k: usize, stride: usize, min_votes: u16) -> Option<isize> {
+        if k < 2 || stride == 0 || self.len < k || end.saturating_sub(start) < k
+            || end > reference.len() { return None; }
+        let mut votes = std::collections::HashMap::<isize, u16>::new();
+        for reference_pos in (start..=end-k).step_by(stride) {
+            let mut from = 0;
+            while let Some(pos) = self.find_compatible_range(reference, reference_pos, k, from) {
+                let vote = votes.entry(pos as isize - reference_pos as isize).or_default();
+                *vote = vote.saturating_add(1);
+                from = pos + 1;
+            }
+        }
+        let mut best = None;
+        let mut count = 0;
+        let mut tied = false;
+        for (offset, votes) in votes {
+            if votes > count { best = Some(offset); count = votes; tied = false; }
+            else if votes == count { tied = true; }
+        }
+        if tied || count < min_votes { None } else { best }
+    }
+
     /// Count informative and compatible positions across an aligned overlap.
     /// Two bases are consumed per iteration using a single packed byte from
     /// each sequence, including arbitrary odd starts.
@@ -973,6 +1047,29 @@ mod tests {
         let b = OneHotSequence::from_iupac_bytes(b"AGGCTA");
         // A/A yes, R/G yes, zero/G uninformative, Y/C yes, N/T yes.
         assert_eq!(a.compatibility_counts(0, &b, 0, 5), Some((4, 4)));
+    }
+
+    #[test]
+    fn shared_matching_preserves_bounds_and_ambiguity() {
+        let observed = OneHotSequence::from_iupac_bytes(b"TTACGTACGT");
+        let pattern = OneHotSequence::from_iupac_bytes(b"RCGT");
+        assert_eq!(observed.find_match(&pattern, 0, 1, 2, 0), None);
+        assert_eq!(observed.find_match(&pattern, 0, 2, 2, 0), Some(2));
+        assert_eq!(observed.find_compatible_range(&pattern, 1, 3, 0), Some(3));
+        assert_eq!(observed.find_compatible_range(&pattern, 1, 3, 4), Some(7));
+        let missing = OneHotSequence::from_masks(&[1, 0, 4, 8]);
+        assert!(!missing.matches_at(0, &pattern, 0, 4, 4));
+        assert!(observed.matches_at(2, &pattern, 0, 4, 0));
+        assert!(!observed.matches_at(8, &pattern, 0, 4, 0));
+    }
+
+    #[test]
+    fn unique_anchor_offset_rejects_ties() {
+        let reference = OneHotSequence::from_bytes(b"ACGTTGCA");
+        let query = OneHotSequence::from_bytes(b"GGACGTTGCACC");
+        assert_eq!(query.unique_anchor_offset(&reference, 0, 8, 4, 4, 2), Some(2));
+        let repeated = OneHotSequence::from_bytes(b"ACGTTGCAACGTTGCA");
+        assert_eq!(repeated.unique_anchor_offset(&reference, 0, 8, 4, 4, 2), None);
     }
 
     #[test]

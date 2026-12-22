@@ -1,4 +1,5 @@
 use anyhow::Result;
+use int_to_dna::IntToDna;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -79,18 +80,18 @@ impl ReadTagRecord {
         }
     }
 
-    /// Mapper QNAME format v2:
-    /// `read|cell|cellqual|umi|umiqual|grammar|`
+    /// Mapper QNAME format v3:
+    /// `read|cell|cellqual|umi|umiqual|v3:grammar|`
     ///
-    /// The v1 five-field form is still accepted and is interpreted as GEX.
+    /// The legacy v1 and v2 hex formats are still accepted.
     pub fn extend_qname(&self, qname: &str) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}|",
+            "{}|{}|{}|{}|{}|v3:{}|",
             ReadTagRecord::mapper_safe_read_id(qname),
-            ReadTagRecord::hex_encode(&self.cell_seq),
-            ReadTagRecord::hex_encode(&self.cell_qual),
-            ReadTagRecord::hex_encode(&self.umi_seq),
-            ReadTagRecord::hex_encode(&self.umi_qual),
+            Self::encode_dna(&self.cell_seq),
+            Self::encode_quality(&self.cell_qual),
+            Self::encode_dna(&self.umi_seq),
+            Self::encode_quality(&self.umi_qual),
             self.grammar_type.code(),
         )
     }
@@ -120,10 +121,11 @@ impl ReadTagRecord {
         let next = fields
             .next()
             .ok_or_else(|| anyhow::anyhow!("QNAME metadata is not terminated: '{qname}'"))?;
+        let compact = next.starts_with("v3:");
         let grammar_type = if next.is_empty() {
             GrammarType::Gex
         } else {
-            let gt = GrammarType::from_code(next)?;
+            let gt = GrammarType::from_code(next.strip_prefix("v3:").unwrap_or(next))?;
             match (fields.next(), fields.next()) {
                 (Some(""), None) => {}
                 _ => anyhow::bail!("QNAME contains malformed ReadTagRecord metadata: '{qname}'"),
@@ -136,10 +138,10 @@ impl ReadTagRecord {
         Ok(Self {
             read_id: read_id.to_string(),
             original_read_id: None,
-            cell_seq: ReadTagRecord::hex_decode(cell_seq)?,
-            cell_qual: ReadTagRecord::hex_decode(cell_qual)?,
-            umi_seq: ReadTagRecord::hex_decode(umi_seq)?,
-            umi_qual: ReadTagRecord::hex_decode(umi_qual)?,
+            cell_seq: if compact { Self::decode_dna(cell_seq)? } else { Self::hex_decode(cell_seq)? },
+            cell_qual: if compact { Self::decode_quality(cell_qual)? } else { Self::hex_decode(cell_qual)? },
+            umi_seq: if compact { Self::decode_dna(umi_seq)? } else { Self::hex_decode(umi_seq)? },
+            umi_qual: if compact { Self::decode_quality(umi_qual)? } else { Self::hex_decode(umi_qual)? },
             grammar_type,
         })
     }
@@ -195,6 +197,68 @@ impl ReadTagRecord {
 }
 
 impl ReadTagRecord {
+    // Noncanonical DNA is preserved verbatim using a tagged legacy escape.
+    fn encode_dna(data: &[u8]) -> String {
+        if data.iter().all(|b| matches!(*b, b'A' | b'C' | b'G' | b'T')) {
+            IntToDna::new(data).to_base85()
+        } else {
+            format!("x:{}", Self::hex_encode(data))
+        }
+    }
+
+    fn decode_dna(text: &str) -> Result<Vec<u8>> {
+        if let Some(raw) = text.strip_prefix("x:") {
+            return Self::hex_decode(raw);
+        }
+        let dna = IntToDna::from_base85(text).map_err(anyhow::Error::msg)?;
+        Ok(dna.to_string(dna.size).into_bytes())
+    }
+
+    // Numeric Phred scores become Phred+33 ASCII. Escape delimiters,
+    // mapper-unsafe characters and out-of-range scores without losing bytes.
+    fn encode_quality(data: &[u8]) -> String {
+        use std::fmt::Write;
+        let mut out = String::with_capacity(data.len());
+        for &q in data {
+            if q <= 93 && !matches!(q + 33, b'%' | b'|' | b'@' | b'/') {
+                out.push(char::from(q + 33));
+            } else {
+                write!(&mut out, "%{q:02X}").expect("writing to String cannot fail");
+            }
+        }
+        out
+    }
+
+    fn decode_quality(text: &str) -> Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(text.len());
+        let mut bytes = text.as_bytes().iter().copied();
+        while let Some(b) = bytes.next() {
+            if b == b'%' {
+                let hi = bytes.next().and_then(|b| (b as char).to_digit(16));
+                let lo = bytes.next().and_then(|b| (b as char).to_digit(16));
+                match (hi, lo) {
+                    (Some(hi), Some(lo)) => out.push((hi * 16 + lo) as u8),
+                    _ => anyhow::bail!("invalid quality escape"),
+                }
+            } else if (33..=126).contains(&b) {
+                out.push(b - 33);
+            } else {
+                anyhow::bail!("invalid quality character");
+            }
+        }
+        Ok(out)
+    }
+
+    /// Recover cell identity from full metadata or historical partial QNAMEs.
+    pub fn cell_from_qname(qname: &str) -> Option<String> {
+        if let Ok(tag) = Self::from_qname(qname) {
+            return String::from_utf8(tag.cell_seq).ok().filter(|s| !s.is_empty());
+        }
+        let field = qname.split('|').nth(1)?;
+        if field.is_empty() { return None; }
+        String::from_utf8(Self::hex_decode(field).ok()?).ok()
+    }
+
     fn hex_encode(data: &[u8]) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut out = String::with_capacity(data.len() * 2);
@@ -231,5 +295,45 @@ impl fmt::Display for ReadTagRecord {
         write!(f, "read_id={}, original_read_id={}, cell={}, cell_qual={}, umi={}, umi_qual={}, grammar_type={:?}",
             self.read_id, self.original_read_id.as_deref().unwrap_or("-"), self.cell_string(),
             self.cell_qual_string(), self.umi_string(), self.umi_qual_string(), self.grammar_type)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_qname_roundtrip_all_quality_bytes() {
+        let qual: Vec<u8> = (0..=255).collect();
+        let tag = ReadTagRecord::new("read".into(), None, b"ACGTAAAA", &qual, b"NacT", &qual);
+        let qname = tag.extend_qname("read");
+        assert!(qname.contains("|v3:"));
+        assert!(!qname.contains('@') && !qname.contains('/'));
+        assert!(qname.bytes().all(|b| (33..=126).contains(&b)));
+        assert_eq!(ReadTagRecord::from_qname(&qname).unwrap(), tag);
+        assert_eq!(ReadTagRecord::cell_from_qname(&qname).as_deref(), Some("ACGTAAAA"));
+    }
+
+    #[test]
+    fn bd_barcode_preserves_nucleotide_length() {
+        let cell = b"TGTGTTCGCTTGTGTTGTTTGTGGCTG";
+        let tag = ReadTagRecord::new("read".into(), None, cell, [40; 27], b"AAAAAA", [40; 6]);
+        let qname = tag.extend_qname("read");
+        assert_eq!(ReadTagRecord::from_qname(&qname).unwrap(), tag);
+        assert_eq!(ReadTagRecord::cell_from_qname(&qname).as_deref(), Some(std::str::from_utf8(cell).unwrap()));
+    }
+
+    #[test]
+    fn legacy_qnames_and_compact_size() {
+        let legacy = "read|41434754|28282828|5447|2727|";
+        let tag = ReadTagRecord::from_qname(legacy).unwrap();
+        assert_eq!(tag.cell_seq, b"ACGT");
+        assert_eq!(tag.cell_qual, vec![40; 4]);
+        let v2 = format!("{}{}|", legacy, tag.grammar_type.code());
+        assert_eq!(ReadTagRecord::from_qname(&v2).unwrap(), tag);
+        assert_eq!(ReadTagRecord::cell_from_qname("read|41434754").as_deref(), Some("ACGT"));
+        let long = ReadTagRecord::new("read".into(), None, b"ACGTACGTACGTACGT", [40;16], b"ACGTACGTACGT", [40;12]);
+        assert!(long.extend_qname("read").len() < 70);
+        assert_eq!(ReadTagRecord::from_qname(&long.extend_qname("read")).unwrap(), long);
     }
 }

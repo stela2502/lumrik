@@ -15,7 +15,7 @@ use std::{
 #[derive(Debug, Clone, Args)]
 pub struct SnpCli {
     /// Matrix Market folder containing reference allele counts.
-    #[arg(value_parser = lumrik_clap::parse_readable_dir, long)]
+    #[arg(value_parser = lumrik_clap::ReadableDir::parse_path, long)]
     pub r#ref: PathBuf,
     /// Matrix Market folder containing alternate allele counts.
     #[arg(long)]
@@ -155,6 +155,7 @@ impl Counts {
         }
     }
 }
+impl SnpCli {
 fn safe_name(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -166,109 +167,114 @@ fn safe_name(s: &str) -> String {
         })
         .collect()
 }
+}
 
-pub fn run(cli: SnpCli) -> Result<()> {
-    if cli.min_ref_for_wt == 0 || cli.min_wt_snps == 0 {
-        bail!("WT thresholds must be positive")
-    }
-    fs::create_dir_all(&cli.out)?;
-    let (rf, rc, mut cells) = Counts::read_counts(&cli.r#ref)?;
-    let (af, ac, alt_cells) = Counts::read_counts(&cli.alt)?;
-    cells.extend(alt_cells);
-    let rset: HashSet<_> = rf.iter().cloned().collect();
-    let aset: HashSet<_> = af.iter().cloned().collect();
-    if rset != aset {
-        bail!("REF and ALT feature sets differ; refusing positional matching")
-    }
-    if rset.len() != rf.len() || aset.len() != af.len() {
-        bail!("duplicate SNP feature names")
-    }
-    let filter = Counts::requested(cli.analyzed_snps.as_deref())?;
-    let mut snps = rf
-        .into_iter()
-        .filter(|s| filter.as_ref().is_none_or(|f| f.contains(s)))
-        .collect::<Vec<_>>();
-    if let Some(f) = &filter {
-        for s in f {
-            if !rset.contains(s) {
-                bail!("requested SNP {s:?} not found")
+impl SnpCli {
+    pub fn run(self) -> Result<()> {
+        let cli = self;
+        if cli.min_ref_for_wt == 0 || cli.min_wt_snps == 0 {
+            bail!("WT thresholds must be positive")
+        }
+        fs::create_dir_all(&cli.out)?;
+        let (rf, rc, mut cells) = Counts::read_counts(&cli.r#ref)?;
+        let (af, ac, alt_cells) = Counts::read_counts(&cli.alt)?;
+        cells.extend(alt_cells);
+        let rset: HashSet<_> = rf.iter().cloned().collect();
+        let aset: HashSet<_> = af.iter().cloned().collect();
+        if rset != aset {
+            bail!("REF and ALT feature sets differ; refusing positional matching")
+        }
+        if rset.len() != rf.len() || aset.len() != af.len() {
+            bail!("duplicate SNP feature names")
+        }
+        let filter = Counts::requested(cli.analyzed_snps.as_deref())?;
+        let mut snps = rf
+            .into_iter()
+            .filter(|s| filter.as_ref().is_none_or(|f| f.contains(s)))
+            .collect::<Vec<_>>();
+        if let Some(f) = &filter {
+            for s in f {
+                if !rset.contains(s) {
+                    bail!("requested SNP {s:?} not found")
+                }
             }
         }
-    }
-    if snps.is_empty() {
-        bail!("no SNPs selected")
-    }
-    snps.sort();
-    let mut cell_ids = cells.into_iter().collect::<Vec<_>>();
-    cell_ids.sort();
-    let mut per = BufWriter::new(File::create(cli.out.join("snp_variant_evidence.tsv"))?);
-    writeln!(
-        per,
-        "barcode\tvariant\tref_count\talt_count\talt_fraction\tgenotype"
-    )?;
-    let mut summary = BufWriter::new(File::create(cli.out.join("snp_cell_genotypes.tsv"))?);
-    writeln!(
-        summary,
-        "barcode\tgenotype\tref_total\talt_total\tmut_snps\twt_snps\tno_info_snps"
-    )?;
-    let mut observed = BTreeMap::new();
-    for cell in &cell_ids {
-        let mut total = Counts::default();
-        let mut mut_n = 0;
-        let mut wt_n = 0;
-        let mut evidence = Vec::new();
-        for snp in &snps {
-            let c = Counts {
-                r: *rc.get(&(cell.clone(), snp.clone())).unwrap_or(&0),
-                a: *ac.get(&(cell.clone(), snp.clone())).unwrap_or(&0),
-            };
-            total.r += c.r;
-            total.a += c.a;
-            let state = c.call(cli.min_ref_for_wt);
-            if state == "MUT" {
-                mut_n += 1
-            } else if state == "WT" {
-                wt_n += 1
-            }
-            let fraction = if c.r + c.a > 0 {
-                c.a as f64 / (c.r + c.a) as f64
-            } else {
-                0.0
-            };
-            writeln!(per, "{cell}\t{snp}\t{}\t{}\t{fraction}\t{state}", c.r, c.a)?;
-            evidence.push(c);
+        if snps.is_empty() {
+            bail!("no SNPs selected")
         }
-        let genotype = if mut_n > 0 {
-            "MUT"
-        } else if wt_n >= cli.min_wt_snps {
-            "WT"
-        } else {
-            "NO_INFO"
-        };
+        snps.sort();
+        let mut cell_ids = cells.into_iter().collect::<Vec<_>>();
+        cell_ids.sort();
+        let mut per = BufWriter::new(File::create(cli.out.join("snp_variant_evidence.tsv"))?);
+        writeln!(
+            per,
+            "barcode\tvariant\tref_count\talt_count\talt_fraction\tgenotype"
+        )?;
+        let mut summary = BufWriter::new(File::create(cli.out.join("snp_cell_genotypes.tsv"))?);
         writeln!(
             summary,
-            "{cell}\t{genotype}\t{}\t{}\t{mut_n}\t{wt_n}\t{}",
-            total.r,
-            total.a,
-            snps.len() - mut_n - wt_n
+            "barcode\tgenotype\tref_total\talt_total\tmut_snps\twt_snps\tno_info_snps"
         )?;
-        observed.insert(
-            cell.clone(),
-            (genotype.to_owned(), total, mut_n, wt_n, evidence),
+        let mut observed = BTreeMap::new();
+        for cell in &cell_ids {
+            let mut total = Counts::default();
+            let mut mut_n = 0;
+            let mut wt_n = 0;
+            let mut evidence = Vec::new();
+            for snp in &snps {
+                let c = Counts {
+                    r: *rc.get(&(cell.clone(), snp.clone())).unwrap_or(&0),
+                    a: *ac.get(&(cell.clone(), snp.clone())).unwrap_or(&0),
+                };
+                total.r += c.r;
+                total.a += c.a;
+                let state = c.call(cli.min_ref_for_wt);
+                if state == "MUT" {
+                    mut_n += 1
+                } else if state == "WT" {
+                    wt_n += 1
+                }
+                let fraction = if c.r + c.a > 0 {
+                    c.a as f64 / (c.r + c.a) as f64
+                } else {
+                    0.0
+                };
+                writeln!(per, "{cell}\t{snp}\t{}\t{}\t{fraction}\t{state}", c.r, c.a)?;
+                evidence.push(c);
+            }
+            let genotype = if mut_n > 0 {
+                "MUT"
+            } else if wt_n >= cli.min_wt_snps {
+                "WT"
+            } else {
+                "NO_INFO"
+            };
+            writeln!(
+                summary,
+                "{cell}\t{genotype}\t{}\t{}\t{mut_n}\t{wt_n}\t{}",
+                total.r,
+                total.a,
+                snps.len() - mut_n - wt_n
+            )?;
+            observed.insert(
+                cell.clone(),
+                (genotype.to_owned(), total, mut_n, wt_n, evidence),
+            );
+        }
+        per.flush()?;
+        summary.flush()?;
+        if let Some(input) = &cli.data {
+            Counts::enrich_h5ad(input, &cli.out.join("snp_enriched.h5ad"), &snps, &observed)?;
+        }
+        eprintln!(
+            "[sc-analyse snp] {} SNPs, {} cells; output {}",
+            snps.len(),
+            cell_ids.len(),
+            cli.out.display()
         );
+        Ok(())
     }
-    per.flush()?;
-    summary.flush()?;
-    if let Some(input) = &cli.data {
-        Counts::enrich_h5ad(input, &cli.out.join("snp_enriched.h5ad"), &snps, &observed)?;
-    }
-    eprintln!(
-        "[sc-analyse snp] {} SNPs, {} cells; output {}",
-        snps.len(),
-        cell_ids.len(),
-        cli.out.display()
-    );
-    Ok(())
+
 }
 
 impl Counts {
@@ -352,7 +358,7 @@ impl Counts {
                     .collect(),
             )?;
             for (i, snp) in snps.iter().enumerate() {
-                let name = safe_name(snp);
+                let name = SnpCli::safe_name(snp);
                 add_i(
                     format!("snp_{name}_ref_count"),
                     keys.iter()

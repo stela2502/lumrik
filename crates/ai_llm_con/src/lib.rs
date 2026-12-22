@@ -8,16 +8,20 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+pub struct AiConnection<'a> { out: &'a Path, url: &'a str }
+impl<'a> AiConnection<'a> {
+    pub fn new(out: &'a Path, url: &'a str) -> Self { Self { out, url } }
 fn json_line(path: &Path, value: &Value) -> Result<()> {
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     writeln!(file, "{}", serde_json::to_string(value)?)?;
     Ok(())
 }
 
-pub fn chat(out: &Path, url: &str, payload: &Value) -> Result<(Value, String)> {
+pub fn chat(&self, payload: &Value) -> Result<(Value, String)> {
     // Audit the complete request BEFORE contacting Ollama, including failed/time-out calls.
-    let audit = out.join("ai_audit");
+    let audit = self.out.join("ai_audit");
     fs::create_dir_all(&audit).context("creating AI audit directory")?;
+    let url = self.url;
     let openai = url == "openai";
     let endpoint = if openai {
         "https://api.openai.com/v1/chat/completions".to_string()
@@ -44,7 +48,7 @@ pub fn chat(out: &Path, url: &str, payload: &Value) -> Result<(Value, String)> {
         audit.join("ai_last_request.json"),
         serde_json::to_vec_pretty(&request)?,
     )?;
-    json_line(
+    Self::json_line(
         &audit.join("ai_history.jsonl"),
         &json!({"event":"request", "request":request}),
     )?;
@@ -123,7 +127,7 @@ pub fn chat(out: &Path, url: &str, payload: &Value) -> Result<(Value, String)> {
                 audit.join("ai_last_response.json"),
                 serde_json::to_vec_pretty(&record)?,
             )?;
-            json_line(
+            Self::json_line(
                 &audit.join("ai_history.jsonl"),
                 &json!({"event":"response","record":record}),
             )?;
@@ -135,11 +139,13 @@ pub fn chat(out: &Path, url: &str, payload: &Value) -> Result<(Value, String)> {
                 audit.join("ai_last_error.json"),
                 serde_json::to_vec_pretty(&record)?,
             )?;
-            json_line(
+            Self::json_line(
                 &audit.join("ai_history.jsonl"),
                 &json!({"event":"error","record":record}),
             )?;
         }
     }
     result
+}
+
 }

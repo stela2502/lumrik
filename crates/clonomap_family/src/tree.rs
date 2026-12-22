@@ -169,22 +169,11 @@ pub fn rooted_continuous_hex(values: &[Option<f32>], root_node: usize) -> Vec<St
 
 impl RootedLayout {
     fn radial_positions(&self, root_node: usize) -> Vec<(f32, f32)> {
-        fn assign_angles(v: usize, children: &[Vec<usize>], angles: &mut [f32], next: &mut f32) {
-            if children[v].is_empty() {
-                angles[v] = *next;
-                *next += 1.0;
-            } else {
-                for &c in &children[v] {
-                    assign_angles(c, children, angles, next);
-                }
-                angles[v] =
-                    children[v].iter().map(|&c| angles[c]).sum::<f32>() / children[v].len() as f32;
-            }
-        }
+
         let n = self.parent.len();
         let mut angles = vec![0.0f32; n];
         let mut leaves = 0.0;
-        assign_angles(root_node, &self.children, &mut angles, &mut leaves);
+        self.assign_angles(root_node, &mut angles, &mut leaves);
         let denom = leaves.max(1.0);
         let max_depth = self.depth.iter().copied().max().unwrap_or(0).max(1) as f32;
         let mut out = vec![(0.0, 0.0); n];
@@ -205,7 +194,7 @@ impl RootedLayout {
         abundance: &[usize],
         max_abundance: usize,
     ) -> (Vec<(f32, f32)>, u32) {
-        const NODE_GAP_PX: f32 = 10.0; // deliberately generous test clearance
+
 
         let n = self.parent.len();
         let radii: Vec<f32> = (0..n)
@@ -229,7 +218,7 @@ impl RootedLayout {
         }
         let mut depth_x = vec![0.0f32; max_depth + 1];
         for d in 1..=max_depth {
-            depth_x[d] = depth_x[d - 1] + depth_radius[d - 1] + depth_radius[d] + NODE_GAP_PX;
+            depth_x[d] = depth_x[d - 1] + depth_radius[d - 1] + depth_radius[d] + Self::NODE_GAP_PX;
         }
         let x_total = depth_x.last().copied().unwrap_or(0.0).max(1.0);
 
@@ -237,48 +226,14 @@ impl RootedLayout {
         // branch is at least as tall as its largest node and otherwise as tall as
         // its child envelopes plus the requested circumference-to-circumference
         // gaps.  This is the radius-aware equivalent of the old unit leaf spacing.
-        fn envelope(v: usize, children: &[Vec<usize>], radii: &[f32], half_height: &mut [f32]) -> f32 {
-            if children[v].is_empty() {
-                half_height[v] = radii[v];
-                return half_height[v];
-            }
-            let child_height: f32 = children[v]
-                .iter()
-                .map(|&c| 2.0 * envelope(c, children, radii, half_height))
-                .sum::<f32>()
-                + NODE_GAP_PX * (children[v].len().saturating_sub(1) as f32);
-            half_height[v] = radii[v].max(child_height / 2.0);
-            half_height[v]
-        }
 
-        fn assign_y(
-            v: usize,
-            centre: f32,
-            children: &[Vec<usize>],
-            half_height: &[f32],
-            y: &mut [f32],
-        ) {
-            y[v] = centre;
-            if children[v].is_empty() {
-                return;
-            }
-            let total: f32 = children[v]
-                .iter()
-                .map(|&c| 2.0 * half_height[c])
-                .sum::<f32>()
-                + NODE_GAP_PX * (children[v].len().saturating_sub(1) as f32);
-            let mut cursor = centre - total / 2.0;
-            for &c in &children[v] {
-                let child_centre = cursor + half_height[c];
-                assign_y(c, child_centre, children, half_height, y);
-                cursor += 2.0 * half_height[c] + NODE_GAP_PX;
-            }
-        }
+
+
 
         let mut half_height = vec![0.0f32; n];
-        envelope(root_node, &self.children, &radii, &mut half_height);
+        self.envelope(root_node, &radii, &mut half_height);
         let mut y = vec![0.0f32; n];
-        assign_y(root_node, 0.0, &self.children, &half_height, &mut y);
+        self.assign_y(root_node, 0.0, &half_height, &mut y);
         let y_extent = half_height[root_node].max(1.0);
 
         let mut out = vec![(0.0f32, 0.0f32); n];
@@ -1200,21 +1155,10 @@ impl MstTree {
             children[p].push((c, d));
         }
 
-        fn build(idx: usize, children: &Vec<Vec<(usize, f32)>>, aa_labels: &[String]) -> String {
-            if children[idx].is_empty() {
-                format!("{}", aa_labels[idx])
-            } else {
-                let inner: Vec<String> = children[idx]
-                    .iter()
-                    .map(|(c, d)| format!("{}:{:.4}", build(*c, children, aa_labels), d))
-                    .collect();
 
-                format!("({})", inner.join(","))
-            }
-        }
         let keys = labels.aa_with_count_labels();
 
-        format!("{};", build(root, &children, &keys))
+        format!("{};", Self::build_newick_branch(root, &children, &keys))
     }
 
     fn euclidean(a: ArrayView1<f32>, b: ArrayView1<f32>) -> f32 {
@@ -1279,3 +1223,77 @@ mod plot_encoding_tests {
         }
     }
 }
+
+impl RootedLayout {
+    fn assign_angles(&self, v: usize, angles: &mut [f32], next: &mut f32) {
+        if self.children[v].is_empty() {
+            angles[v] = *next;
+            *next += 1.0;
+        } else {
+            for &c in &self.children[v] {
+                self.assign_angles(c, angles, next);
+            }
+            angles[v] =
+                self.children[v].iter().map(|&c| angles[c]).sum::<f32>() / self.children[v].len() as f32;
+        }
+    }
+}
+
+impl RootedLayout {
+    fn envelope(&self, v: usize, radii: &[f32], half_height: &mut [f32]) -> f32 {
+        if self.children[v].is_empty() {
+            half_height[v] = radii[v];
+            return half_height[v];
+        }
+        let child_height: f32 = self.children[v]
+            .iter()
+            .map(|&c| 2.0 * self.envelope(c, radii, half_height))
+            .sum::<f32>()
+            + Self::NODE_GAP_PX * (self.children[v].len().saturating_sub(1) as f32);
+        half_height[v] = radii[v].max(child_height / 2.0);
+        half_height[v]
+    }
+}
+
+impl RootedLayout {
+    fn assign_y(
+        &self,
+        v: usize,
+        centre: f32,
+        half_height: &[f32],
+        y: &mut [f32],
+    ) {
+        y[v] = centre;
+        if self.children[v].is_empty() {
+            return;
+        }
+        let total: f32 = self.children[v]
+            .iter()
+            .map(|&c| 2.0 * half_height[c])
+            .sum::<f32>()
+            + Self::NODE_GAP_PX * (self.children[v].len().saturating_sub(1) as f32);
+        let mut cursor = centre - total / 2.0;
+        for &c in &self.children[v] {
+            let child_centre = cursor + half_height[c];
+            self.assign_y(c, child_centre, half_height, y);
+            cursor += 2.0 * half_height[c] + Self::NODE_GAP_PX;
+        }
+    }
+}
+
+impl MstTree {
+    fn build_newick_branch(idx: usize, children: &Vec<Vec<(usize, f32)>>, aa_labels: &[String]) -> String {
+        if children[idx].is_empty() {
+            format!("{}", aa_labels[idx])
+        } else {
+            let inner: Vec<String> = children[idx]
+                .iter()
+                .map(|(c, d)| format!("{}:{:.4}", Self::build_newick_branch(*c, children, aa_labels), d))
+                .collect();
+
+            format!("({})", inner.join(","))
+        }
+    }
+}
+
+impl RootedLayout { const NODE_GAP_PX: f32 = 10.0; }

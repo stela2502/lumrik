@@ -65,6 +65,15 @@ impl ExonMask {
         (0..observed.words()).all(|i| self.word(i) & observed.word(i) == observed.word(i))
     }
 
+    pub fn is_set(&self, bit: usize) -> bool {
+        self.word(bit / 64) & (1u64 << (bit % 64)) != 0
+    }
+
+    /// Odd bits represent observed intronic gaps between exon units.
+    pub fn has_intronic_evidence(&self) -> bool {
+        (0..self.words()).any(|i| self.word(i) & 0xAAAA_AAAA_AAAA_AAAA != 0)
+    }
+
     pub fn count_ones(&self) -> u32 {
         (0..self.words()).map(|i| self.word(i).count_ones()).sum()
     }
@@ -187,6 +196,19 @@ mod tests {
         evidence.merge(&ExonMask::Small(0b0110));
         assert_eq!(evidence, ExonMask::Small(0b0111));
     }
+    #[test]
+    fn exon_mask_queries_across_word_boundaries() {
+        let mut mask = ExonMask::empty(130);
+        mask.set(64);
+        assert!(mask.is_set(64));
+        assert!(!mask.is_set(63));
+        assert!(!mask.is_set(130));
+        assert!(!mask.has_intronic_evidence());
+        mask.set(129);
+        assert!(mask.has_intronic_evidence());
+        assert!(ExonMask::Small(2).has_intronic_evidence());
+    }
+
     #[test]
     fn shared_exon_mask_merges_across_32_and_64_bits() {
         let mut a = ExonMask::Small(0b11);

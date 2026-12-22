@@ -115,17 +115,6 @@ fn parse_aliases(a: &str, b: &str) -> Vec<String> {
     v
 }
 }
-impl Ommverse {
-fn complement(b: u8) -> u8 {
-    match b.to_ascii_uppercase() {
-        b'A' => b'T',
-        b'C' => b'G',
-        b'G' => b'C',
-        b'T' => b'A',
-        x => x,
-    }
-}
-}
 
 impl Ommverse {
 fn protein_accession_from_feature_text(text: &str) -> Option<&str> {

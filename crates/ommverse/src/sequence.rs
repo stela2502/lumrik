@@ -31,7 +31,7 @@ impl Ommverse {
             return Ok(dna);
         }
         let text = dna.to_string((end - start) as usize);
-        let reverse = text.bytes().rev().map(Ommverse::complement).collect::<Vec<_>>();
+        let reverse = text.bytes().rev().map(|b| int_to_dna::IntToDna::complement_ascii(b.to_ascii_uppercase())).collect::<Vec<_>>();
         IntToDna::try_new(reverse).map_err(anyhow::Error::msg)
     }
 
@@ -62,7 +62,7 @@ impl Ommverse {
                 for exon in tx.exons().iter().rev() {
                     let dna = genome.sequence(chr, exon.start, exon.end)?;
                     let text = dna.to_string(exon.len() as usize);
-                    cdna.extend(text.bytes().rev().map(Ommverse::complement));
+                    cdna.extend(text.bytes().rev().map(|b| int_to_dna::IntToDna::complement_ascii(b.to_ascii_uppercase())));
                 }
             }
         }
@@ -146,7 +146,7 @@ impl Ommverse {
                     let base = if let Some(g) = usize::try_from(p as i64 + delta).ok().and_then(|p| tx.genomic_position_of_transcript(p)) {
                         let dna = genome.sequence(chr_name,g,g+1)?.to_string(1);
                         let b = dna.as_bytes()[0];
-                        if tx.strand == Strand::Minus { Ommverse::complement(b) } else { b }
+                        if tx.strand == Strand::Minus { int_to_dna::IntToDna::complement_ascii(b.to_ascii_uppercase()) } else { b }
                     } else { b'N' };
                     context.push(base as char);
                 }

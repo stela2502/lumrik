@@ -4,22 +4,17 @@ use clonomap::{
     AlignedCell, CellReceptor, ClonoMap, Family, FamilyConfig, LightClone, LightMember,
     MutationMeasurement, Receptor, ReceptorSystem, ReferenceModels, MstTree, CloneData,
 };
-use lumrik_status::{
-    ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, public_hostname,
-    spawn_status_server,
-};
+use lumrik_status::{ServerContent, ServerSnapshot, StatusMetric, StatusSection, MemoryStatus, StatusServer};
 use ndarray::Array2;
 use ommverse::AaModelVault;
 use rayon::prelude::*;
 use sc_primer::{Chemistry, PrimerDetector};
-use sc_vdj::RecombinationId;
 use statrs::distribution::{ContinuousCDF, StudentsT};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, create_dir_all};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -210,7 +205,7 @@ impl ServerContent for ClonoMapStatus {
                     vec![StatusMetric::new("Directory", self.output.clone())],
                 ),
                 {
-                    let mem = memory_status();
+                    let mem = MemoryStatus::read();
                     StatusSection::new(
                         "Process",
                         vec![
@@ -243,12 +238,6 @@ struct CallRow {
     source: String,
     receptor: Receptor,
     productive: bool,
-}
-
-#[derive(Debug)]
-struct UnassignedCell {
-    cell: CellReceptor,
-    from_family: String,
 }
 
 #[derive(Debug, Clone)]
@@ -287,74 +276,6 @@ fn mean_sd(values: &[usize]) -> (f64, f64) {
         .sum::<f64>()
         / n;
     (mean, variance.sqrt())
-}
-
-fn lc_rescue_summary(assignment: &LightOnlyAssignment, total: usize) -> String {
-    let reads: Vec<usize> = assignment.cells.iter().map(|c| c.evidence_reads).collect();
-    let umis: Vec<usize> = assignment.cells.iter().map(|c| c.support_umis).collect();
-    let (read_mean, read_sd) = mean_sd(&reads);
-    let (umi_mean, umi_sd) = mean_sd(&umis);
-    let share = if total == 0 {
-        0.0
-    } else {
-        100.0 * assignment.cells.len() as f64 / total as f64
-    };
-    format!(
-        "{} cells ({share:.1}%), evidence reads {read_mean:.2} +/- {read_sd:.2}, UMIs {umi_mean:.2} +/- {umi_sd:.2}; {}",
-        assignment.cells.len(),
-        assignment.clone_id
-    )
-}
-
-/// Deliberately lossy, mutation-agnostic chain identity used by ClonoMap clones.
-/// Layout is five fixed-width u16 hex fields: V segment id, V 3' clipping,
-/// reconstructed V->J intervening length, J 5' clipping, J segment id.
-fn clone_chain_hex(receptor: &Receptor) -> Result<String> {
-    let id = RecombinationId::from_str(&receptor.id)
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("decode recombination id {}", receptor.id))?;
-    let decoded = id
-        .decode_numeric_candidates()
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("decode recombination id {}", receptor.id))?;
-    if decoded.len() != 1 {
-        bail!(
-            "clone id requires an unambiguous numeric recombination id, got {} candidates for {}",
-            decoded.len(),
-            receptor.id
-        );
-    }
-    let d = decoded.into_iter().next().unwrap();
-    let vj_distance = u32::from(d.p_v3_len)
-        + u32::from(d.n1_len)
-        + u32::from(d.p_d5_len.unwrap_or(0))
-        + u32::from(d.d_retained_len.unwrap_or(0))
-        + u32::from(d.p_d3_len.unwrap_or(0))
-        + u32::from(d.n2_len.unwrap_or(0))
-        + u32::from(d.p_j5_len);
-    if d.v_id > u16::MAX as usize || d.j_id > u16::MAX as usize || vj_distance > u16::MAX as u32 {
-        bail!(
-            "clone structural fields exceed 16-bit encoding for {}",
-            receptor.id
-        );
-    }
-    Ok(format!(
-        "{:04X}{:04X}{:04X}{:04X}{:04X}",
-        d.v_id, d.v_del_3, vj_distance, d.j_del_5, d.j_id
-    ))
-}
-
-fn clone_id(hc: &Receptor, lc: &Receptor) -> Result<String> {
-    Ok(format!(
-        "CLONE:{}:{}",
-        clone_chain_hex(hc)?,
-        clone_chain_hex(lc)?
-    ))
-}
-
-fn rescue_key(r: &Receptor) -> Result<String> {
-    if matches!(r.chain.as_str(), "IGK" | "IGL") { clone_chain_hex(r) }
-    else { Ok(format!("{}:{}:{}:{}", r.chain, r.v, r.j, r.cdr3_nt)) }
 }
 
 // Count observed paired V/J + nucleotide CDR3 clonotypes, not inferred
@@ -454,9 +375,9 @@ mod summary;
 
 fn main() -> Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("summary")) {
-        return summary::run(summary::SummaryCli::parse_from(
+        return summary::SummaryCli::parse_from(
             std::env::args_os().skip(1),
-        ));
+        ).run();
     }
     run(Cli::parse())
 }
@@ -466,13 +387,13 @@ fn run(args: Cli) -> Result<()> {
         bail!("--max-pearson-p must be between 0 and 1");
     }
     let status = Arc::new(RwLock::new(ClonoMapStatus::new(&args)));
-    let server = spawn_status_server(
+    let server = StatusServer::spawn(
         Arc::clone(&status),
         SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), args.health_port),
     )?;
     let url = format!(
         "http://{}:{}",
-        public_hostname(args.health_hostname.as_deref()),
+        StatusServer::public_hostname(args.health_hostname.as_deref()),
         server.addr().port()
     );
     if let Ok(mut s) = status.write() {
@@ -761,20 +682,20 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
         format!("Validating {} provisional HC families", families.len()),
     );
     // Family owns only accepted members. align() returns bare CellReceptors;
-    // reassignment policy and unresolved cells belong to this outer layer.
-    let mut rejected = Vec::<(String, CellReceptor)>::new();
-    for family in &mut families {
-        let from = family.name.clone();
+    // reassignment and new-family policy belong to this outer layer.
+    let mut rejected = Vec::<(usize, CellReceptor)>::new();
+    for (from, family) in families.iter_mut().enumerate() {
         rejected.extend(
             family
                 .align(&cfg, &novel_v)
                 .into_iter()
-                .map(|cell| (from.clone(), cell)),
+                .map(|cell| (from, cell)),
         );
     }
     let failed_original = rejected.len();
-    let unassigned = reassign_cells(&mut families, rejected, &cfg, &novel_v);
-    let reassigned = failed_original.saturating_sub(unassigned.len());
+    let founded = reassign_cells(&mut families, rejected, &cfg, &novel_v)?;
+    let reassigned = failed_original - founded;
+    families.retain(|family| !family.members.is_empty());
     let final_cells: usize = families.iter().map(|f| f.members.len()).sum();
 
     println!("\nHC post-cluster mutation validation");
@@ -782,12 +703,14 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
     println!("  passed/reassigned final cells: {final_cells}");
     println!("  failed original family:        {failed_original}");
     println!("  reassigned to another family:  {reassigned}");
-    println!("  remained unassigned:           {}", unassigned.len());
+    println!("  founded new families:         {founded}");
+    if final_cells != provisional_cells {
+        bail!("HC membership mismatch: expected {provisional_cells}, found {final_cells}");
+    }
     stage_log.mark(
         "hc_mutation_validation",
         format!(
-            "provisional_cells={provisional_cells} final_cells={final_cells} failed_original={failed_original} reassigned={reassigned} unassigned={}",
-            unassigned.len()
+            "provisional_cells={provisional_cells} final_cells={final_cells} failed_original={failed_original} reassigned={reassigned} founded={founded}"
         ),
     )?;
 
@@ -811,7 +734,7 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
     // structural hexes, never a concatenation of the full sc-vdj IDs.
     for family in &mut families {
         for (i, lc) in family.light_clones.iter_mut().enumerate() {
-            lc.name = if is_bcr { clone_id(&family.root, &lc.root)? } else { format!("{}:CLONE:{}", family.name, i + 1) };
+            lc.name = if is_bcr { family.root.clone_id(&lc.root)? } else { format!("{}:CLONE:{}", family.name, i + 1) };
         }
     }
 
@@ -819,9 +742,9 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
     // only when every observed HC/LC connection agrees on that HC root.
     let mut lc_to_hc: BTreeMap<String, BTreeSet<(String, String, String)>> = BTreeMap::new();
     for family in &families {
-        let hc_hex = if is_bcr { clone_chain_hex(&family.root)? } else { family.name.clone() };
+        let hc_hex = if is_bcr { family.root.clone_chain_hex()? } else { family.name.clone() };
         for lc in &family.light_clones {
-            let lc_hex = rescue_key(&lc.root)?;
+            let lc_hex = lc.root.rescue_key()?;
             lc_to_hc.entry(lc_hex).or_default().insert((
                 hc_hex.clone(),
                 family.name.clone(),
@@ -833,7 +756,7 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
     let mut light_only_ambiguous = 0usize;
     let mut light_only_unmatched = 0usize;
     for group in light_only_groups {
-        let lc_hex = rescue_key(&group.receptor)?;
+        let lc_hex = group.receptor.rescue_key()?;
         match lc_to_hc.get(&lc_hex) {
             Some(targets) if targets.len() == 1 => {
                 let (_hc_hex, family, clone_id) = targets.iter().next().unwrap().clone();
@@ -892,13 +815,13 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
             println!(
                 "    {}. {}",
                 rank + 1,
-                lc_rescue_summary(assignment, lc_only_attached)
+                assignment.summary(lc_only_attached)
             );
         }
     }
     let top_lc_rescue_summaries: Vec<String> = top_lc_rescues
         .iter()
-        .map(|a| lc_rescue_summary(a, lc_only_attached))
+        .map(|a| a.summary(lc_only_attached))
         .collect();
 
     let lc_clones: usize = families
@@ -956,7 +879,12 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
         .save(&curator_store)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("saving reference curator {}", curator_store.display()))?;
-    write_unassigned(&out.join("hc_unassigned.tsv"), &unassigned)?;
+    // Remove obsolete output from earlier runs in the same directory.
+    match std::fs::remove_file(out.join("hc_unassigned.tsv")) {
+        Ok(()) => {},
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e.into()),
+    }
     stage_log.mark(
         "analysis_reports",
         format!(
@@ -1009,7 +937,7 @@ fn run_system(args: &Cli, out: &Path, system: ReceptorSystem, mut rows: Vec<Call
     }
     let mut selected: Vec<_> = families
         .iter()
-        .filter(|f| family_is_selected(f, args.min_family_size, args.max_pearson_p))
+        .filter(|f| FamilyPlotAnalysis::is_selected(f, args.min_family_size, args.max_pearson_p))
         .collect();
     selected.sort_by_key(|f| std::cmp::Reverse(f.members.len()));
     println!(
@@ -1115,37 +1043,6 @@ struct GlobalRefinement {
     lc: RefinementStats,
 }
 
-fn distance_stats(values: &[usize]) -> RefinementStats {
-    if values.is_empty() {
-        return RefinementStats::default();
-    }
-    let n = values.len();
-    let mean = values.iter().map(|&x| x as f64).sum::<f64>() / n as f64;
-    let variance = values
-        .iter()
-        .map(|&x| {
-            let d = x as f64 - mean;
-            d * d
-        })
-        .sum::<f64>()
-        / n as f64;
-    let sd = variance.sqrt();
-    RefinementStats {
-        n,
-        mean: Some(mean),
-        sd: Some(sd),
-        threshold: Some(mean + 2.0 * sd),
-        ..Default::default()
-    }
-}
-
-fn supplied_germline_distance(row: &CallRow) -> Option<usize> {
-    if !row.productive || !row.receptor.receptor_complete() {
-        return None;
-    }
-    MutationMeasurement::align_fragment(&row.receptor.naive, &row.receptor.observed).map(|m| m.mutation_distance())
-}
-
 fn refine_global_reference_outliers(
     rows: &mut [CallRow],
     models: &mut ReferenceModels,
@@ -1154,7 +1051,7 @@ fn refine_global_reference_outliers(
     // once per receptor, in parallel, then reuse the result both for the global
     // HC/LC background and for outlier selection. Reference-model registration
     // remains serial so RC IDs and model merging stay deterministic.
-    let distances: Vec<Option<usize>> = rows.par_iter().map(supplied_germline_distance).collect();
+    let distances: Vec<Option<usize>> = rows.par_iter().map(CallRow::supplied_germline_distance).collect();
 
     let hc_values: Vec<usize> = rows
         .iter()
@@ -1169,8 +1066,8 @@ fn refine_global_reference_outliers(
         .filter_map(|(_, distance)| *distance)
         .collect();
     let mut result = GlobalRefinement {
-        hc: distance_stats(&hc_values),
-        lc: distance_stats(&lc_values),
+        hc: RefinementStats::from_distances(&hc_values),
+        lc: RefinementStats::from_distances(&lc_values),
     };
 
     for (row, distance) in rows.iter_mut().zip(distances) {
@@ -1215,25 +1112,10 @@ fn pearson(x: &[f64], y: &[f64]) -> PearsonStat {
         };
     }
     let (x, y) = (&x[..n], &y[..n]);
-    let mx = x.iter().sum::<f64>() / n as f64;
-    let my = y.iter().sum::<f64>() / n as f64;
-    let mut sxx = 0.0;
-    let mut syy = 0.0;
-    let mut sxy = 0.0;
-    for (&a, &b) in x.iter().zip(y) {
-        let dx = a - mx;
-        let dy = b - my;
-        sxx += dx * dx;
-        syy += dy * dy;
-        sxy += dx * dy;
-    }
-    if sxx == 0.0 || syy == 0.0 {
-        return PearsonStat {
-            n,
-            ..Default::default()
-        };
-    }
-    let r = (sxy / (sxx * syy).sqrt()).clamp(-1.0, 1.0);
+    let Some(r) = lumrik_math::Correlation::from_slices(x, y).and_then(|s| s.coefficient()) else {
+        return PearsonStat { n, ..Default::default() };
+    };
+    let r = r.clamp(-1.0, 1.0);
     let p = if r.abs() >= 1.0 {
         0.0
     } else {
@@ -1248,179 +1130,8 @@ fn pearson(x: &[f64], y: &[f64]) -> PearsonStat {
     }
 }
 
-fn family_plot_analysis(family: &Family) -> FamilyPlotAnalysis {
-    let hc_by_cell: HashMap<&str, (&str, usize)> = family
-        .members
-        .iter()
-        .map(|m| {
-            (
-                m.cell.cell_id.as_str(),
-                (m.cell.hc.c.as_str(), m.hc_mutations.mutation_events()),
-            )
-        })
-        .collect();
-    let mut paired_cells = BTreeSet::new();
-    let mut states: BTreeMap<(usize, String, Option<usize>), PlotState> = BTreeMap::new();
-    for lc in &family.light_clones {
-        for member in &lc.members {
-            let Some(&(isotype, hc_depth)) = hc_by_cell.get(member.cell.as_str()) else {
-                continue;
-            };
-            paired_cells.insert(member.cell.clone());
-            let lc_depth = member.mutations.mutation_events();
-            let state = states
-                .entry((hc_depth, lc.name.clone(), Some(lc_depth)))
-                .or_default();
-            state.cells.insert(member.cell.clone());
-            *state
-                .isotypes
-                .entry(
-                    if isotype.is_empty() {
-                        "unknown"
-                    } else {
-                        isotype
-                    }
-                    .to_string(),
-                )
-                .or_default() += 1;
-            state.lc_name = lc.name.clone();
-            state.hc_depth = hc_depth;
-            state.lc_depth = Some(lc_depth);
-        }
-    }
-    for member in &family.members {
-        if paired_cells.contains(&member.cell.cell_id) {
-            continue;
-        }
-        let hc_depth = member.hc_mutations.mutation_events();
-        let state = states
-            .entry((hc_depth, "unpaired".to_string(), None))
-            .or_default();
-        state.cells.insert(member.cell.cell_id.clone());
-        let iso = if member.cell.hc.c.is_empty() {
-            "unknown"
-        } else {
-            member.cell.hc.c.as_str()
-        };
-        *state.isotypes.entry(iso.to_string()).or_default() += 1;
-        state.lc_name = "unpaired".to_string();
-        state.hc_depth = hc_depth;
-    }
-    let sv: Vec<PlotState> = states.into_values().collect();
-    let paired: Vec<&PlotState> = sv.iter().filter(|s| s.lc_depth.is_some()).collect();
-    let abundance: Vec<f64> = paired.iter().map(|s| s.cells.len() as f64).collect();
-    let hc: Vec<f64> = paired.iter().map(|s| s.hc_depth as f64).collect();
-    let lc: Vec<f64> = paired.iter().map(|s| s.lc_depth.unwrap() as f64).collect();
-    let total: Vec<f64> = paired
-        .iter()
-        .map(|s| (s.hc_depth + s.lc_depth.unwrap()) as f64)
-        .collect();
-
-    let mut iso_cat = vec!["HC NAIVE".to_string()];
-    let mut lc_cat = vec!["HC NAIVE".to_string()];
-    let mut hd = vec![None];
-    let mut ld = vec![None];
-    let mut pd = vec![None];
-    for s in &sv {
-        iso_cat.push(
-            s.isotypes
-                .iter()
-                .max_by(|(ka, va), (kb, vb)| va.cmp(vb).then_with(|| kb.cmp(ka)))
-                .map(|(k, _)| k.clone())
-                .unwrap_or_else(|| "unknown".into()),
-        );
-        lc_cat.push(s.lc_name.clone());
-        hd.push(Some(s.hc_depth as f32));
-        ld.push(s.lc_depth.map(|x| x as f32));
-        pd.push(Some((s.hc_depth + s.lc_depth.unwrap_or(0)) as f32));
-    }
-    let mut lc_order: Vec<String> = family.light_clones.iter().map(|x| x.name.clone()).collect();
-    lc_order.sort_by_key(|name| {
-        std::cmp::Reverse(
-            family
-                .light_clones
-                .iter()
-                .find(|x| &x.name == name)
-                .map(|x| x.members.len())
-                .unwrap_or(0),
-        )
-    });
-    lc_order.dedup();
-    if lc_cat.iter().any(|x| x == "unpaired") {
-        lc_order.push("unpaired".into());
-    }
-    let mut hclc = BTreeMap::new();
-    for lc_name in family.light_clones.iter().map(|x| x.name.clone()) {
-        let subset: Vec<&PlotState> = paired
-            .iter()
-            .copied()
-            .filter(|s| s.lc_name == lc_name)
-            .collect();
-        let abundance: Vec<f64> = subset.iter().map(|s| s.cells.len() as f64).collect();
-        let hc: Vec<f64> = subset.iter().map(|s| s.hc_depth as f64).collect();
-        let lc: Vec<f64> = subset.iter().map(|s| s.lc_depth.unwrap() as f64).collect();
-        let total: Vec<f64> = subset
-            .iter()
-            .map(|s| (s.hc_depth + s.lc_depth.unwrap()) as f64)
-            .collect();
-        hclc.insert(
-            lc_name,
-            HclcAnalysis {
-                abundance_hc: pearson(&abundance, &hc),
-                abundance_lc: pearson(&abundance, &lc),
-                abundance_paired: pearson(&abundance, &total),
-                hc_lc: pearson(&hc, &lc),
-            },
-        );
-    }
-    let iso_colors = MstTree::rooted_categorical_hex(&iso_cat, None, 0);
-    let lc_colors = MstTree::rooted_categorical_hex(&lc_cat, Some(&lc_order), 0);
-    let hd_colors = MstTree::rooted_continuous_hex(&hd, 0);
-    let ld_colors = MstTree::rooted_continuous_hex(&ld, 0);
-    let pd_colors = MstTree::rooted_continuous_hex(&pd, 0);
-    let encode = |colors: &[String]| -> String {
-        sv.iter()
-            .enumerate()
-            .flat_map(|(i, s)| {
-                s.cells
-                    .iter()
-                    .map(move |cell| format!("{}={}", cell, colors[i + 1]))
-            })
-            .collect::<Vec<_>>()
-            .join(";")
-    };
-    FamilyPlotAnalysis {
-        abundance_hc: pearson(&abundance, &hc),
-        abundance_lc: pearson(&abundance, &lc),
-        abundance_paired: pearson(&abundance, &total),
-        hc_lc: pearson(&hc, &lc),
-        isotype_hex: encode(&iso_colors),
-        light_chain_hex: encode(&lc_colors),
-        hc_depth_hex: encode(&hd_colors),
-        lc_depth_hex: encode(&ld_colors),
-        paired_depth_hex: encode(&pd_colors),
-        hclc,
-    }
-}
-
 fn stats_significant(stats: &[PearsonStat], max_p: f64) -> bool {
     stats.iter().any(|s| s.p.is_some_and(|p| p <= max_p))
-}
-
-fn family_is_significant(a: &FamilyPlotAnalysis, max_p: f64) -> bool {
-    stats_significant(
-        &[a.abundance_hc, a.abundance_lc, a.abundance_paired, a.hc_lc],
-        max_p,
-    ) || a.hclc.values().any(|x| {
-        stats_significant(
-            &[x.abundance_hc, x.abundance_lc, x.abundance_paired, x.hc_lc],
-            max_p,
-        )
-    })
-}
-
-fn family_is_selected(family: &Family, min_size: usize, max_p: f64) -> bool {
-    family.members.len() >= min_size || family_is_significant(&family_plot_analysis(family), max_p)
 }
 
 fn write_family_plots(
@@ -1434,7 +1145,7 @@ fn write_family_plots(
     let mut hc_plot_name_counts: HashMap<String, usize> = HashMap::new();
     for family in families
         .iter()
-        .filter(|f| family_is_selected(f, min_size, max_p))
+        .filter(|f| FamilyPlotAnalysis::is_selected(f, min_size, max_p))
     {
         // The HC recombination ID is the stable biological identity of the plotted
         // family. Only add a suffix if more than one selected family has the same
@@ -1896,40 +1607,55 @@ fn build_initial_families(mut cells: Vec<CellReceptor>, cfg: &FamilyConfig) -> V
             }
         }
         if let Some(seed) = pending {
-            let name = if seed.hc.chain == "IGH" { format!("HC:{}:{}:CDR3:{}", seed.hc.v, seed.hc.j, seed.hc.cdr3_nt) } else { format!("{}:{}:{}:CDR3:{}", seed.hc.chain, seed.hc.v, seed.hc.j, seed.hc.cdr3_nt) };
+            let name = family_seed_name(&seed);
             families.push(Family::new(name, seed));
         }
     }
     families
 }
 
+fn family_seed_name(seed: &CellReceptor) -> String {
+    let chain = if seed.hc.chain == "IGH" { "HC" } else { seed.hc.chain.as_str() };
+    format!("{chain}:{}:{}:CDR3:{}", seed.hc.v, seed.hc.j, seed.hc.cdr3_nt)
+}
+
 fn reassign_cells(
-    families: &mut [Family],
-    rejected: Vec<(String, CellReceptor)>,
+    families: &mut Vec<Family>,
+    rejected: Vec<(usize, CellReceptor)>,
     cfg: &FamilyConfig,
     novel_v: &ReferenceModels,
-) -> Vec<UnassignedCell> {
-    let mut unassigned = Vec::new();
+) -> Result<usize> {
+    let mut founded = 0;
     for (from_family, rejected_cell) in rejected {
         let mut cell = Some(rejected_cell);
-        for family in families.iter_mut() {
-            if family.name == from_family {
+        for (index, family) in families.iter_mut().enumerate() {
+            if index == from_family || family.members.is_empty() {
                 continue;
             }
-            let candidate = cell.take().unwrap();
-            match family.try_integrate(candidate, cfg, novel_v) {
-                Ok(()) => {
-                    cell = None;
-                    break;
-                }
+            match family.try_integrate(cell.take().unwrap(), cfg, novel_v) {
+                Ok(()) => break,
                 Err(candidate) => cell = Some(candidate),
             }
         }
         if let Some(cell) = cell {
-            unassigned.push(UnassignedCell { cell, from_family });
+            let base = family_seed_name(&cell);
+            let mut name = base.clone();
+            let mut suffix = 2;
+            while families.iter().any(|family| family.name == name) {
+                name = format!("{base}:FAMILY:{suffix}");
+                suffix += 1;
+            }
+            let mut family = Family::new(name, cell);
+            // A singleton cannot be a population outlier, but it must still
+            // pass the existing first-pass alignment validity gate.
+            if let Some(invalid) = family.align(cfg, novel_v).into_iter().next() {
+                bail!("HC-qualified cell {} cannot found a family: receptor {} fails the alignment validity gate", invalid.cell_id, invalid.hc.id);
+            }
+            families.push(family);
+            founded += 1;
         }
     }
-    unassigned
+    Ok(founded)
 }
 
 const CELL_SCOPE_SEPARATOR: char = '\u{1f}';
@@ -2283,23 +2009,6 @@ fn write_reference_candidate_report(path: &Path, models: &ReferenceModels) -> Re
     Ok(())
 }
 
-fn hc_c_counts(family: &Family) -> String {
-    let mut counts = BTreeMap::<String, usize>::new();
-    for member in &family.members {
-        let c = if member.cell.hc.c.is_empty() {
-            "unknown"
-        } else {
-            member.cell.hc.c.as_str()
-        };
-        *counts.entry(c.to_string()).or_default() += 1;
-    }
-    counts
-        .into_iter()
-        .map(|(c, n)| format!("{c}={n}"))
-        .collect::<Vec<_>>()
-        .join(";")
-}
-
 fn write_family_report(path: &Path, families: &[Family]) -> Result<()> {
     let mut w = BufWriter::new(File::create(path)?);
     writeln!(
@@ -2310,14 +2019,14 @@ fn write_family_report(path: &Path, families: &[Family]) -> Result<()> {
     rows.sort_by_key(|f| std::cmp::Reverse(f.members.len()));
     for f in rows {
         let r = f.mutation_report();
-        let a = family_plot_analysis(f);
+        let a = FamilyPlotAnalysis::from_family(f);
         let mut max3 = r.lc_mutations.max3.iter().rev();
         writeln!(
             w,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             r.family,
             r.cells,
-            hc_c_counts(f),
+            f.hc_c_counts(),
             r.max_hc_mutations.map_or("NA".into(), |x| x.to_string()),
             r.lc_clones,
             r.lc_mutations.n,
@@ -2372,7 +2081,7 @@ fn write_cell_report(
         "source\tcell\tbd_cell_id\tfamily\tlc_clone\tclone_membership\thc_recombination_id\tlc_recombination_id\thc_c_call\thc_mutation_count\tlc_mutation_count\ttotal_mutation_count\thc_distance\tlc_distance\ttotal_distance\tfamily_pearson_abundance_hc_n\tfamily_pearson_abundance_hc_r\tfamily_pearson_abundance_hc_p\tfamily_pearson_abundance_lc_n\tfamily_pearson_abundance_lc_r\tfamily_pearson_abundance_lc_p\tfamily_pearson_abundance_paired_n\tfamily_pearson_abundance_paired_r\tfamily_pearson_abundance_paired_p\tfamily_pearson_hc_lc_n\tfamily_pearson_hc_lc_r\tfamily_pearson_hc_lc_p\thclc_pearson_abundance_hc_n\thclc_pearson_abundance_hc_r\thclc_pearson_abundance_hc_p\thclc_pearson_abundance_lc_n\thclc_pearson_abundance_lc_r\thclc_pearson_abundance_lc_p\thclc_pearson_abundance_paired_n\thclc_pearson_abundance_paired_r\thclc_pearson_abundance_paired_p\thclc_pearson_hc_lc_n\thclc_pearson_hc_lc_r\thclc_pearson_hc_lc_p\tmst_rooted_isotype_svg_hex\tmst_rooted_light_chain_svg_hex\tmst_rooted_hc_depth_svg_hex\tmst_rooted_lc_depth_svg_hex\tmst_rooted_paired_depth_svg_hex"
     )?;
     for family in families {
-        let a = family_plot_analysis(family);
+        let a = FamilyPlotAnalysis::from_family(family);
         let hc_by_cell: HashMap<&str, &AlignedCell> = family
             .members
             .iter()
@@ -2515,47 +2224,6 @@ impl CallRow {
     }
 }
 
-fn call_rank(
-    row: &CallRow,
-) -> (
-    bool,
-    bool,
-    std::cmp::Reverse<usize>,
-    std::cmp::Reverse<usize>,
-    String,
-) {
-    (
-        !row.call_functional(),
-        !row.productive,
-        std::cmp::Reverse(row.receptor.support_umis),
-        std::cmp::Reverse(row.receptor.evidence_reads),
-        row.receptor.id.clone(),
-    )
-}
-
-fn best_call<'a>(rows: &[&'a CallRow]) -> Option<&'a CallRow> {
-    rows.iter().copied().min_by_key(|r| call_rank(r))
-}
-
-fn receptor_fields(row: Option<&CallRow>) -> Vec<String> {
-    match row {
-        Some(r) => vec![
-            r.receptor.id.clone(),
-            r.receptor.chain.clone(),
-            r.receptor.v.clone(),
-            r.receptor.d.clone(),
-            r.receptor.j.clone(),
-            r.receptor.c.clone(),
-            r.receptor.cdr3_nt.clone(),
-            r.productive.to_string(),
-            r.call_functional().to_string(),
-            r.receptor.evidence_reads.to_string(),
-            r.receptor.support_umis.to_string(),
-        ],
-        None => vec!["NA".into(); 11],
-    }
-}
-
 /// Normalize the receptor-granular family report into the public cell contract.
 /// `cells.tsv` is exactly one row per scoped CellId. Competing receptor calls are
 /// retained in `potential_duplicates.tsv`; nothing is silently thrown away.
@@ -2648,8 +2316,8 @@ fn write_unique_cells_and_duplicates(
             .copied()
             .filter(|r| ReceptorSystem::is_secondary(&r.receptor.chain))
             .collect();
-        let best_hc = best_call(&hc);
-        let best_lc = best_call(&lc);
+        let best_hc = CallRow::best_call(&hc);
+        let best_lc = CallRow::best_call(&lc);
         let hc_ids: BTreeSet<&str> = hc.iter().map(|r| r.receptor.id.as_str()).collect();
         let lc_ids: BTreeSet<&str> = lc.iter().map(|r| r.receptor.id.as_str()).collect();
         let hc_func = hc
@@ -2703,10 +2371,10 @@ fn write_unique_cells_and_duplicates(
             base[lc_i] = l.receptor.id.clone();
         }
 
-        let mut extras = receptor_fields(best_hc);
+        let mut extras = CallRow::receptor_fields(best_hc);
         // receptor_fields includes id; the legacy table already owns recombination_id.
         extras.remove(0);
-        let mut lfields = receptor_fields(best_lc);
+        let mut lfields = CallRow::receptor_fields(best_lc);
         lfields.remove(0);
         extras.extend(lfields);
         extras.extend([
@@ -2890,20 +2558,6 @@ fn fmt_stat(x: Option<f64>) -> String {
     x.map_or("NA".into(), |v| format!("{v:.6}"))
 }
 
-fn write_unassigned(path: &Path, rows: &[UnassignedCell]) -> Result<()> {
-    let mut w = BufWriter::new(File::create(path)?);
-    writeln!(w, "source\tcell\treceptor_id\tfrom_family")?;
-    for r in rows {
-        let (source, cell) = split_scoped_cell_id(&r.cell.cell_id);
-        writeln!(
-            w,
-            "{}\t{}\t{}\t{}",
-            source, cell, r.cell.hc.id, r.from_family
-        )?;
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone)]
 struct CloneSequenceAudit {
     family_id: String,
@@ -3031,27 +2685,6 @@ struct CloneModelPoint {
     f1: Option<f64>,
 }
 
-/// Number of distinct paired HC/LC mutation states already present in one
-/// finalized light-chain clone.  This is deliberately a clone-level selector:
-/// cell abundance does not increase the number of vault queries.
-fn light_clone_state_depth(family: &Family, clone: &LightClone) -> usize {
-    let hc_by_cell: HashMap<&str, usize> = family
-        .members
-        .iter()
-        .map(|m| (m.cell.cell_id.as_str(), m.hc_mutations.mutation_events()))
-        .collect();
-    clone
-        .members
-        .iter()
-        .filter_map(|m| {
-            hc_by_cell
-                .get(m.cell.as_str())
-                .map(|hc| (*hc, m.mutations.mutation_events()))
-        })
-        .collect::<BTreeSet<_>>()
-        .len()
-}
-
 fn score_clone_chain(
     vault: &AaModelVault,
     family_id: &str,
@@ -3158,7 +2791,7 @@ fn write_model_space(
             let mut audits = Vec::new();
 
             for lc in &family.light_clones {
-                let clone_states = light_clone_state_depth(family, lc);
+                let clone_states = family.light_clone_state_depth(lc);
                 if clone_states < MIN_CLONE_STATES {
                     continue;
                 }
@@ -3292,7 +2925,7 @@ fn write_model_space(
             }
 
             for lc in &family.light_clones {
-                let clone_states = light_clone_state_depth(family, lc);
+                let clone_states = family.light_clone_state_depth(lc);
                 if clone_states < MIN_CLONE_STATES {
                     continue;
                 }
@@ -3729,6 +3362,37 @@ mod reporting_contract_tests {
     use super::*;
 
     #[test]
+    fn rejected_cells_found_and_join_new_families() {
+        let cell = |id: &str| CellReceptor {
+            cell_id: id.into(),
+            hc: Receptor {
+                id: id.into(), chain: "IGH".into(), v: "IGHV1".into(),
+                d: String::new(), j: "IGHJ1".into(), c: String::new(),
+                cdr3_nt: "ACGT".into(), naive: "ACGTACGT".into(),
+                observed: "ACGTACGT".into(), alternative_reconstructions: 1,
+                evidence_reads: 10, support_umis: 2,
+            },
+            lc: Vec::new(),
+        };
+        let cfg = FamilyConfig::default();
+        let models = ReferenceModels::default();
+        let seed = cell("original");
+        let mut families = vec![Family::new(family_seed_name(&seed), seed)];
+        assert!(families[0].align(&cfg, &models).is_empty());
+        let founded = reassign_cells(&mut families,
+            vec![(0, cell("rejected-a")), (0, cell("rejected-b"))], &cfg, &models).unwrap();
+        assert_eq!(founded, 1);
+        assert_eq!(families.len(), 2);
+        assert_ne!(families[0].name, families[1].name);
+        assert_eq!(families[0].members.len(), 1);
+        assert_eq!(families[1].members.iter().map(|m| m.cell.cell_id.as_str()).collect::<Vec<_>>(),
+            vec!["rejected-a", "rejected-b"]);
+        let mut invalid = cell("invalid");
+        invalid.hc.observed.clear();
+        assert!(reassign_cells(&mut families, vec![(0, invalid)], &cfg, &models).is_err());
+    }
+
+    #[test]
     fn receptor_plot_contract() {
         let root = std::env::temp_dir().join(format!("clonomap-plots-{}-{}",
             std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
@@ -3793,5 +3457,279 @@ mod reporting_contract_tests {
         }
         status.finish();
         assert!(status.server_snapshot().finished_unix_ms.is_some());
+    }
+}
+
+impl CallRow {
+    fn supplied_germline_distance(&self) -> Option<usize> {
+        if !self.productive || !self.receptor.receptor_complete() {
+            return None;
+        }
+        MutationMeasurement::align_fragment(&self.receptor.naive, &self.receptor.observed).map(|m| m.mutation_distance())
+    }
+
+    fn call_rank(&self) -> (
+        bool,
+        bool,
+        std::cmp::Reverse<usize>,
+        std::cmp::Reverse<usize>,
+        String,
+    ) {
+        (
+            !self.call_functional(),
+            !self.productive,
+            std::cmp::Reverse(self.receptor.support_umis),
+            std::cmp::Reverse(self.receptor.evidence_reads),
+            self.receptor.id.clone(),
+        )
+    }
+}
+
+impl LightOnlyAssignment {
+    fn summary(&self, total: usize) -> String {
+        let reads: Vec<usize> = self.cells.iter().map(|c| c.evidence_reads).collect();
+        let umis: Vec<usize> = self.cells.iter().map(|c| c.support_umis).collect();
+        let (read_mean, read_sd) = mean_sd(&reads);
+        let (umi_mean, umi_sd) = mean_sd(&umis);
+        let share = if total == 0 {
+            0.0
+        } else {
+            100.0 * self.cells.len() as f64 / total as f64
+        };
+        format!(
+            "{} cells ({share:.1}%), evidence reads {read_mean:.2} +/- {read_sd:.2}, UMIs {umi_mean:.2} +/- {umi_sd:.2}; {}",
+            self.cells.len(),
+            self.clone_id
+        )
+    }
+}
+
+impl RefinementStats {
+    fn from_distances(values: &[usize]) -> RefinementStats {
+        if values.is_empty() {
+            return RefinementStats::default();
+        }
+        let n = values.len();
+        let mean = values.iter().map(|&x| x as f64).sum::<f64>() / n as f64;
+        let variance = values
+            .iter()
+            .map(|&x| {
+                let d = x as f64 - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / n as f64;
+        let sd = variance.sqrt();
+        RefinementStats {
+            n,
+            mean: Some(mean),
+            sd: Some(sd),
+            threshold: Some(mean + 2.0 * sd),
+            ..Default::default()
+        }
+    }
+}
+
+impl FamilyPlotAnalysis {
+    fn from_family(family: &Family) -> FamilyPlotAnalysis {
+        let hc_by_cell: HashMap<&str, (&str, usize)> = family
+            .members
+            .iter()
+            .map(|m| {
+                (
+                    m.cell.cell_id.as_str(),
+                    (m.cell.hc.c.as_str(), m.hc_mutations.mutation_events()),
+                )
+            })
+            .collect();
+        let mut paired_cells = BTreeSet::new();
+        let mut states: BTreeMap<(usize, String, Option<usize>), PlotState> = BTreeMap::new();
+        for lc in &family.light_clones {
+            for member in &lc.members {
+                let Some(&(isotype, hc_depth)) = hc_by_cell.get(member.cell.as_str()) else {
+                    continue;
+                };
+                paired_cells.insert(member.cell.clone());
+                let lc_depth = member.mutations.mutation_events();
+                let state = states
+                    .entry((hc_depth, lc.name.clone(), Some(lc_depth)))
+                    .or_default();
+                state.cells.insert(member.cell.clone());
+                *state
+                    .isotypes
+                    .entry(
+                        if isotype.is_empty() {
+                            "unknown"
+                        } else {
+                            isotype
+                        }
+                        .to_string(),
+                    )
+                    .or_default() += 1;
+                state.lc_name = lc.name.clone();
+                state.hc_depth = hc_depth;
+                state.lc_depth = Some(lc_depth);
+            }
+        }
+        for member in &family.members {
+            if paired_cells.contains(&member.cell.cell_id) {
+                continue;
+            }
+            let hc_depth = member.hc_mutations.mutation_events();
+            let state = states
+                .entry((hc_depth, "unpaired".to_string(), None))
+                .or_default();
+            state.cells.insert(member.cell.cell_id.clone());
+            let iso = if member.cell.hc.c.is_empty() {
+                "unknown"
+            } else {
+                member.cell.hc.c.as_str()
+            };
+            *state.isotypes.entry(iso.to_string()).or_default() += 1;
+            state.lc_name = "unpaired".to_string();
+            state.hc_depth = hc_depth;
+        }
+        let sv: Vec<PlotState> = states.into_values().collect();
+        let paired: Vec<&PlotState> = sv.iter().filter(|s| s.lc_depth.is_some()).collect();
+        let abundance: Vec<f64> = paired.iter().map(|s| s.cells.len() as f64).collect();
+        let hc: Vec<f64> = paired.iter().map(|s| s.hc_depth as f64).collect();
+        let lc: Vec<f64> = paired.iter().map(|s| s.lc_depth.unwrap() as f64).collect();
+        let total: Vec<f64> = paired
+            .iter()
+            .map(|s| (s.hc_depth + s.lc_depth.unwrap()) as f64)
+            .collect();
+
+        let mut iso_cat = vec!["HC NAIVE".to_string()];
+        let mut lc_cat = vec!["HC NAIVE".to_string()];
+        let mut hd = vec![None];
+        let mut ld = vec![None];
+        let mut pd = vec![None];
+        for s in &sv {
+            iso_cat.push(
+                s.isotypes
+                    .iter()
+                    .max_by(|(ka, va), (kb, vb)| va.cmp(vb).then_with(|| kb.cmp(ka)))
+                    .map(|(k, _)| k.clone())
+                    .unwrap_or_else(|| "unknown".into()),
+            );
+            lc_cat.push(s.lc_name.clone());
+            hd.push(Some(s.hc_depth as f32));
+            ld.push(s.lc_depth.map(|x| x as f32));
+            pd.push(Some((s.hc_depth + s.lc_depth.unwrap_or(0)) as f32));
+        }
+        let mut lc_order: Vec<String> = family.light_clones.iter().map(|x| x.name.clone()).collect();
+        lc_order.sort_by_key(|name| {
+            std::cmp::Reverse(
+                family
+                    .light_clones
+                    .iter()
+                    .find(|x| &x.name == name)
+                    .map(|x| x.members.len())
+                    .unwrap_or(0),
+            )
+        });
+        lc_order.dedup();
+        if lc_cat.iter().any(|x| x == "unpaired") {
+            lc_order.push("unpaired".into());
+        }
+        let mut hclc = BTreeMap::new();
+        for lc_name in family.light_clones.iter().map(|x| x.name.clone()) {
+            let subset: Vec<&PlotState> = paired
+                .iter()
+                .copied()
+                .filter(|s| s.lc_name == lc_name)
+                .collect();
+            let abundance: Vec<f64> = subset.iter().map(|s| s.cells.len() as f64).collect();
+            let hc: Vec<f64> = subset.iter().map(|s| s.hc_depth as f64).collect();
+            let lc: Vec<f64> = subset.iter().map(|s| s.lc_depth.unwrap() as f64).collect();
+            let total: Vec<f64> = subset
+                .iter()
+                .map(|s| (s.hc_depth + s.lc_depth.unwrap()) as f64)
+                .collect();
+            hclc.insert(
+                lc_name,
+                HclcAnalysis {
+                    abundance_hc: pearson(&abundance, &hc),
+                    abundance_lc: pearson(&abundance, &lc),
+                    abundance_paired: pearson(&abundance, &total),
+                    hc_lc: pearson(&hc, &lc),
+                },
+            );
+        }
+        let iso_colors = MstTree::rooted_categorical_hex(&iso_cat, None, 0);
+        let lc_colors = MstTree::rooted_categorical_hex(&lc_cat, Some(&lc_order), 0);
+        let hd_colors = MstTree::rooted_continuous_hex(&hd, 0);
+        let ld_colors = MstTree::rooted_continuous_hex(&ld, 0);
+        let pd_colors = MstTree::rooted_continuous_hex(&pd, 0);
+        let encode = |colors: &[String]| -> String {
+            sv.iter()
+                .enumerate()
+                .flat_map(|(i, s)| {
+                    s.cells
+                        .iter()
+                        .map(move |cell| format!("{}={}", cell, colors[i + 1]))
+                })
+                .collect::<Vec<_>>()
+                .join(";")
+        };
+        FamilyPlotAnalysis {
+            abundance_hc: pearson(&abundance, &hc),
+            abundance_lc: pearson(&abundance, &lc),
+            abundance_paired: pearson(&abundance, &total),
+            hc_lc: pearson(&hc, &lc),
+            isotype_hex: encode(&iso_colors),
+            light_chain_hex: encode(&lc_colors),
+            hc_depth_hex: encode(&hd_colors),
+            lc_depth_hex: encode(&ld_colors),
+            paired_depth_hex: encode(&pd_colors),
+            hclc,
+        }
+    }
+}
+
+impl FamilyPlotAnalysis {
+    fn is_significant(&self, max_p: f64) -> bool {
+        stats_significant(
+            &[self.abundance_hc, self.abundance_lc, self.abundance_paired, self.hc_lc],
+            max_p,
+        ) || self.hclc.values().any(|x| {
+            stats_significant(
+                &[x.abundance_hc, x.abundance_lc, x.abundance_paired, x.hc_lc],
+                max_p,
+            )
+        })
+    }
+}
+
+impl FamilyPlotAnalysis {
+    fn is_selected(family: &Family, min_size: usize, max_p: f64) -> bool {
+        family.members.len() >= min_size || FamilyPlotAnalysis::from_family(family).is_significant(max_p)
+    }
+}
+
+impl CallRow {
+    fn best_call<'a>(rows: &[&'a CallRow]) -> Option<&'a CallRow> {
+        rows.iter().copied().min_by_key(|r| r.call_rank())
+    }
+}
+
+impl CallRow {
+    fn receptor_fields(row: Option<&CallRow>) -> Vec<String> {
+        match row {
+            Some(r) => vec![
+                r.receptor.id.clone(),
+                r.receptor.chain.clone(),
+                r.receptor.v.clone(),
+                r.receptor.d.clone(),
+                r.receptor.j.clone(),
+                r.receptor.c.clone(),
+                r.receptor.cdr3_nt.clone(),
+                r.productive.to_string(),
+                r.call_functional().to_string(),
+                r.receptor.evidence_reads.to_string(),
+                r.receptor.support_umis.to_string(),
+            ],
+            None => vec!["NA".into(); 11],
+        }
     }
 }

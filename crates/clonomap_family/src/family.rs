@@ -7,7 +7,10 @@
 
 use crate::ReferenceModels;
 use onehot_dna::OneHotSequence;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use anyhow::{Context, bail};
+use sc_vdj::RecombinationId;
+use std::str::FromStr;
 
 /// Independent biological receptor systems, shared by selection and family logic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -304,15 +307,10 @@ impl Family {
                 true,
                 novel_v,
             ) {
-                let mutations = receptor.measure_receptor(novel_v);
-                self.light_clones[i].members.push(LightMember {
-                    cell,
-                    receptor,
-                    mutations,
-                });
+                self.light_clones[i].add_member(cell, receptor, novel_v);
             } else {
                 self.light_clones
-                    .push(Family::new_light_clone(cell, receptor, novel_v));
+                    .push(LightClone::new(cell, receptor, novel_v));
             }
         }
 
@@ -371,15 +369,10 @@ impl Family {
                 false,
                 novel_v,
             ) {
-                let mutations = member.receptor.measure_receptor(novel_v);
-                self.light_clones[i].members.push(LightMember {
-                    cell: member.cell,
-                    receptor: member.receptor,
-                    mutations,
-                });
+                self.light_clones[i].add_member(member.cell, member.receptor, novel_v);
             } else {
                 self.light_clones
-                    .push(Family::new_light_clone(member.cell, member.receptor, novel_v));
+                    .push(LightClone::new(member.cell, member.receptor, novel_v));
             }
         }
     }
@@ -578,30 +571,6 @@ impl Family {
             mean: Some(mean),
             sd: Some(sd),
             max3,
-        }
-    }
-
-    fn new_light_clone(cell: String, receptor: Receptor, novel_v: &ReferenceModels) -> LightClone {
-        let measurement = receptor.measure_receptor(novel_v);
-        /* fallback retained inside measure_receptor */
-        /*
-            substitutions: 0,
-            indels: Vec::new(),
-            informative_pairs: 0,
-            matching_pairs: 0,
-        */
-        let name = format!(
-            "LC:{}:{}:{}:{}",
-            receptor.chain, receptor.v, receptor.j, receptor.cdr3_nt
-        );
-        LightClone {
-            name,
-            root: receptor.clone(),
-            members: vec![LightMember {
-                cell,
-                receptor,
-                mutations: measurement,
-            }],
         }
     }
 
@@ -1146,8 +1115,8 @@ mod tests {
             "TTTTCCCCGGGGAAAA",
         );
         let clones = vec![
-            Family::new_light_clone("a".into(), root_a, &ReferenceModels::default()),
-            Family::new_light_clone("b".into(), root_b, &ReferenceModels::default()),
+            LightClone::new("a".into(), root_a, &ReferenceModels::default()),
+            LightClone::new("b".into(), root_b, &ReferenceModels::default()),
         ];
         let (i, m) = Family::best_light_clone(
             &clones,
@@ -1275,5 +1244,112 @@ impl Receptor {
             && !self.cdr3_nt.is_empty()
             && !self.naive.is_empty()
             && !self.observed.is_empty()
+    }
+}
+
+impl LightClone {
+    fn new(cell: String, receptor: Receptor, novel_v: &ReferenceModels) -> Self {
+        let name = format!("LC:{}:{}:{}:{}", receptor.chain, receptor.v, receptor.j, receptor.cdr3_nt);
+        let mut clone = Self { name, root: receptor.clone(), members: Vec::new() };
+        clone.add_member(cell, receptor, novel_v);
+        clone
+    }
+
+    fn add_member(&mut self, cell: String, receptor: Receptor, novel_v: &ReferenceModels) {
+        let mutations = receptor.measure_receptor(novel_v);
+        self.members.push(LightMember { cell, receptor, mutations });
+    }
+}
+
+impl Receptor {
+    /// Deliberately lossy, mutation-agnostic chain identity used by ClonoMap clones.
+    /// Layout is five fixed-width u16 hex fields: V segment id, V 3' clipping,
+    /// reconstructed V->J intervening length, J 5' clipping, J segment id.
+    pub fn clone_chain_hex(&self) -> anyhow::Result<String> {
+        let id = RecombinationId::from_str(&self.id)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("decode recombination id {}", self.id))?;
+        let decoded = id
+            .decode_numeric_candidates()
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("decode recombination id {}", self.id))?;
+        if decoded.len() != 1 {
+            bail!(
+                "clone id requires an unambiguous numeric recombination id, got {} candidates for {}",
+                decoded.len(),
+                self.id
+            );
+        }
+        let d = decoded.into_iter().next().unwrap();
+        let vj_distance = u32::from(d.p_v3_len)
+            + u32::from(d.n1_len)
+            + u32::from(d.p_d5_len.unwrap_or(0))
+            + u32::from(d.d_retained_len.unwrap_or(0))
+            + u32::from(d.p_d3_len.unwrap_or(0))
+            + u32::from(d.n2_len.unwrap_or(0))
+            + u32::from(d.p_j5_len);
+        if d.v_id > u16::MAX as usize || d.j_id > u16::MAX as usize || vj_distance > u16::MAX as u32 {
+            bail!(
+                "clone structural fields exceed 16-bit encoding for {}",
+                self.id
+            );
+        }
+        Ok(format!(
+            "{:04X}{:04X}{:04X}{:04X}{:04X}",
+            d.v_id, d.v_del_3, vj_distance, d.j_del_5, d.j_id
+        ))
+    }
+
+    pub fn clone_id(&self, lc: &Receptor) -> anyhow::Result<String> {
+        Ok(format!(
+            "CLONE:{}:{}",
+            self.clone_chain_hex()?,
+            lc.clone_chain_hex()?
+        ))
+    }
+
+    pub fn rescue_key(&self) -> anyhow::Result<String> {
+        if matches!(self.chain.as_str(), "IGK" | "IGL") { self.clone_chain_hex() }
+        else { Ok(format!("{}:{}:{}:{}", self.chain, self.v, self.j, self.cdr3_nt)) }
+    }
+}
+
+impl Family {
+    pub fn hc_c_counts(&self) -> String {
+        let mut counts = BTreeMap::<String, usize>::new();
+        for member in &self.members {
+            let c = if member.cell.hc.c.is_empty() {
+                "unknown"
+            } else {
+                member.cell.hc.c.as_str()
+            };
+            *counts.entry(c.to_string()).or_default() += 1;
+        }
+        counts
+            .into_iter()
+            .map(|(c, n)| format!("{c}={n}"))
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    /// Number of distinct paired HC/LC mutation states already present in one
+    /// finalized light-chain clone.  This is deliberately a clone-level selector:
+    /// cell abundance does not increase the number of vault queries.
+    pub fn light_clone_state_depth(&self, clone: &LightClone) -> usize {
+        let hc_by_cell: HashMap<&str, usize> = self
+            .members
+            .iter()
+            .map(|m| (m.cell.cell_id.as_str(), m.hc_mutations.mutation_events()))
+            .collect();
+        clone
+            .members
+            .iter()
+            .filter_map(|m| {
+                hc_by_cell
+                    .get(m.cell.as_str())
+                    .map(|hc| (*hc, m.mutations.mutation_events()))
+            })
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 }

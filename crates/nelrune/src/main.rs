@@ -24,16 +24,16 @@ use gtf_splice_index::SpliceIndex;
 use sc_mapper::{MapperKind, MappingCall, StreamingMapper};
 use scdata::QuantData;
 
-use lumrik_status::{public_hostname, spawn_status_server};
+use lumrik_status::{StatusServer};
 use nelrune::cli::Cli;
 use nelrune::progress::RunProgress;
 
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
-        Some("prepare-fastqs") => return prepare_fastqs::run(),
-        Some("quant") => return quant::run(),
-        Some("bam-quant") => return bam_quant::run(),
-        Some("vdj") => return vdj::run(),
+        Some("prepare-fastqs") => return prepare_fastqs::PrepareFastqsCli::run(),
+        Some("quant") => return quant::QuantCli::run(),
+        Some("bam-quant") => return quant::QuantCli::run(),
+        Some("vdj") => return vdj::Cli::run(),
         _ => {}
     }
 
@@ -69,8 +69,8 @@ fn run(args: Cli) -> Result<()> {
     } else {
         let health_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), args.health_port);
 
-        let server = spawn_status_server(progress.state_handle(), health_addr)?;
-        let hostname = public_hostname(args.health_hostname.as_deref());
+        let server = StatusServer::spawn(progress.state_handle(), health_addr)?;
+        let hostname = StatusServer::public_hostname(args.health_hostname.as_deref());
         let url = format!("http://{}:{}", hostname, server.addr().port());
         progress.set_public_url(url.clone());
         eprintln!("[nelrune] health server: {url}");

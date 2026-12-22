@@ -67,7 +67,8 @@ impl StatusServer {
     }
 }
 
-pub fn spawn_status_server<C>(state: Arc<RwLock<C>>, addr: SocketAddr) -> Result<StatusServer>
+impl StatusServer {
+pub fn spawn<C>(state: Arc<RwLock<C>>, addr: SocketAddr) -> Result<StatusServer>
 where
     C: ServerContent + Send + Sync + 'static,
 {
@@ -94,7 +95,6 @@ where
     Ok(StatusServer { handle, addr })
 }
 
-impl StatusServer {
     fn bind_first_available(start: SocketAddr, max_port_offset: u16) -> Result<TcpListener> {
         // Port 0 deliberately retains the OS-assigned ephemeral-port behavior.
         if start.port() == 0 {
@@ -426,7 +426,8 @@ pub struct MemoryStatus {
     pub system_available_mib: f64,
 }
 
-pub fn memory_status() -> MemoryStatus {
+impl MemoryStatus {
+pub fn read() -> MemoryStatus {
     let (process_rss_mib, process_peak_rss_mib) = MemoryStatus::process_memory_mib();
     MemoryStatus {
         process_rss_mib,
@@ -435,6 +436,8 @@ pub fn memory_status() -> MemoryStatus {
     }
 }
 
+}
+impl StatusServer {
 pub fn public_hostname(override_hostname: Option<&str>) -> String {
     if let Some(hostname) = override_hostname {
         if !hostname.trim().is_empty() {
@@ -466,6 +469,7 @@ pub fn public_hostname(override_hostname: Option<&str>) -> String {
     "localhost".to_string()
 }
 
+}
 impl MemoryStatus {
     fn process_memory_mib() -> (f64, f64) {
         let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
@@ -554,7 +558,7 @@ mod tests {
             stage: "loading receptors".into(), public_url: None,
             sections: vec![StatusSection::new("Evidence", vec![StatusMetric::new("Cells", "42")])],
         })));
-        let server = spawn_status_server(Arc::clone(&state), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let server = StatusServer::spawn(Arc::clone(&state), "127.0.0.1:0".parse().unwrap()).unwrap();
         let request = |path: &str| {
             let mut stream = TcpStream::connect(server.addr()).unwrap();
             stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();

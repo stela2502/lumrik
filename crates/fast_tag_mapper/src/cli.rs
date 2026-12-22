@@ -1,6 +1,6 @@
 use clap::Args;
 
-use crate::{BuiltinTagSet, FastTagMapper};
+use crate::{BuiltinTagSet, FastMapper};
 
 #[derive(Debug, Clone, Args)]
 pub struct FastMapperCli {
@@ -18,11 +18,11 @@ pub struct FastMapperCli {
 }
 
 impl FastMapperCli {
-    pub fn mapper(&self) -> anyhow::Result<FastTagMapper> {
+    pub fn mapper(&self) -> anyhow::Result<FastMapper> {
         let mut mapper = match self.species {
-            Some(BuiltinTagSet::Mouse) => FastTagMapper::mouse_samples(),
-            Some(BuiltinTagSet::Human) => FastTagMapper::human_samples(),
-            None => FastTagMapper::new(),
+            Some(BuiltinTagSet::Mouse) => FastMapper::mouse_samples(),
+            Some(BuiltinTagSet::Human) => FastMapper::human_samples(),
+            None => FastMapper::new(),
         };
 
         if let Some(path) = &self.tags {

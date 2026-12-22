@@ -12,3 +12,5 @@ pub use two_bit::TwoBitReader;
 pub use alignment::{AlignmentConfig, AlignmentResult, ExactOverlap};
 
 pub mod assembly;
+
+mod base85;

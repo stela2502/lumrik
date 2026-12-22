@@ -1,9 +1,6 @@
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use lumrik_status::{
-    ServerContent, ServerSnapshot, StatusMetric, StatusSection, memory_status, public_hostname,
-     spawn_status_server,
-};
+use lumrik_status::{ServerContent, ServerSnapshot, StatusMetric, StatusSection, MemoryStatus, StatusServer};
 use run_stats::RunStats;
 use sc_primer::BdCellVersion;
 use sc_vdj::output::ReportWriter;
@@ -28,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
     about = "Reconstruct single-cell V(D)J receptors from a retained Nelrune BAM",
     after_help = "LIVE STATUS\n  By default nelrune vdj serves the Lumrik live dashboard on --health-port 8787.\n  Open the printed URL in a browser. On a cluster, use --health-hostname to control\n  the hostname shown in that URL, or forward the port over SSH.\n  Use --no-health-server to disable it."
 )]
-struct Cli {
+pub(super) struct Cli {
     #[arg(long)]
     bam: lumrik_clap::ReadableFile,
     #[arg(long)]
@@ -47,7 +44,7 @@ struct Cli {
     /// Nelrune output directory or its final exonic MEX directory.
     /// When supplied, only barcodes present in the exonic output are admitted
     /// into the expensive V(D)J evidence pipeline.
-    #[arg(value_parser = lumrik_clap::parse_readable_dir, long)]
+    #[arg(value_parser = lumrik_clap::ReadableDir::parse_path, long)]
     exonic: Option<PathBuf>,
     #[arg(long)]
     write_sequences: bool,
@@ -244,7 +241,7 @@ impl VdjRunStatus {
 
 impl ServerContent for VdjRunStatus {
     fn server_snapshot(&self) -> ServerSnapshot {
-        let memory = memory_status();
+        let memory = MemoryStatus::read();
         let productive_pct = if self.recombinations == 0 {
             0.0
         } else {
@@ -757,7 +754,7 @@ impl VdjRunStatus {
     }
 
     fn write_run_summary_yaml(path: &Path, state: &VdjRunStatus) -> Result<()> {
-        let memory = memory_status();
+        let memory = MemoryStatus::read();
         let mut w = File::create(path).with_context(|| format!("creating {}", path.display()))?;
         writeln!(w, "schema: lumrik-vdj-run-summary-v1")?;
         writeln!(w, "run:")?;
@@ -1111,6 +1108,7 @@ impl VdjRunStatus {
     }
 }
 
+impl Cli {
 pub fn run() -> Result<()> {
     let report_started = Instant::now();
     let c = Cli::parse_from(std::iter::once("vdj".to_string()).chain(std::env::args().skip(2)));
@@ -1130,8 +1128,8 @@ pub fn run() -> Result<()> {
         None
     } else {
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), c.health_port);
-        let server = spawn_status_server(Arc::clone(&status), addr)?;
-        let hostname = public_hostname(c.health_hostname.as_deref());
+        let server = StatusServer::spawn(Arc::clone(&status), addr)?;
+        let hostname = StatusServer::public_hostname(c.health_hostname.as_deref());
         let url = format!("http://{}:{}", hostname, server.addr().port());
         VdjRunStatus::update_status(&status, |state| state.public_url = Some(url.clone()));
         eprintln!("[nelrune vdj] live dashboard: {url}");
@@ -1180,7 +1178,7 @@ pub fn run() -> Result<()> {
     runner.set_threads(c.threads);
     if let Some(cell) = c.report {
         c.out.prepare()?;
-        sc_vdj::cell_report::start(cell, &c.out.join(format!("cell_{cell}_report.tsv")))?;
+        sc_vdj::cell_report::Report::start(cell, &c.out.join(format!("cell_{cell}_report.tsv")))?;
     }
 
     VdjRunStatus::advance_stage(&status, 1, "1/3 initial V(D)J evidence collection");
@@ -1255,7 +1253,7 @@ pub fn run() -> Result<()> {
     run_stats.start_counter();
     run_stats.start_timer("vdj.recombination_calling");
     let mut calls = runner.identify_with_report(&mut run_stats);
-    sc_vdj::cell_report::finish()?;
+    sc_vdj::cell_report::Report::finish()?;
     for (chain, evidence_cells) in receptor_evidence {
         let prefix = format!("vdj.evidence.{}", chain.to_string().to_ascii_lowercase());
         run_stats.report_n(format!("{prefix}.cells"), evidence_cells);
@@ -1463,6 +1461,7 @@ pub fn run() -> Result<()> {
         c.out.display()
     );
     Ok(())
+}
 }
 
 #[cfg(test)]

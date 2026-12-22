@@ -41,7 +41,7 @@ fn discovers_selected_targets_without_sample_quantification() {
 #[test]
 fn synthetic_bulk_selected_sample_discovery() {
     let scratch = Scratch(std::env::temp_dir().join(format!("sc-mut-bulk-{}", std::process::id())));
-    sc_simulate::generate_bulk(&scratch.0).unwrap();
+    sc_simulate::FixtureArgs::generate_bulk(&scratch.0).unwrap();
     for threads in ["1", "4"] {
         let vcf = scratch.0.join(format!("discovered-{threads}.vcf"));
         let output = Command::new(env!("CARGO_BIN_EXE_sc-mut-search"))

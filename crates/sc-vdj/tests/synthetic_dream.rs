@@ -33,7 +33,7 @@ fn synthetic_dream_receptors() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     // Three B and three T cells: one of each scenario per cell type.
-    sc_simulate::generate_dream(root, 3)?;
+    sc_simulate::DreamRegion::synthetic(root, 3)?;
     let mut normalizer = IlluminaNormalizer::new(IlluminaNormalizerConfig {
         out: root.join("unused.fastq"), read_tags: root.join("unused.tsv"),
         primer_read: PrimerRead::R1, insert_read: InsertRead::R2,

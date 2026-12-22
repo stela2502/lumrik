@@ -1,4 +1,5 @@
 use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::{Path, PathBuf}};
+use quote::ToTokens;
 use syn::{spanned::Spanned, visit::{self, Visit}, *};
 
 #[derive(Default)]
@@ -9,6 +10,8 @@ struct Audit {
     meaningful_methods: BTreeMap<String, usize>,
     test_references: BTreeMap<String, usize>,
     structural: Vec<StructuralMetric>,
+    consumers: BTreeMap<String, BTreeSet<String>>,
+    test_consumers: BTreeMap<String, BTreeSet<String>>,
     references: BTreeMap<String, usize>,
     trait_impls: BTreeSet<String>,
     reference_files: usize,
@@ -23,7 +26,7 @@ struct Audit {
     library_free_functions: usize,
     in_library: bool,
 }
-struct Record { name: String, location: String, fields: usize, inner: Option<String>, children: BTreeSet<String> }
+struct Record { derives: BTreeSet<String>, name: String, location: String, fields: usize, inner: Option<String>, children: BTreeSet<String> }
 
 // Rank the worst supported path, not merely the longest path.
 #[derive(Debug, Clone)]
@@ -40,8 +43,20 @@ impl StructuralMetric {
     }
 }
 impl Record {
+    fn render_consumers(&self, audit: &Audit, out: &mut String) {
+        use std::fmt::Write;
+        let _ = writeln!(out, "\n  {} | {}", self.name, self.location);
+        for (label, sites) in [("External", &audit.consumers), ("Test", &audit.test_consumers)] {
+            let entries = sites.get(&self.name);
+            let _ = writeln!(out, "    {label} consumers (syntactic): {}", entries.map_or(0, BTreeSet::len));
+            if let Some(entries) = entries {
+                for site in entries { let _ = writeln!(out, "      {site}"); }
+            }
+        }
+    }
+
     fn render_tree(&self, audit: &Audit, records: &BTreeMap<String, &Record>,
-        active: &mut BTreeSet<String>, prefix: &str, branch: &str, out: &mut String) {
+        active: &mut BTreeSet<String>, shown: &mut BTreeSet<String>, prefix: &str, branch: &str, out: &mut String) {
         use std::fmt::Write;
         let count = audit.meaningful_methods.get(&self.name).copied().unwrap_or(0);
         let tests = audit.test_references.get(&self.name).copied().unwrap_or(0);
@@ -50,10 +65,15 @@ impl Record {
             return;
         }
         let _ = writeln!(out, "{prefix}{branch}{} | meaningful methods: {count} | test refs: {tests} | {}", self.name, self.location);
+        let consumers = audit.consumers.get(&self.name).map_or(0, BTreeSet::len);
+        let test_consumers = audit.test_consumers.get(&self.name).map_or(0, BTreeSet::len);
+        let _ = writeln!(out, "{prefix}    external consumers (syntactic): {consumers} | test consumers: {test_consumers} | derives: {}",
+            self.derives.iter().cloned().collect::<Vec<_>>().join(", "));
+        shown.insert(self.name.clone());
         let next = format!("{prefix}{}", match branch { "├── " => "│   ", "└── " => "    ", _ => "" });
         let children: Vec<_> = self.children.iter().filter_map(|name| records.get(name)).collect();
         for (i, child) in children.iter().enumerate() {
-            child.render_tree(audit, records, active, &next, if i + 1 == children.len() { "└── " } else { "├── " }, out);
+            child.render_tree(audit, records, active, shown, &next, if i + 1 == children.len() { "└── " } else { "├── " }, out);
         }
         active.remove(&self.name);
     }
@@ -126,7 +146,37 @@ struct ReferenceScan {
     counts: BTreeMap<String, usize>,
     test_counts: BTreeMap<String, usize>,
     in_test: bool,
+    location: String,
+    owner: Option<String>,
+    consumers: BTreeMap<String, BTreeSet<String>>,
+    test_consumers: BTreeMap<String, BTreeSet<String>>,
 }
+impl ReferenceScan {
+    fn collect_consumer(&mut self, sig: &Signature, block: &Block) {
+        let mut types = ConsumerPaths::default();
+        types.visit_signature(sig);
+        types.visit_block(block);
+        let function = match &self.owner {
+            Some(owner) => format!("{owner}::{}", sig.ident),
+            None => sig.ident.to_string(),
+        };
+        let id = format!("{}:{}:{}  {function}", self.location, sig.ident.span().start().line, sig.ident.span().start().column + 1);
+        let target = if self.in_test { &mut self.test_consumers } else { &mut self.consumers };
+        for name in types.0 {
+            if self.owner.as_ref() != Some(&name) {
+                target.entry(name).or_default().insert(id.clone());
+            }
+        }
+    }
+}
+impl<'ast> Visit<'ast> for ConsumerPaths {
+    fn visit_path(&mut self, node: &'ast syn::Path) {
+        for segment in &node.segments { self.0.insert(segment.ident.to_string()); }
+        visit::visit_path(self, node);
+    }
+}
+#[derive(Default)]
+struct ConsumerPaths(BTreeSet<String>);
 impl<'ast> Visit<'ast> for ReferenceScan {
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
         let previous = self.in_test;
@@ -137,7 +187,24 @@ impl<'ast> Visit<'ast> for ReferenceScan {
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         let previous = self.in_test;
         self.in_test |= Audit::test_only(&node.attrs);
+        self.collect_consumer(&node.sig, &node.block);
         visit::visit_item_fn(self, node);
+        self.in_test = previous;
+    }
+    fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
+        let previous = self.owner.take();
+        self.owner = type_name(&node.self_ty).or_else(|| node.trait_.as_ref().and_then(|(_, path, _)| path.segments.last().map(|segment| segment.ident.to_string())));
+        let was_test = self.in_test;
+        self.in_test |= Audit::test_only(&node.attrs);
+        visit::visit_item_impl(self, node);
+        self.in_test = was_test;
+        self.owner = previous;
+    }
+    fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
+        let previous = self.in_test;
+        self.in_test |= Audit::test_only(&node.attrs);
+        self.collect_consumer(&node.sig, &node.block);
+        visit::visit_impl_item_fn(self, node);
         self.in_test = previous;
     }
     fn visit_path(&mut self, node: &'ast syn::Path) {
@@ -164,8 +231,11 @@ impl Audit {
                 match syn::parse_file(&fs::read_to_string(&path)?) {
                     Ok(file) => {
                         let mut scan = ReferenceScan::default();
+                        scan.location = path.display().to_string();
                         scan.in_test = path.components().any(|c| c.as_os_str() == "tests");
                         scan.visit_file(&file);
+                        for (name, sites) in scan.consumers { self.consumers.entry(name).or_default().extend(sites); }
+                        for (name, sites) in scan.test_consumers { self.test_consumers.entry(name).or_default().extend(sites); }
                         for (name, count) in scan.test_counts {
                             *self.test_references.entry(name).or_default() += count;
                         }
@@ -262,19 +332,58 @@ impl Audit {
         }
         Ok(())
     }
+    fn check_duplicate_signatures(&mut self, node: &ItemImpl) {
+        // Compare inherent methods only: trait signatures are externally prescribed.
+        if node.trait_.is_some() { return; }
+        let owner = node.self_ty.to_token_stream().to_string();
+        let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for item in &node.items {
+            let ImplItem::Fn(method) = item else { continue; };
+            if Self::test_only(&method.attrs) { continue; }
+            let sig = &method.sig;
+            let inputs = sig.inputs.iter().map(|arg| match arg {
+                FnArg::Receiver(r) => r.to_token_stream().to_string(),
+                FnArg::Typed(t) => t.ty.to_token_stream().to_string(),
+            }).collect::<Vec<_>>().join(", ");
+            let output = match &sig.output {
+                ReturnType::Default => "()".to_owned(),
+                ReturnType::Type(_, ty) => ty.to_token_stream().to_string(),
+            };
+            let key = format!("{}{}{}{}{}{}({inputs}) -> {output} {}",
+                sig.constness.to_token_stream(), sig.asyncness.to_token_stream(),
+                sig.unsafety.to_token_stream(), sig.abi.to_token_stream(),
+                sig.generics.to_token_stream(), sig.variadic.to_token_stream(),
+                sig.generics.where_clause.to_token_stream());
+            groups.entry(key).or_default().push(format!("{} at {}", sig.ident, self.at(sig.ident.span())));
+        }
+        for (signature, methods) in groups {
+            if methods.len() > 1 {
+                self.flag("duplicate-signatures", self.at(node.span()),
+                    format!("WARNING {owner}: {signature}\n    {}", methods.join("\n    ")));
+            }
+        }
+    }
+
     fn structural_report(&self) -> String {
         let mut counts = BTreeMap::new();
         for record in &self.structs { *counts.entry(record.name.clone()).or_insert(0usize) += 1; }
         let records: BTreeMap<_, _> = self.structs.iter().filter(|r| counts[&r.name] == 1)
             .map(|r| (r.name.clone(), r)).collect();
-        let mut out = String::from("\nStructural complexity (ranked by worst complete path)\n");
-        for (rank, metric) in self.structural.iter().enumerate() {
+        let mut out = String::from("\nStructural complexity (worst complete path; worst structures last)\n");
+        let mut shown = BTreeSet::new();
+        for (rank, metric) in self.structural.iter().rev().enumerate() {
             use std::fmt::Write;
             let _ = writeln!(out, "\n{}. {}  ratio {:.2}", rank + 1, metric.path[0], metric.ratio());
             let _ = writeln!(out, "   {} | path depth {} | implemented layers {} | meaningful methods {} | test references {}",
                 metric.location, metric.path.len(), metric.implemented, metric.methods, metric.test_refs);
             let _ = writeln!(out, "   Worst path: {}", metric.path.join(" -> "));
-            records[&metric.path[0]].render_tree(self, &records, &mut BTreeSet::new(), "   ", "", &mut out);
+            records[&metric.path[0]].render_tree(self, &records, &mut BTreeSet::new(), &mut shown, "   ", "", &mut out);
+        }
+        if !shown.is_empty() {
+            let mut locations = String::from("\nConsumer locations (one listing per displayed type; syntactic references)\n");
+            for name in shown { records[&name].render_consumers(self, &mut locations); }
+            locations.push_str(&out);
+            return locations;
         }
         out
     }
@@ -323,7 +432,10 @@ impl<'ast> Visit<'ast> for Audit {
         if self.depth > 0 { self.flag("local-structs", location.clone(), name.clone()); }
         let mut children = FieldTypes::default();
         for field in &node.fields { children.visit_type(&field.ty); }
-        self.structs.push(Record { children: children.0, name, location, fields: node.fields.len(), inner: if node.fields.len() == 1 { node.fields.iter().next().and_then(|f| type_name(&f.ty)) } else { None } });
+        let derives = node.attrs.iter().filter(|a| a.path().is_ident("derive"))
+            .filter_map(|a| a.parse_args_with(syn::punctuated::Punctuated::<syn::Path, Token![,]>::parse_terminated).ok())
+            .flatten().map(|p| p.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::")).collect();
+        self.structs.push(Record { derives, children: children.0, name, location, fields: node.fields.len(), inner: if node.fields.len() == 1 { node.fields.iter().next().and_then(|f| type_name(&f.ty)) } else { None } });
         visit::visit_item_struct(self, node);
     }
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
@@ -343,6 +455,7 @@ impl<'ast> Visit<'ast> for Audit {
     }
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
         if Self::test_only(&node.attrs) { return; }
+        self.check_duplicate_signatures(node);
         if let Some(owner) = type_name(&node.self_ty) {
             let count = node.items.iter().filter(|item| matches!(item,
                 ImplItem::Fn(f) if !Self::test_only(&f.attrs) && meaningful(&f.block))).count();
@@ -413,13 +526,13 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let root = args.next().unwrap_or_else(|| ".".into());
     if root == "--help" || root == "-h" {
-        println!("lumrik-audit [workspace-root] [all|library-functions|ownership|wrappers|forwarding|low-reference|behavior-only|nested-data|local-structs|membership|metrics]");
+        println!("lumrik-audit [workspace-root] [all|library-functions|ownership|wrappers|forwarding|low-reference|behavior-only|nested-data|local-structs|membership|duplicate-signatures|metrics]");
         return Ok(());
     }
     let filter = args.next().unwrap_or_else(|| "all".into());
     let filter = if filter == "unused" { eprintln!("unused is deprecated; use low-reference (not dead code)"); "low-reference".into() } else { filter };
     let filter = if filter == "data-only" { eprintln!("data-only is deprecated; use nested-data"); "nested-data".into() } else { filter };
-    if !matches!(filter.as_str(), "all" | "library-functions" | "ownership" | "wrappers" | "forwarding" | "low-reference" | "behavior-only" | "nested-data" | "local-structs" | "membership" | "metrics") || args.next().is_some() { return Err("invalid arguments; see --help".into()); }
+    if !matches!(filter.as_str(), "all" | "library-functions" | "ownership" | "wrappers" | "forwarding" | "low-reference" | "behavior-only" | "nested-data" | "local-structs" | "membership" | "duplicate-signatures" | "metrics") || args.next().is_some() { return Err("invalid arguments; see --help".into()); }
     let mut audit = Audit::default();
     let root = PathBuf::from(root);
     let crates = root.join("crates");
@@ -462,6 +575,29 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     #[test]
+    fn duplicate_signatures_ignore_names_but_preserve_types() {
+        let file = syn::parse_file(r#"
+            struct Mapper;
+            impl Mapper {
+                fn map(&self, seq: &[u8]) -> usize { 0 }
+                fn find(&self, read: &[u8]) -> usize { 1 }
+                fn mutate(&mut self, read: &[u8]) -> usize { 0 }
+                fn other(&self, read: &[u8]) -> bool { false }
+                fn reset(&mut self) {}
+                fn clear(&mut self) -> () {}
+            }
+            impl Mapper { fn separate(&self, read: &[u8]) -> usize { 0 } }
+            impl Default for Mapper { fn default() -> Self { Self } }
+        "#).unwrap();
+        let mut audit = Audit::default();
+        audit.visit_file(&file);
+        let warnings: Vec<_> = audit.findings.iter().filter(|f| f.0 == "duplicate-signatures").collect();
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings.iter().any(|f| f.2.contains("map at") && f.2.contains("find at")));
+        assert!(warnings.iter().any(|f| f.2.contains("reset at") && f.2.contains("clear at")));
+        assert!(!warnings.iter().any(|f| f.2.contains("mutate at") || f.2.contains("separate at")));
+    }
+    #[test]
     fn distinguishes_behavior_and_trait_strategies() {
         let file = syn::parse_file("struct Processor; impl Processor { fn run() {} } struct Strategy; impl Default for Strategy { fn default() -> Self { Self } } struct Data { value: u32 }").unwrap();
         let mut audit = Audit::default();
@@ -470,6 +606,43 @@ mod tests {
         assert_eq!(audit.findings.iter().filter(|f| f.0 == "behavior-only").count(), 1);
         assert!(!audit.findings.iter().any(|f| f.0 == "nested-data"));
         assert!(!audit.findings.iter().any(|f| f.0 == "unused"));
+    }
+    #[test]
+    fn consumers_are_distinct_and_exclude_own_methods() {
+        let file = syn::parse_file("#[derive(clap::Parser)] struct Data { n:u32 } impl Data { fn own(&self) { Data::new(); } } fn use_data(d: Data) { Data::new(); Data::new(); } #[test] fn check() { Data::new(); }").unwrap();
+        let mut scan = ReferenceScan::default();
+        scan.visit_file(&file);
+        assert_eq!(scan.consumers["Data"].len(), 1);
+        assert_eq!(scan.test_consumers["Data"].len(), 1);
+        let mut audit = Audit::default();
+        audit.visit_file(&file);
+        assert!(audit.structs[0].derives.contains("clap::Parser"));
+    }
+    #[test]
+    fn report_ends_with_worst_structure() {
+        let file = syn::parse_file("struct Leaf { n:u32 } struct Mid { leaf:Leaf } struct Root { mid:Mid }").unwrap();
+        let mut audit = Audit::default();
+        audit.visit_file(&file);
+        audit.finish();
+        let report = audit.structural_report();
+        assert!(report.find("Consumer locations").unwrap() < report.find("Structural complexity").unwrap());
+        assert!(report.find("1. Mid  ratio").unwrap() < report.find("2. Root  ratio").unwrap());
+    }
+    #[test]
+    fn report_lists_consumer_locations_once() {
+        let file = syn::parse_file("struct Data { n:u32 } struct Root { data:Data } struct Other { data:Data } impl Other { fn consume(d: Data) { Data::new(); } } #[test] fn check() { Data::new(); }").unwrap();
+        let mut scan = ReferenceScan::default();
+        scan.location = "src/example.rs".into();
+        scan.visit_file(&file);
+        let mut audit = Audit::default();
+        audit.visit_file(&file);
+        audit.consumers = scan.consumers;
+        audit.test_consumers = scan.test_consumers;
+        audit.finish();
+        let report = audit.structural_report();
+        assert_eq!(report.matches("  Other::consume\n").count(), 1);
+        assert_eq!(report.matches("  check\n").count(), 1);
+        assert!(report.contains("src/example.rs:1:"));
     }
     #[test]
     fn references_include_test_modules() {

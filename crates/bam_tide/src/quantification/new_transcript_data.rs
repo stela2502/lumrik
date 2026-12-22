@@ -1,4 +1,5 @@
 //! An independent annotation + UMI matrix for newly observed splice isoforms.
+use gtf_splice_index::RefBlocks;
 use anyhow::{Result, Context};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -75,18 +76,10 @@ impl NewTranscriptData {
                 let mask = catalog.observed_mask(&job.spliced);
                 if mask.count_ones() == 0 { continue; }
                 // Aligned blocks exclude genomic introns; do not retain read lengths in UMI evidence.
-                let aligned_bases: u64 = catalog.units.iter().map(|exon| {
-                    job.spliced.blocks.iter().map(|block| {
-                        u64::from(exon.end.min(block.end).saturating_sub(exon.start.max(block.start)))
-                    }).sum::<u64>()
-                }).sum();
+                let aligned_bases = RefBlocks::overlap_total(&catalog.units, &job.spliced.blocks);
                 coverage.add(gene_id, gene_lengths[gene_id], aligned_bases);
                 report.report("collect/umi_observations");
-                let has_intron = match &mask {
-                    scdata::ExonMask::Small(bits) => bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0,
-                    scdata::ExonMask::Large(words) => words.iter().any(|bits|
-                        bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0),
-                };
+                let has_intron = mask.has_intronic_evidence();
                 if has_intron { report.report("collect/intron_observations"); }
                 if snps.snps.iter().any(|s| s.ref_reads > 0) {
                     report.report("collect/snp_ref_observations");
@@ -409,11 +402,7 @@ impl NewTranscriptData {
                             None => None,
                         }
                     } else {
-                        let intronic = match &evidence.splice {
-                            ExonMask::Small(bits) => bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0,
-                            ExonMask::Large(words) => words.iter().any(|bits|
-                                bits & 0xAAAA_AAAA_AAAA_AAAAu64 != 0),
-                        };
+                        let intronic = evidence.splice.has_intronic_evidence();
                         Some(if intronic { UmiTranscriptMatch::Intronic }
                              else { UmiTranscriptMatch::Reference(gene_id) })
                     };
@@ -586,19 +575,11 @@ impl NewTranscriptData {
                                     // Columns are gene-wide exon *units*, not transcript exon numbers.
                                     // Annotations use '-' for a shared observed unit, '1' for an
                                     // annotated but unobserved unit, and '0' otherwise.
-                                    let present = |m: &ExonMask, i: usize| -> bool {
-                                        let bit = 2 * i;
-                                        match m {
-                                            ExonMask::Small(v) => bit < 64 && (v & (1u64 << bit)) != 0,
-                                            ExonMask::Large(v) => v.get(bit / 64)
-                                                .is_some_and(|w| (w & (1u64 << (bit % 64))) != 0),
-                                        }
-                                    };
                                     let columns = catalog.units.len();
                                     let format_row = |m: &ExonMask, annotation: bool| -> String {
                                         (0..columns).map(|i| {
-                                            let observed = present(&mask, i);
-                                            let set = present(m, i);
+                                            let observed = mask.is_set(2 * i);
+                                            let set = m.is_set(2 * i);
                                             if annotation && observed && set { '-' }
                                             else if annotation && observed && !set { '<' }
                                             else if set { '1' } else { '0' }

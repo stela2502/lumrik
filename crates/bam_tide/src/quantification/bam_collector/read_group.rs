@@ -96,27 +96,15 @@ impl ReadGroup {
 pub fn original_sequence(record: &Record) -> Vec<u8> {
     let mut seq = record.seq().as_bytes();
     if record.is_reverse() {
-        ReadGroup::reverse_complement_in_place(&mut seq);
+        seq.reverse();
+        for base in &mut seq {
+            *base = int_to_dna::IntToDna::complement_ascii(base.to_ascii_uppercase());
+        }
     }
     seq
 }
 }
 
-impl ReadGroup {
-fn reverse_complement_in_place(seq: &mut [u8]) {
-    seq.reverse();
-    for base in seq {
-        *base = match base.to_ascii_uppercase() {
-            b'A' => b'T',
-            b'C' => b'G',
-            b'G' => b'C',
-            b'T' => b'A',
-            b'N' => b'N',
-            other => other,
-        };
-    }
-}
-}
 
 #[cfg(test)]
 mod tests {

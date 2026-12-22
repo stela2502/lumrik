@@ -83,7 +83,7 @@ fn main() -> Result<()> {
     let mut bam = bam::Reader::from_path(&cli.bam)
         .with_context(|| format!("opening {}", cli.bam.display()))?;
     let header = bam.header().to_owned();
-    require_queryname_sorted(&header)?;
+    Cli::require_queryname_sorted(&header)?;
     let cell_tag: [u8; 2] = cli.cell_tag.as_bytes().try_into().unwrap();
     let umi_tag: [u8; 2] = cli.umi_tag.as_bytes().try_into().unwrap();
 
@@ -99,7 +99,7 @@ fn main() -> Result<()> {
         Ok(Some(record))
     })? {
         read_groups += 1;
-        match process_read_group(
+        match Cli::process_read_group(
             group.records(),
             &header,
             &mut index,
@@ -113,7 +113,7 @@ fn main() -> Result<()> {
             2 => submitted += 1,
             _ => skipped += 1,
         }
-        drain_ready(&mut mapper, &mut collector, &mut index)?;
+        Cli::drain_ready(&mut mapper, &mut collector, &mut index)?;
     }
 
     eprintln!(
@@ -133,31 +133,31 @@ fn main() -> Result<()> {
     }
 
     let mut result = collector.finish(&index, cli.em_iterations, cli.em_epsilon);
-    write_matrix(
+    Cli::write_matrix(
         &cli.out.join("anchor"),
         &mut result.anchor,
         &index,
         cli.cell_barcode_len,
     )?;
-    write_matrix(
+    Cli::write_matrix(
         &cli.out.join("rescued_unique"),
         &mut result.rescued_unique,
         &index,
         cli.cell_barcode_len,
     )?;
-    write_matrix(
+    Cli::write_matrix(
         &cli.out.join("multi_em"),
         &mut result.multi_em,
         &index,
         cli.cell_barcode_len,
     )?;
-    write_matrix(
+    Cli::write_matrix(
         &cli.out.join("multi_anchored_em"),
         &mut result.multi_anchored_em,
         &index,
         cli.cell_barcode_len,
     )?;
-    write_matrix(
+    Cli::write_matrix(
         &cli.out.join("multi_unanchored_em"),
         &mut result.multi_unanchored_em,
         &index,
@@ -167,7 +167,7 @@ fn main() -> Result<()> {
     write!(f, "{}", result.report)?;
     drop(f);
     let mut combined = result.combined();
-    write_matrix(
+    Cli::write_matrix(
         &cli.out.join("combined_em"),
         &mut combined,
         &index,
@@ -177,148 +177,151 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Returns 1 when the complete source-BAM mapping group was reused, 2 when one
-/// representative read was submitted to STAR, and 0 when the group was skipped.
-fn process_read_group(
-    group: &[bam::Record],
-    header: &HeaderView,
-    index: &mut TeIndex,
-    collector: &mut TeCollector,
-    mapper: &mut StreamingMapper,
-    cell_tag: &[u8; 2],
-    umi_tag: &[u8; 2],
-    remap_nh_above: usize,
-) -> Result<u8> {
-    let Some((cell, umi)) = group_tags(group, cell_tag, umi_tag) else {
-        return Ok(0);
-    };
-    let cell_id = IntToDna::new(cell.as_bytes()).into_u64();
-    let umi_id = IntToDna::new(umi.as_bytes()).into_u64();
+impl Cli {
+    /// Returns 1 when the complete source-BAM mapping group was reused, 2 when one
+    /// representative read was submitted to STAR, and 0 when the group was skipped.
+    fn process_read_group(
+        group: &[bam::Record],
+        header: &HeaderView,
+        index: &mut TeIndex,
+        collector: &mut TeCollector,
+        mapper: &mut StreamingMapper,
+        cell_tag: &[u8; 2],
+        umi_tag: &[u8; 2],
+        remap_nh_above: usize,
+    ) -> Result<u8> {
+        let Some((cell, umi)) = Self::group_tags(group, cell_tag, umi_tag) else {
+            return Ok(0);
+        };
+        let cell_id = IntToDna::new(cell.as_bytes()).into_u64();
+        let umi_id = IntToDna::new(umi.as_bytes()).into_u64();
 
-    let mapped: Vec<_> = group
-        .iter()
-        .filter(|rec| !rec.is_unmapped() && !rec.is_supplementary())
-        .collect();
-    let reported_nh = group
-        .iter()
-        .filter_map(|rec| aux_u32(rec, b"NH"))
-        .filter(|&nh| nh > 0)
-        .max()
-        .map(|nh| nh as usize)
-        .unwrap_or(mapped.len());
+        let mapped: Vec<_> = group
+            .iter()
+            .filter(|rec| !rec.is_unmapped() && !rec.is_supplementary())
+            .collect();
+        let reported_nh = group
+            .iter()
+            .filter_map(|rec| Cli::aux_u32(rec, b"NH"))
+            .filter(|&nh| nh > 0)
+            .max()
+            .map(|nh| nh as usize)
+            .unwrap_or(mapped.len());
 
-    // We can trust/reuse a low-NH source group only when the BAM actually contains
-    // all alignments it says belong to the read. Otherwise remap once rather than
-    // silently treating a truncated candidate set as complete.
-    let complete_low_nh =
-        !mapped.is_empty() && reported_nh <= remap_nh_above && mapped.len() >= reported_nh;
+        // We can trust/reuse a low-NH source group only when the BAM actually contains
+        // all alignments it says belong to the read. Otherwise remap once rather than
+        // silently treating a truncated candidate set as complete.
+        let complete_low_nh =
+            !mapped.is_empty() && reported_nh <= remap_nh_above && mapped.len() >= reported_nh;
 
-    if complete_low_nh {
-        let mut candidates = HashSet::new();
-        for rec in mapped {
-            candidates.extend(index.record_overlaps(rec, header)?);
+        if complete_low_nh {
+            let mut candidates = HashSet::new();
+            for rec in mapped {
+                candidates.extend(index.record_overlaps(rec, header)?);
+            }
+            let mut candidates: Vec<_> = candidates.into_iter().collect();
+            candidates.sort_unstable();
+            collector.add_original_candidates(cell_id, umi_id, &candidates);
+            return Ok(1);
         }
-        let mut candidates: Vec<_> = candidates.into_iter().collect();
-        candidates.sort_unstable();
-        collector.add_original_candidates(cell_id, umi_id, &candidates);
-        return Ok(1);
-    }
 
-    let Some(rec) = representative_with_sequence(group) else {
-        return Ok(0);
-    };
-    let qname = String::from_utf8_lossy(rec.qname()).to_string();
-    let tag = ReadTagRecord::new(qname.clone(), None, cell.as_bytes(), [], umi.as_bytes(), []);
-    let seq = rec.seq().as_bytes();
-    let mut fq = FastqRecord::new(tag.extend_qname(&qname), &seq, rec.qual());
-
-    // BAM stores SEQ/QUAL in alignment orientation. Restore the original read
-    // orientation before handing a mapped high-NH read back to STAR.
-    if rec.is_reverse() {
-        fq = fq.revcomp();
-    }
-
-    mapper.submit(&fq, None)?;
-    Ok(2)
-}
-
-fn drain_ready(
-    mapper: &mut StreamingMapper,
-    collector: &mut TeCollector,
-    index: &mut TeIndex,
-) -> Result<()> {
-    while let Some(call) = mapper.try_next()? {
-        let mh = HeaderView::from_header(mapper.header()?);
-        collector.push_cluster(&call.read_id, call.records, &mh, index)?;
-    }
-    Ok(())
-}
-
-fn group_tags(
-    group: &[bam::Record],
-    cell_tag: &[u8; 2],
-    umi_tag: &[u8; 2],
-) -> Option<(String, String)> {
-    for rec in group {
-        let Some(cell_raw) = aux_string(rec, cell_tag) else {
-            continue;
+        let Some(rec) = Self::representative_with_sequence(group) else {
+            return Ok(0);
         };
-        let Some(umi) = aux_string(rec, umi_tag) else {
-            continue;
-        };
-        let cell = cell_raw
-            .split_once('-')
-            .map_or(cell_raw.as_str(), |(barcode, _)| barcode)
-            .to_string();
-        return Some((cell, umi));
+        let qname = String::from_utf8_lossy(rec.qname()).to_string();
+        let tag = ReadTagRecord::new(qname.clone(), None, cell.as_bytes(), [], umi.as_bytes(), []);
+        let seq = rec.seq().as_bytes();
+        let mut fq = FastqRecord::new(tag.extend_qname(&qname), &seq, rec.qual());
+
+        // BAM stores SEQ/QUAL in alignment orientation. Restore the original read
+        // orientation before handing a mapped high-NH read back to STAR.
+        if rec.is_reverse() {
+            fq = fq.revcomp();
+        }
+
+        mapper.submit(&fq, None)?;
+        Ok(2)
     }
-    None
-}
 
-fn representative_with_sequence(group: &[bam::Record]) -> Option<&bam::Record> {
-    group
-        .iter()
-        .find(|rec| !rec.is_secondary() && !rec.is_supplementary() && rec.seq_len() > 0)
-        .or_else(|| group.iter().find(|rec| rec.seq_len() > 0))
-}
-
-fn aux_string(rec: &bam::Record, tag: &[u8; 2]) -> Option<String> {
-    match rec.aux(tag).ok()? {
-        Aux::String(s) => Some(s.to_string()),
-        _ => None,
+    fn drain_ready(
+        mapper: &mut StreamingMapper,
+        collector: &mut TeCollector,
+        index: &mut TeIndex,
+    ) -> Result<()> {
+        while let Some(call) = mapper.try_next()? {
+            let mh = HeaderView::from_header(mapper.header()?);
+            collector.push_cluster(&call.read_id, call.records, &mh, index)?;
+        }
+        Ok(())
     }
-}
 
-fn aux_u32(rec: &bam::Record, tag: &[u8; 2]) -> Option<u32> {
-    match rec.aux(tag).ok()? {
-        Aux::U8(x) => Some(x as u32),
-        Aux::I8(x) if x >= 0 => Some(x as u32),
-        Aux::U16(x) => Some(x as u32),
-        Aux::I16(x) if x >= 0 => Some(x as u32),
-        Aux::U32(x) => Some(x),
-        Aux::I32(x) if x >= 0 => Some(x as u32),
-        _ => None,
+    fn group_tags(
+        group: &[bam::Record],
+        cell_tag: &[u8; 2],
+        umi_tag: &[u8; 2],
+    ) -> Option<(String, String)> {
+        for rec in group {
+            let Some(cell_raw) = Self::aux_string(rec, cell_tag) else {
+                continue;
+            };
+            let Some(umi) = Self::aux_string(rec, umi_tag) else {
+                continue;
+            };
+            let cell = cell_raw
+                .split_once('-')
+                .map_or(cell_raw.as_str(), |(barcode, _)| barcode)
+                .to_string();
+            return Some((cell, umi));
+        }
+        None
     }
-}
 
-fn require_queryname_sorted(header: &bam::HeaderView) -> Result<()> {
-    let text = String::from_utf8_lossy(header.as_bytes());
-    let queryname = text
-        .lines()
-        .any(|l| l.starts_with("@HD") && l.split('\t').any(|x| x == "SO:queryname"));
-    if !queryname {
-        bail!(
-            "nelrune-te requires a queryname-sorted BAM (@HD SO:queryname); use `samtools sort -n` first"
-        );
+    fn representative_with_sequence(group: &[bam::Record]) -> Option<&bam::Record> {
+        group
+            .iter()
+            .find(|rec| !rec.is_secondary() && !rec.is_supplementary() && rec.seq_len() > 0)
+            .or_else(|| group.iter().find(|rec| rec.seq_len() > 0))
     }
-    Ok(())
-}
 
-fn write_matrix(out: &Path, data: &mut Scdata, index: &TeIndex, barcode_len: usize) -> Result<()> {
-    data.finalize_for_export(0, index);
-    data.write_sparse_with_cell_len(&out.to_path_buf(), index, barcode_len)
-        .map_err(anyhow::Error::msg)?;
-    Ok(())
+    fn aux_string(rec: &bam::Record, tag: &[u8; 2]) -> Option<String> {
+        match rec.aux(tag).ok()? {
+            Aux::String(s) => Some(s.to_string()),
+            _ => None,
+        }
+    }
+
+    fn aux_u32(rec: &bam::Record, tag: &[u8; 2]) -> Option<u32> {
+        match rec.aux(tag).ok()? {
+            Aux::U8(x) => Some(x as u32),
+            Aux::I8(x) if x >= 0 => Some(x as u32),
+            Aux::U16(x) => Some(x as u32),
+            Aux::I16(x) if x >= 0 => Some(x as u32),
+            Aux::U32(x) => Some(x),
+            Aux::I32(x) if x >= 0 => Some(x as u32),
+            _ => None,
+        }
+    }
+
+    fn require_queryname_sorted(header: &bam::HeaderView) -> Result<()> {
+        let text = String::from_utf8_lossy(header.as_bytes());
+        let queryname = text
+            .lines()
+            .any(|l| l.starts_with("@HD") && l.split('\t').any(|x| x == "SO:queryname"));
+        if !queryname {
+            bail!(
+                "nelrune-te requires a queryname-sorted BAM (@HD SO:queryname); use `samtools sort -n` first"
+            );
+        }
+        Ok(())
+    }
+
+    fn write_matrix(out: &Path, data: &mut Scdata, index: &TeIndex, barcode_len: usize) -> Result<()> {
+        data.finalize_for_export(0, index);
+        data.write_sparse_with_cell_len(&out.to_path_buf(), index, barcode_len)
+            .map_err(anyhow::Error::msg)?;
+        Ok(())
+    }
+
 }
 
 #[cfg(test)]
@@ -350,7 +353,7 @@ mod tests {
             .count();
         let nh = group
             .iter()
-            .filter_map(|rec| aux_u32(rec, b"NH"))
+            .filter_map(|rec| Cli::aux_u32(rec, b"NH"))
             .max()
             .unwrap() as usize;
         assert_eq!(mapped, 2);
@@ -363,7 +366,7 @@ mod tests {
         let secondary = record(b"A", 0x100, Some(2));
         let primary = record(b"A", 0, Some(2));
         let group = vec![secondary, primary];
-        let chosen = representative_with_sequence(&group).unwrap();
+        let chosen = Cli::representative_with_sequence(&group).unwrap();
         assert!(!chosen.is_secondary());
         assert!(!chosen.is_supplementary());
     }
