@@ -6,6 +6,9 @@ struct Audit {
     structs: Vec<Record>,
     functions: Vec<(String, String, Vec<String>)>,
     methods: BTreeMap<String, usize>,
+    meaningful_methods: BTreeMap<String, usize>,
+    test_references: BTreeMap<String, usize>,
+    structural: Vec<StructuralMetric>,
     references: BTreeMap<String, usize>,
     trait_impls: BTreeSet<String>,
     reference_files: usize,
@@ -22,21 +25,73 @@ struct Audit {
 }
 struct Record { name: String, location: String, fields: usize, inner: Option<String>, children: BTreeSet<String> }
 
-// Count layers of workspace-owned structs, not fields or standard containers.
-// Ambiguous short names are excluded rather than guessed.
+// Rank the worst supported path, not merely the longest path.
+#[derive(Debug, Clone)]
+struct StructuralMetric {
+    location: String,
+    path: Vec<String>,
+    implemented: usize,
+    methods: usize,
+    test_refs: usize,
+}
+impl StructuralMetric {
+    fn ratio(&self) -> f64 {
+        self.path.len() as f64 / self.implemented.max(1) as f64
+    }
+}
 impl Record {
-    fn deepest_path(&self, records: &BTreeMap<String, &Record>, active: &mut BTreeSet<String>) -> Vec<String> {
-        if !active.insert(self.name.clone()) { return Vec::new(); }
-        let mut best = Vec::new();
-        for child in &self.children {
-            if let Some(record) = records.get(child) {
-                let path = record.deepest_path(records, active);
-                if path.len() > best.len() { best = path; }
-            }
+    fn render_tree(&self, audit: &Audit, records: &BTreeMap<String, &Record>,
+        active: &mut BTreeSet<String>, prefix: &str, branch: &str, out: &mut String) {
+        use std::fmt::Write;
+        let count = audit.meaningful_methods.get(&self.name).copied().unwrap_or(0);
+        let tests = audit.test_references.get(&self.name).copied().unwrap_or(0);
+        if !active.insert(self.name.clone()) {
+            let _ = writeln!(out, "{prefix}{branch}{} (cycle)", self.name);
+            return;
+        }
+        let _ = writeln!(out, "{prefix}{branch}{} | meaningful methods: {count} | test refs: {tests} | {}", self.name, self.location);
+        let next = format!("{prefix}{}", match branch { "├── " => "│   ", "└── " => "    ", _ => "" });
+        let children: Vec<_> = self.children.iter().filter_map(|name| records.get(name)).collect();
+        for (i, child) in children.iter().enumerate() {
+            child.render_tree(audit, records, active, &next, if i + 1 == children.len() { "└── " } else { "├── " }, out);
         }
         active.remove(&self.name);
-        best.insert(0, self.name.clone());
-        best
+    }
+
+    fn worst_path(&self, records: &BTreeMap<String, &Record>, audit: &Audit,
+        active: &mut BTreeSet<String>, path: &mut Vec<String>, implemented: usize,
+        methods: usize, test_refs: usize, best: &mut Option<StructuralMetric>) {
+        if !active.insert(self.name.clone()) { return; }
+        path.push(self.name.clone());
+        let count = audit.meaningful_methods.get(&self.name).copied().unwrap_or(0);
+        let implemented = implemented + usize::from(count > 0);
+        let methods = methods + count;
+        let test_refs = test_refs + audit.test_references.get(&self.name).copied().unwrap_or(0);
+        if path.len() >= 2 && !self.children.iter().any(|child| records.contains_key(child) && !active.contains(child)) {
+            let candidate = StructuralMetric { location: String::new(), path: path.clone(), implemented, methods, test_refs };
+            if best.as_ref().is_none_or(|old| candidate.ratio().total_cmp(&old.ratio())
+                .then_with(|| candidate.path.len().cmp(&old.path.len())).is_gt()) {
+                *best = Some(candidate);
+            }
+        }
+        for child in &self.children {
+            if let Some(record) = records.get(child) {
+                record.worst_path(records, audit, active, path, implemented, methods, test_refs, best);
+            }
+        }
+        path.pop();
+        active.remove(&self.name);
+    }
+}
+
+// A deliberately conservative syntax heuristic, not semantic analysis.
+fn meaningful(block: &Block) -> bool {
+    match block.stmts.as_slice() {
+        [] => false,
+        [Stmt::Expr(expr, _)] => !matches!(expr,
+            Expr::Field(_) | Expr::Path(_) | Expr::Lit(_) | Expr::Reference(_) |
+            Expr::Struct(_) | Expr::MethodCall(_) | Expr::Call(_) | Expr::Tuple(_)),
+        _ => true,
     }
 }
 
@@ -69,11 +124,26 @@ fn type_name(ty: &Type) -> Option<String> {
 #[derive(Default)]
 struct ReferenceScan {
     counts: BTreeMap<String, usize>,
+    test_counts: BTreeMap<String, usize>,
+    in_test: bool,
 }
 impl<'ast> Visit<'ast> for ReferenceScan {
+    fn visit_item_mod(&mut self, node: &'ast ItemMod) {
+        let previous = self.in_test;
+        self.in_test |= Audit::test_only(&node.attrs);
+        visit::visit_item_mod(self, node);
+        self.in_test = previous;
+    }
+    fn visit_item_fn(&mut self, node: &'ast ItemFn) {
+        let previous = self.in_test;
+        self.in_test |= Audit::test_only(&node.attrs);
+        visit::visit_item_fn(self, node);
+        self.in_test = previous;
+    }
     fn visit_path(&mut self, node: &'ast syn::Path) {
         for segment in &node.segments {
             *self.counts.entry(segment.ident.to_string()).or_default() += 1;
+            if self.in_test { *self.test_counts.entry(segment.ident.to_string()).or_default() += 1; }
         }
         visit::visit_path(self, node);
     }
@@ -94,7 +164,11 @@ impl Audit {
                 match syn::parse_file(&fs::read_to_string(&path)?) {
                     Ok(file) => {
                         let mut scan = ReferenceScan::default();
+                        scan.in_test = path.components().any(|c| c.as_os_str() == "tests");
                         scan.visit_file(&file);
+                        for (name, count) in scan.test_counts {
+                            *self.test_references.entry(name).or_default() += count;
+                        }
                         for (name, count) in scan.counts {
                             *self.references.entry(name).or_default() += count;
                         }
@@ -188,19 +262,39 @@ impl Audit {
         }
         Ok(())
     }
+    fn structural_report(&self) -> String {
+        let mut counts = BTreeMap::new();
+        for record in &self.structs { *counts.entry(record.name.clone()).or_insert(0usize) += 1; }
+        let records: BTreeMap<_, _> = self.structs.iter().filter(|r| counts[&r.name] == 1)
+            .map(|r| (r.name.clone(), r)).collect();
+        let mut out = String::from("\nStructural complexity (ranked by worst complete path)\n");
+        for (rank, metric) in self.structural.iter().enumerate() {
+            use std::fmt::Write;
+            let _ = writeln!(out, "\n{}. {}  ratio {:.2}", rank + 1, metric.path[0], metric.ratio());
+            let _ = writeln!(out, "   {} | path depth {} | implemented layers {} | meaningful methods {} | test references {}",
+                metric.location, metric.path.len(), metric.implemented, metric.methods, metric.test_refs);
+            let _ = writeln!(out, "   Worst path: {}", metric.path.join(" -> "));
+            records[&metric.path[0]].render_tree(self, &records, &mut BTreeSet::new(), "   ", "", &mut out);
+        }
+        out
+    }
+
     fn finish(&mut self) {
         let names: BTreeSet<_> = self.structs.iter().map(|s| s.name.clone()).collect();
         let mut findings = Vec::new();
         let mut counts = BTreeMap::new();
         for s in &self.structs { *counts.entry(s.name.clone()).or_insert(0usize) += 1; }
         let records: BTreeMap<_, _> = self.structs.iter().filter(|s| counts[&s.name] == 1).map(|s| (s.name.clone(), s)).collect();
+        let mut structural = Vec::new();
         for s in &self.structs {
             let methods = self.methods.get(&s.name).copied().unwrap_or(0);
             let refs = self.references.get(&s.name).copied().unwrap_or(0);
             if counts[&s.name] == 1 {
-                let path = s.deepest_path(&records, &mut BTreeSet::new());
-                if path.len() >= 3 {
-                    findings.push(("nested-data", s.location.clone(), format!("{} struct layers: {}; review ownership, not field count", path.len(), path.join(" -> "))));
+                let mut best = None;
+                s.worst_path(&records, self, &mut BTreeSet::new(), &mut Vec::new(), 0, 0, 0, &mut best);
+                if let Some(mut metric) = best {
+                    metric.location = s.location.clone();
+                    structural.push(metric);
                 }
             }
             if refs <= 2 { findings.push(("low-reference", s.location.clone(), format!("{}: {refs} syntactic path references; not a dead-code finding", s.name))); }
@@ -215,6 +309,9 @@ impl Audit {
             let owners: Vec<_> = args.iter().filter(|a| names.contains(*a)).collect();
             if !owners.is_empty() { findings.push(("ownership", loc.clone(), format!("{name}: candidate input owners {owners:?}; check algorithm owner and dependencies"))); }
         }
+        structural.sort_by(|a, b| b.ratio().total_cmp(&a.ratio())
+            .then_with(|| b.path.len().cmp(&a.path.len())).then_with(|| a.location.cmp(&b.location)));
+        self.structural = structural;
         for (kind, loc, detail) in findings { self.flag(kind, loc, detail); }
     }
 }
@@ -245,6 +342,12 @@ impl<'ast> Visit<'ast> for Audit {
         self.depth -= 1;
     }
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
+        if Self::test_only(&node.attrs) { return; }
+        if let Some(owner) = type_name(&node.self_ty) {
+            let count = node.items.iter().filter(|item| matches!(item,
+                ImplItem::Fn(f) if !Self::test_only(&f.attrs) && meaningful(&f.block))).count();
+            *self.meaningful_methods.entry(owner).or_default() += count;
+        }
         if node.trait_.is_some() {
             if let Some(owner) = type_name(&node.self_ty) { self.trait_impls.insert(owner); }
         } else {
@@ -333,9 +436,21 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     audit.scan_references(scan_root)?;
     audit.finish();
     eprintln!("reference_files={} reference_parse_failures={}", audit.reference_files, audit.reference_failures);
-    println!("category\tlocation\tdetail");
-    for (kind, loc, detail) in &audit.findings {
-        if filter == "all" || filter == *kind { println!("{kind}\t{loc}\t{detail}"); }
+    if filter == "metrics" {
+        println!("category\tlocation\tdetail");
+        for m in &audit.structural {
+            println!("nested-data\t{}\tratio={:.2} data_depth={} implementation_depth={} meaningful_methods={} test_path_refs={} path={}",
+                m.location, m.ratio(), m.path.len(), m.implemented, m.methods, m.test_refs, m.path.join(" -> "));
+        }
+    } else {
+        let mut category = "";
+        for (kind, loc, detail) in &audit.findings {
+            if filter == "all" || filter == *kind {
+                if category != kind.as_str() { println!("\n{}\n{}", kind, "-".repeat(kind.len())); category = kind; }
+                println!("  {detail}\n    {loc}");
+            }
+        }
+        if matches!(filter.as_str(), "all" | "nested-data") { print!("{}", audit.structural_report()); }
     }
     eprintln!("files={} lines={} structs={} free_functions={} inherent_methods={} findings={} parse_failures={}", audit.files, audit.lines, audit.structs.len(), audit.functions.len(), audit.methods.values().sum::<usize>(), audit.findings.len(), audit.failures);
     eprintln!("library_free_functions={}", audit.library_free_functions);
@@ -362,6 +477,7 @@ mod tests {
         let mut scan = ReferenceScan::default();
         scan.visit_file(&file);
         assert_eq!(scan.counts.get("Data"), Some(&1));
+        assert_eq!(scan.test_counts.get("Data"), Some(&1));
     }
     #[test]
     fn depth_not_width_and_cycles_terminate() {
@@ -369,9 +485,10 @@ mod tests {
         let mut audit = Audit::default();
         audit.visit_file(&file);
         audit.finish();
-        let nested: Vec<_> = audit.findings.iter().filter(|f| f.0 == "nested-data").collect();
-        assert_eq!(nested.len(), 1);
-        assert!(nested[0].2.contains("Root -> Mid -> Leaf"));
+        let nested = &audit.structural;
+        assert_eq!(nested.len(), 2);
+        assert_eq!(nested[0].path.join(" -> "), "Root -> Mid -> Leaf");
+        assert_eq!(nested[0].ratio(), 3.0);
     }
     #[test]
     fn forwarding_excludes_queries_but_keeps_processing() {
@@ -382,6 +499,28 @@ mod tests {
         let forwards: Vec<_> = audit.findings.iter().filter(|f| f.0 == "forwarding").collect();
         assert_eq!(forwards.len(), 1);
         assert!(forwards[0].2.contains("Owner::run"));
+    }
+    #[test]
+    fn implemented_layers_reduce_ratio() {
+        let file = syn::parse_file("struct Leaf { n:u32 } struct Mid { leaf:Leaf } struct Root { mid:Mid } impl Leaf { fn increment(&mut self) { self.n += 1; } } impl Mid { fn run(&mut self) { self.leaf.increment(); } } impl Root { fn reset(&mut self) { self.mid.leaf.n = 0; } }").unwrap();
+        let mut audit = Audit::default();
+        audit.visit_file(&file);
+        audit.finish();
+        let root = audit.structural.iter().find(|m| m.path[0] == "Root").unwrap();
+        assert_eq!(root.path.join(" -> "), "Root -> Mid -> Leaf");
+        assert_eq!(root.implemented, 2);
+        assert_eq!(root.ratio(), 1.5);
+        assert_eq!(audit.meaningful_methods["Mid"], 0);
+    }
+    #[test]
+    fn report_shows_alternative_branches() {
+        let file = syn::parse_file("struct A { b:B, c:C } struct B { n:u32 } struct C { n:u32 }").unwrap();
+        let mut audit = Audit::default();
+        audit.visit_file(&file);
+        audit.finish();
+        let report = audit.structural_report();
+        assert!(report.contains("├── B | meaningful methods: 0"));
+        assert!(report.contains("└── C | meaningful methods: 0"));
     }
     #[test]
     fn detects_candidates() {
